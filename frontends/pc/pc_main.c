@@ -11,6 +11,30 @@
 #include "pc_compat.h"
 #include "smz3_version.h"
 #include <SDL.h>
+#ifdef __EMSCRIPTEN__
+/* Web build: on a high-DPI screen the canvas has more pixels than the window has points, and the app maps clicks with the
+ * renderer's output size. Scale mouse positions into output pixels as the events arrive, so every handler stays as it is. */
+static int web_poll_event(SDL_Event *e)
+{
+    int r = SDL_PollEvent(e);
+    if (r && (e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP || e->type == SDL_MOUSEMOTION)) {
+        SDL_Window *w = SDL_GetWindowFromID(e->type == SDL_MOUSEMOTION ? e->motion.windowID : e->button.windowID);
+        SDL_Renderer *rr = w ? SDL_GetRenderer(w) : NULL;
+        int ww, wh, ow, oh;
+        if (rr && !SDL_GetRendererOutputSize(rr, &ow, &oh)) {
+            SDL_GetWindowSize(w, &ww, &wh);
+            if (ww > 0 && wh > 0 && (ow != ww || oh != wh)) {
+                if (e->type == SDL_MOUSEMOTION) {
+                    e->motion.x = e->motion.x * ow / ww; e->motion.y = e->motion.y * oh / wh;
+                    e->motion.xrel = e->motion.xrel * ow / ww; e->motion.yrel = e->motion.yrel * oh / wh;
+                } else { e->button.x = e->button.x * ow / ww; e->button.y = e->button.y * oh / wh; }
+            }
+        }
+    }
+    return r;
+}
+#define SDL_PollEvent web_poll_event
+#endif
 #include "pc_emu.h"
 #include "pc_assets.h"
 #include "pc_sfx.h"
@@ -3157,6 +3181,26 @@ static void window_main(int start_slot)
     Uint32 next_daily = 0, next_version = 0, launch_at = 0;   /* launch_at: when the menu began going to black for the game */
     Uint32 last_tick = SDL_GetTicks();
     while (running && !g_menu_quit) {
+#ifdef __EMSCRIPTEN__
+        {   /* web build: the page's "Add ROMs" button and drag and drop write files into /incoming; take them like a dropped file */
+            static Uint32 next_poll;
+            if (SDL_GetTicks() >= next_poll) {
+                next_poll = SDL_GetTicks() + 400;
+                DIR *d = opendir("/incoming");
+                struct dirent *de;
+                while (d && (de = readdir(d))) {
+                    if (de->d_name[0] == '.') continue;
+                    char p[600];
+                    snprintf(p, sizeof p, "/incoming/%s", de->d_name);
+                    note(accept_rom(p));
+                    g_base_checked = 0;
+                    welcome_added();
+                    remove(p);
+                }
+                if (d) closedir(d);
+            }
+        }
+#endif
         {
             Uint32 now = SDL_GetTicks();
             if (!welcome_active()) ui_tick(&ui, (int)(now - last_tick));   /* the logo's time runs once the ROM files are in */

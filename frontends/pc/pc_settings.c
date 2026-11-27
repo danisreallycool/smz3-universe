@@ -11,6 +11,9 @@
 #include "pc_shortcuts.h"
 #include "pc_store.h"
 #include "smz3_shortcuts.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 enum { S_OFF, S_MAIN, S_PAD, S_REBIND, S_FILES, S_VIDEO, S_SC, S_SCBIND };
 #define MAIN_COUNT 4
@@ -213,6 +216,11 @@ static void go_up(void)
 
 void settings_open_files(void)
 {
+#ifdef __EMSCRIPTEN__
+    /* web build: the browser's own file picker (the page's "Add ROMs" input); the files land in /incoming, which the menu takes */
+    EM_ASM({ var i = document.getElementById('roms'); if (i) i.click(); });
+    return;
+#endif
     const char *home = getenv("HOME");
     if (!home) home = getenv("USERPROFILE");
     char start[1024] = ".";

@@ -1,0 +1,28 @@
+# A self-hosted web build: nginx serves build/web (the app runs in the browser) and forwards /api/ to the save server.
+#   cp .env.example .env, fill it in, then: docker compose up -d   -> http://localhost:8095
+# Saves follow a login only behind Cloudflare Access (see ../README.md); without it the page keeps them in the browser.
+services:
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8095}:80"
+    volumes:
+      - ../../../build/web:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # optional: a folder with supermetroid.sfc and alttp.sfc (headerless, the md5s the app checks), for a private
+      # deployment whose users own the games; every browser then gets them and nobody adds ROMs
+      - ${BASE_ROMS:-./no-base-roms}:/base-roms:ro
+    depends_on: [saves]
+  saves:
+    image: node:22-alpine
+    restart: unless-stopped
+    command: ["node", "/app/save-server.js"]
+    user: "1000:1000"
+    environment:
+      ACCESS_TEAM: ${ACCESS_TEAM}
+      ACCESS_AUD: ${ACCESS_AUD}
+      QUOTA_MB: ${QUOTA_MB:-2048}
+    volumes:
+      - ./save-server.js:/app/save-server.js:ro
+      - ${SAVES_DIR:-./saves}:/saves

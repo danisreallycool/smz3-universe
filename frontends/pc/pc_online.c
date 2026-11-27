@@ -18,7 +18,19 @@
 #define BASE "https://smz3-universe.duckdns.org"
 
 /* Runs curl without a shell. Returns the HTTP status (-1 when curl failed) and the body in out. */
-#ifdef _WIN32
+#ifdef __EMSCRIPTEN__
+int web_http(const char *method, const char *url, const char *headers, const uint8_t *body, size_t len, uint8_t **out, size_t *out_len);
+static int http(const char *method, const char *path, const char *body, char *out, size_t cap)
+{
+    char url[256];
+    uint8_t *o; size_t n;
+    snprintf(url, sizeof url, "%s%s", getenv("SMZ3_SERVER") ? getenv("SMZ3_SERVER") : BASE, path);
+    int code = web_http(method, url, body ? "Content-Type: application/json\n" : NULL, (const uint8_t *)body, body ? strlen(body) : 0, &o, &n);
+    snprintf(out, cap, "%s", o ? (char *)o : "");
+    free(o);
+    return code;
+}
+#elif defined(_WIN32)
 static int http(const char *method, const char *path, const char *body, char *out, size_t cap)
 {
     char req[600], res[600], cmd[2048], url[256];
