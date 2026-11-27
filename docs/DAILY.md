@@ -264,6 +264,23 @@ Super Metroid has its own challenge in each window, beside SMZ3's, with its own 
   0.8 min per overworld step and 1.5 per dungeon step. `--z3-stats <prefix> <n>` prints a batch.
 - **Server.** `GET /api/daily?game=z3`, `POST /api/daily/start {..., game: "z3"}`, tables by `z3-` window.
 
+## After the window: the solution and the run kept (PC)
+
+- **SOLUTION tab.** Once a daily's window has closed (or the run ended), the run's tracker gets a SOLUTION tab: one way to
+  the goal from where the player is now, worked out on the client by `smz_logic_route` (`core/ui/smz3_runlogic.c`): spheres
+  of the seed's logic from the inventory read from the game, stopped at the goal, then each collected check left out when
+  the goal is still met without it (repeated until nothing changes). Goals the logic can follow: `loc`, `zboss`, `aga`,
+  `smboss`, `smbosses`, `crystals`, `zdungeon`, `smarea` (Crateria to Maridia; Tourian and unknown goals give the way to
+  everything the seed needs, said as such). Never shown while the window is open.
+- **TIME IS UP card.** Adds "See the solution" (Y / S), which opens that tab.
+- **The run is kept.** At the menu, an attempt whose window has closed and that wasn't finished moves from the daily slot
+  to a free run slot ("Daily <window>"), once the window shown is another one (so Continue on the closed window still
+  works as before). It keeps its goal and SOLUTION tab (settings `pastDaily`), gets save states, and sends nothing.
+- **Checked.** `core/ui/test_route.c` (build it with the core sources and the `*_ips_data.c` files): 6 seeds x 15 goals,
+  each route replayed in order from nothing, every step in logic when it comes and the goal met at the end. In the web
+  build: an expired attempt moved to a run slot and its SOLUTION tab listed 5 steps to Kraid. Not checked: the card's
+  new button against a real closing window; Android and 3DS don't have it.
+
 ## Phase 9: calibration (waiting for data)
 
 It needs real times: the first public window is 2026-10-30-2. After a week, compare each window's median (`/api/daily/table`) with its `searchMin` and adjust the costs per check, per game switch and per goal in `smz3daily.c`.

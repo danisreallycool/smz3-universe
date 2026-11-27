@@ -1229,10 +1229,44 @@ static void race_chat_tab(float x, float y, float w, float bottom, float u);
 /* The CHECKS rows the tracker shows (its layout scales with the height, so the count does not change). */
 static int checks_rows(int win_h) { float u = win_h / 720.0f; return (int)((win_h - 50 * u - 96 * u) / (26 * u)); }
 
-/* How far a tracker tab scrolls: CHECKS by rows, DAILY by hints; the others do not. */
+/* The SOLUTION tab of a daily run once its window has closed (and of a past daily moved to a run slot): a way to the goal
+ * from where the player is (smz_logic_route), worked out on a thread when the tab is open and the inventory changed. */
+typedef struct {
+    SmzLogic *logic;
+    int items[SMZ_TRK_MAX_ITEMS], n;
+    uint8_t cleared[512];
+    SmzGoal goal;
+    SmzRoute route;
+    uint32_t key;
+    volatile int state;   /* 0 nothing yet, 1 working, 2 route ready */
+} RouteJob;
+static RouteJob g_route;
+static int g_route_tab = -1;   /* the SOLUTION tab's index in the run being played, -1 when it has none */
+static void *route_thread(void *arg) { RouteJob *j = arg; smz_logic_route(j->logic, j->items, j->n, j->cleared, &j->goal, &j->route); j->state = 2; return NULL; }
+static void route_request(SmzLogic *logic, const int *items, int n, const uint8_t *cleared, const SmzGoal *goal)
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < n; i++) h = (h ^ (uint32_t)items[i]) * 16777619u;
+    for (int i = 0; i < 512; i++) h = (h ^ cleared[i]) * 16777619u;
+    if (g_route.state == 1 || (g_route.state == 2 && g_route.key == h)) return;
+    g_route.logic = logic; g_route.n = n < SMZ_TRK_MAX_ITEMS ? n : SMZ_TRK_MAX_ITEMS; g_route.goal = *goal; g_route.key = h;
+    memcpy(g_route.items, items, (size_t)g_route.n * sizeof items[0]);
+    memcpy(g_route.cleared, cleared, sizeof g_route.cleared);
+    g_route.state = 1;
+    pthread_attr_t at;
+    pthread_t t;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 8u << 20);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&t, &at, route_thread, &g_route)) g_route.state = 0;
+}
+static int route_rows(int win_h) { return checks_rows(win_h) - 3; }   /* under the title and its two lines */
+
+/* How far a tracker tab scrolls: CHECKS by rows, DAILY by hints, SOLUTION by steps; the others do not. */
 static int tab_scroll_max(int tab, int win_h, const SmzDailyRun *dr)
 {
     int m = tab == TAB_CHECKS ? (int)smz3_location_count - checks_rows(win_h) : tab == TAB_DAILY && dr ? dr->n_hints - 1 : 0;
+    if (tab == g_route_tab && g_route.state == 2) m = g_route.route.n - route_rows(win_h);
     return m > 0 ? m : 0;
 }
 
@@ -1248,10 +1282,12 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
     gfx_rect(x0 - 12 * u, y0 - 16 * u, w + 24 * u, win_h - 2 * y0 + 32 * u, back);
     float x = x0;
     int ct = chat ? TAB_COUNT : dr ? TAB_COUNT + 1 : -1, ntabs = ct >= 0 ? ct + 1 : TAB_COUNT;   /* ct: the CHAT tab */
+    int rt = g_route_tab;   /* the SOLUTION tab, after the others */
+    if (rt >= 0) ntabs = rt + 1;
     for (int i = 0; i < ntabs; i++) {
         float tw = fminf(130 * u, w / ntabs);
         gfx_rect(x, y0, tw - 6 * u, 36 * u, i == tab ? C(0x2E, 0x4A, 0x6B) : C(0x1D, 0x24, 0x30));
-        gfx_text(x + (tw - 6 * u) / 2, y0 + 5 * u, 24 * u, i == tab ? C(0xE9, 0xA2, 0x3B) : C(0x87, 0x93, 0xA6), 1, i == ct ? "CHAT" : TAB_NAMES[i]);
+        gfx_text(x + (tw - 6 * u) / 2, y0 + 5 * u, 24 * u, i == tab ? C(0xE9, 0xA2, 0x3B) : C(0x87, 0x93, 0xA6), 1, i == rt ? "SOLUTION" : i == ct ? "CHAT" : TAB_NAMES[i]);
         x += tw;
     }
     float y = y0 + 56 * u, line = 26 * u, bottom = win_h - y0 - 10 * u;
@@ -1277,6 +1313,32 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
             gfx_text(x0, y, 20 * u, C(0xE8, 0xEC, 0xF2), 0, row);
         }
         if (t->game == 3) gfx_text(x0, y + 10 * u, 24 * u, C(0x4C, 0xC3, 0x8A), 0, "Run finished");
+    } else if (tab == rt && rt >= 0) {
+        char goal[96], row[220];
+        smz_goal_text(&t->goal, goal, sizeof goal);
+        snprintf(row, sizeof row, "Solution: %s", goal);
+        gfx_text(x0, y, 30 * u, C(0xF2, 0xA3, 0x3A), 0, row); y += 44 * u;
+        const SmzRoute *ro = &g_route.route;
+        gfx_text(x0, y, 20 * u, C(0x87, 0x93, 0xA6), 0, g_route.state == 2 && ro->whole
+                 ? "The logic can't follow this goal itself: these checks open everything the seed needs, from where you are now."
+                 : "One way there from where you are now, by the seed's logic. Checks you have done are left out."); y += 40 * u;
+        if (g_route.state != 2) gfx_text(x0, y, 22 * u, C(0xE8, 0xEC, 0xF2), 0, "Working it out...");
+        else if (!ro->reached) gfx_text(x0, y, 22 * u, C(0xE0, 0x5A, 0x4F), 0, "The goal can't be reached from here in the seed's logic.");
+        else if (ro->already && ro->goal_loc < 0) gfx_text(x0, y, 22 * u, C(0x4C, 0xC3, 0x8A), 0, "You can reach the goal with what you have now.");
+        else {
+            int rows = route_rows(win_h), first = scroll > ro->n - rows ? ro->n - rows : scroll;
+            if (first < 0) first = 0;
+            for (int i = first; i < ro->n && i < first + rows; i++, y += line) {
+                int k = ro->loc[i], it = g_found[k];
+                const smz3_location *l = &smz3_locations[k];
+                const char *name = it >= 0 ? smz_item_display_name(it) : NULL;
+                if (k == ro->goal_loc) snprintf(row, sizeof row, "Step %2d   %s  -  %s   GOAL", ro->sphere[i], l->region, l->name);
+                else snprintf(row, sizeof row, "Step %2d   %s  -  %s   ->  %s", ro->sphere[i], l->region, l->name, name ? name : "?");
+                gfx_text(x0, y, 20 * u, k == ro->goal_loc ? C(0xF2, 0xA3, 0x3A) : C(0xE8, 0xEC, 0xF2), 0, row);
+            }
+            snprintf(row, sizeof row, "%d checks. Checks of the same step can be done in any order.", ro->n);
+            gfx_text(x0, y + 10 * u, 18 * u, C(0x87, 0x93, 0xA6), 0, row);
+        }
     } else if (tab == ct) {
         race_chat_tab(x0, y, w, bottom, u);
     } else if (tab == TAB_DAILY && dr) {
@@ -2016,6 +2078,9 @@ static void play(int slot, int game_save_only)
     /* checks in logic: only when the run lets the tracker show them (all helps) and its seed can be rebuilt */
     static SmzLogic logic;
     uint8_t in_logic[512];
+    int logic_ok = 0;
+    g_route.state = 0;
+    g_route_tab = -1;
     int have_logic = 0, keysanity = strstr(run.settings, "\"keysanity\":\"Both\"") ? 3 : strstr(run.settings, "\"keysanity\":\"SuperMetroid\"") ? 2 : strstr(run.settings, "\"keysanity\":\"Zelda\"") ? 1 : 0;
     /* reachable checks are marked only when the run asks for it (runs made before the option: only the Cozy ones) */
     int reach = strstr(run.settings, "\"showReachable\"") ? json_flag(run.settings, "showReachable", 0) : !strcmp(run.name, "Cozy run");
@@ -2026,6 +2091,7 @@ static void play(int slot, int game_save_only)
         if (run.mode == SMZ_MODE_SMZ3) run_big(logic_thread, &lj);   /* the SMZ3 logic only */
         have_logic = lj.rc == 0 && reach && strstr(run.settings, "\"helpMode\":\"all\"");
         for (int j = 0; j < 512; j++) g_found[j] = lj.rc == 0 ? (int16_t)smz_logic_item_at(&logic, j) : -1;
+        logic_ok = lj.rc == 0;
     }
     uint32_t logic_key = 0;
     Uint32 next_token = 0;
@@ -2050,6 +2116,7 @@ static void play(int slot, int game_save_only)
     static SmzDailyRun dr;   /* the attempt of the daily slot: its clock, goal and hints */
     int daily = slot + 1 == DAILY_SLOT && online_daily_load(&dr) == 0, ntabs = daily ? TAB_COUNT + 2 : TAB_COUNT;   /* DAILY and CHAT */
     int fail_popup = 0, fail_seen = run.game == 3, daily_queued = 0;
+    int past_daily = strstr(run.settings, "\"pastDaily\":true") != NULL;   /* a daily whose window closed, moved to a run slot */
     Uint32 next_hints = 0, hint_until = 0, next_chat = 0;
     char hint_note[SMZ_DAILY_HINT_LEN + 8] = "";
     g_hint_state = g_chat_state = 0;
@@ -2123,7 +2190,14 @@ static void play(int slot, int game_save_only)
     (void)last_tick_ms;
     Uint32 mouse_at = SDL_GetTicks();   /* the pointer hides while the game moves and the mouse has been still a moment */
     int pointer_off = 0;
+    int ntabs_base = ntabs;
     while (running) {
+        {   /* the SOLUTION tab: once the daily's window has closed (or the run ended), and only when the seed can be followed */
+            int on = logic_ok && trk.goal.kind != GOAL_NONE && (past_daily || (daily && (fail_seen || finished)));
+            g_route_tab = on ? ntabs_base : -1;
+            ntabs = ntabs_base + on;
+            if (tab >= ntabs) tab = TAB_RUN;
+        }
         {
             size_t lwl;
             const uint8_t *lw = emu_wram(&lwl);
@@ -2178,7 +2252,12 @@ static void play(int slot, int game_save_only)
                 if (rg.on && !show && !leaving && race_vote_back() && (k == SDLK_ESCAPE || k == pad_key(PA_LEAVE))) { race_vote(0); continue; }   /* the ask, or a yes, taken back */
                 if (done_popup && (k == SDLK_RETURN || k == SDLK_SPACE || k == SDLK_ESCAPE) && finish_skip()) continue;   /* the first press only ends the animation */
                 if (done_popup) { if (k == SDLK_RETURN || k == SDLK_SPACE) { done_popup = 0; exit_at = SDL_GetTicks(); } else if (k == SDLK_ESCAPE) done_popup = 0; continue; }   /* main menu, or stay for the credits */
-                if (fail_popup) { if (k == SDLK_RETURN || k == SDLK_SPACE) fail_popup = 0; else if (k == SDLK_ESCAPE) { fail_popup = 0; exit_at = SDL_GetTicks(); } continue; }
+                if (fail_popup) {
+                    if (k == SDLK_RETURN || k == SDLK_SPACE) fail_popup = 0;
+                    else if (k == SDLK_s && g_route_tab >= 0) { fail_popup = 0; show = 1; tab = g_route_tab; scroll = 0; }
+                    else if (k == SDLK_ESCAPE) { fail_popup = 0; exit_at = SDL_GetTicks(); }
+                    continue;
+                }
                 if (rw_open) {
                     if (k == SDLK_RETURN || k == pad_key(PA_A)) rw_cmd = 1;
                     else if (k == SDLK_ESCAPE || k == pad_key(PA_B)) rw_cmd = 2;
@@ -2244,7 +2323,12 @@ static void play(int slot, int game_save_only)
                 if (rg.on && !show && !leaving && race_vote_back() && b == SDL_CONTROLLER_BUTTON_B) { race_vote(0); continue; }
                 if (done_popup && (b == SDL_CONTROLLER_BUTTON_A || b == SDL_CONTROLLER_BUTTON_B) && finish_skip()) continue;
                 if (done_popup) { if (b == SDL_CONTROLLER_BUTTON_A) { done_popup = 0; exit_at = SDL_GetTicks(); } else if (b == SDL_CONTROLLER_BUTTON_B) done_popup = 0; continue; }
-                if (fail_popup) { if (b == SDL_CONTROLLER_BUTTON_A) fail_popup = 0; else if (b == SDL_CONTROLLER_BUTTON_B) { fail_popup = 0; exit_at = SDL_GetTicks(); } continue; }
+                if (fail_popup) {
+                    if (b == SDL_CONTROLLER_BUTTON_A) fail_popup = 0;
+                    else if (b == SDL_CONTROLLER_BUTTON_Y && g_route_tab >= 0) { fail_popup = 0; show = 1; tab = g_route_tab; scroll = 0; }
+                    else if (b == SDL_CONTROLLER_BUTTON_B) { fail_popup = 0; exit_at = SDL_GetTicks(); }
+                    continue;
+                }
                 if (rw_open) {
                     if (b == SDL_CONTROLLER_BUTTON_A) rw_cmd = 1;
                     else if (b == SDL_CONTROLLER_BUTTON_B) rw_cmd = 2;
@@ -2529,6 +2613,11 @@ static void play(int slot, int game_save_only)
                     (void)key;
                     if (h != logic_key && !hints_busy()) { logic_key = h; smz_logic_reachable(&logic, items, ni, in_logic, 512); }
                 }
+                if (g_route_tab >= 0 && show && tab == g_route_tab) {
+                    int items[SMZ_TRK_MAX_ITEMS];
+                    int ni = trk.started ? smz_tracker_logic_items(&trk, wram, wl, sram, sl, keysanity, items, SMZ_TRK_MAX_ITEMS) : 0;
+                    route_request(&logic, items, ni, trk.cleared, &trk.goal);
+                }
             }
         }
         if (daily) {
@@ -2741,8 +2830,9 @@ static void play(int slot, int game_save_only)
             gfx_text(ww / 2.0f, wh / 2.0f - 90 * u, 40 * u, C(0xE0, 0x5A, 0x4F), 1, "TIME IS UP");
             gfx_text(ww / 2.0f, wh / 2.0f - 30 * u, 22 * u, C(0xE8, 0xEC, 0xF2), 1, "The window closed before the goal: this attempt is marked failed.");
             gfx_text(ww / 2.0f, wh / 2.0f, 22 * u, C(0x87, 0x93, 0xA6), 1, "You can keep playing it. A finish now goes on the late list, without prize.");
-            static const HelpItem FAIL[] = {{"A", "Enter", "Keep playing"}, {"B", "Esc", "Leave the run"}};
-            help_prompt(ww / 2.0f, wh / 2.0f + 50 * u, 40 * u, FAIL, 2);
+            gfx_text(ww / 2.0f, wh / 2.0f + 28 * u, 22 * u, C(0x87, 0x93, 0xA6), 1, "Back at the menu once the window is over, it moves to your runs: the next daily won't replace it.");
+            static const HelpItem FAIL[] = {{"A", "Enter", "Keep playing"}, {"Y", "S", "See the solution"}, {"B", "Esc", "Leave the run"}};
+            help_prompt(ww / 2.0f, wh / 2.0f + 78 * u, 40 * u, g_route_tab >= 0 ? FAIL : (const HelpItem[]){{"A", "Enter", "Keep playing"}, {"B", "Esc", "Leave the run"}}, g_route_tab >= 0 ? 3 : 2);
         }
         if (settings_active()) {   /* the options from the tracker, the menu's own screens over the stopped game */
             ui_set_width(320);
@@ -2981,6 +3071,42 @@ static int daily_kept(const char *window)
     return window[0] && online_daily_load(&r) == 0 && !strcmp(r.window, window) && access(store_path("runs/slot%d.run", DAILY_SLOT), F_OK) == 0;
 }
 
+static void replace_in(char *s, size_t cap, const char *from, const char *to)
+{
+    char *p = strstr(s, from);
+    size_t lf = strlen(from), lt = strlen(to), n = strlen(s);
+    if (!p || n - lf + lt + 1 > cap) return;
+    memmove(p + lt, p + lf, n - (size_t)(p - s) - lf + 1);
+    memcpy(p, to, lt);
+}
+
+/* A daily attempt left unfinished once its window closed moves to a free run slot ("Daily <window>"), so the next daily
+ * doesn't wipe it: it keeps its goal and gets save states and the SOLUTION tab (settings "pastDaily"), and sends nothing.
+ * Only when the window shown now is another one, so a Continue on the closed window never makes a new attempt. Returns the
+ * slot it went to, 0 when nothing moved. */
+static int daily_move_past(const char *shown_window)
+{
+    SmzDailyRun r;
+    SmzRun run;
+    if (online_daily_load(&r) || !r.window[0] || !strcmp(r.window, shown_window) || online_now_ms() < r.closes_at) return 0;
+    if (store_run_load(DAILY_SLOT, &run) || run.game == 3) return 0;   /* nothing there, or finished: as before */
+    int to = store_free_slot();
+    if (to <= 0) return 0;
+    static const char *const EXT[] = {"srm", "state", "proof", "discovery", "help"};
+    for (int i = 0; i < 5; i++) {
+        size_t n;
+        uint8_t *d = store_read(store_path("runs/slot%d.%s", DAILY_SLOT, EXT[i]), &n);
+        if (d) { store_write(store_path("runs/slot%d.%s", to, EXT[i]), d, n); free(d); }
+    }
+    snprintf(run.name, sizeof run.name, "Daily %s", r.window);
+    replace_in(run.settings, sizeof run.settings, "\"challenge\":true", "\"challenge\":false,\"pastDaily\":true");
+    replace_in(run.settings, sizeof run.settings, "\"saveStates\":false", "\"saveStates\":true");
+    if (store_run_save(to, &run)) return 0;
+    for (int i = 0; i < 5; i++) remove(store_path("runs/slot%d.%s", DAILY_SLOT, EXT[i]));
+    remove(store_path("runs/slot%d.run", DAILY_SLOT));
+    return to;
+}
+
 /* Start or Continue on the Daily screen: makes the run of the open window in the daily slot unless it is there already.
  * 0 when the slot is ready to play, else -1 with the reason in err. */
 static int daily_begin(char *err, size_t cap)
@@ -3195,6 +3321,10 @@ static void window_main(int start_slot)
         if (g_daily_ready && g_daily_mode != ui.game_mode) { g_daily_ready = 0; next_daily = 0; }   /* asked for the game left meanwhile */
         if (g_daily_ready) {
             g_daily_ready = 0;
+            {
+                int moved = g_daily.loaded == 1 ? daily_move_past(g_daily.window) : 0;
+                if (moved) { store_fill_slots(&ui); char m[64]; snprintf(m, sizeof m, "Your unfinished daily is now run %d", moved); note(m); }
+            }
             ui_daily_set(&ui, &g_daily, daily_kept(g_daily.window));
             { SmzDailyRun dk; if (online_daily_load(&dk) == 0 && !strcmp(dk.window, g_daily.window)) ui_daily_began(&ui, dk.began_at); }   /* the menu's clock as the game counts it */
             static int pressed;   /* test hook: press Start (or Continue) on the Daily screen once the server answered */
