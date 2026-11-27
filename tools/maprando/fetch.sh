@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pins Map Rando (blkerby/MapRandomizer, MIT; sm-json-data CC BY 4.0) in vendor/maprando with patches/maprando-device.patch,
+# Pins Map Rando (blkerby/MapRandomizer, MIT; sm-json-data CC BY 4.0) in vendor/maprando with patches/maprando-device.patch and maprando-wasm32.patch,
 # and packs what a host loads into build/maprando-data, with the same fixed subset of each map pool on every host.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -19,6 +19,10 @@ fi
 git -C "$SRC" submodule update --init --depth 1 rust/lznint sm-json-data
 if git -C "$SRC" apply --check "$ROOT/patches/maprando-device.patch" 2>/dev/null; then
     git -C "$SRC" apply "$ROOT/patches/maprando-device.patch"
+fi
+# 32-bit hosts (the web build's wasm32): Map Rando assumed a 64-bit usize. Same output on 64-bit hosts.
+if git -C "$SRC" apply --check "$ROOT/patches/maprando-wasm32.patch" 2>/dev/null; then
+    git -C "$SRC" apply "$ROOT/patches/maprando-wasm32.patch"
 fi
 
 if [ ! -d "$SRC/patches/mosaic" ]; then

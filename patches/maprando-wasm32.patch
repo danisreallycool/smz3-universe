@@ -1,0 +1,137 @@
+diff -ru a/rust/maprando/src/customize/retiling.rs b/rust/maprando/src/customize/retiling.rs
+--- a/rust/maprando/src/customize/retiling.rs	2026-11-26 17:14:15
++++ b/rust/maprando/src/customize/retiling.rs	2026-11-26 17:14:15
+@@ -190,7 +190,7 @@
+                 if statues_hallway_tiling && tourian_neighbors_strict.contains(&room_idx) {
+                     "StatuesHallway".to_string()
+                 } else {
+-                    let theme_idx = rng.gen_range(0..mosaic_themes.len());
++                    let theme_idx = rng.gen_range(0..mosaic_themes.len() as u64) as usize;
+                     mosaic_themes[theme_idx].name.clone()
+                 }
+             }
+@@ -211,7 +211,7 @@
+                 }
+             }
+             PaletteTheme::AreaShuffled => area_palette_mapping[area],
+-            PaletteTheme::Scrambled => rng.gen_range(0..6),
++            PaletteTheme::Scrambled => rng.gen_range(0..6u64) as usize,
+             PaletteTheme::Constant(palette_index) => *palette_index as usize,
+         };
+ 
+diff -ru a/rust/maprando/src/map_repository.rs b/rust/maprando/src/map_repository.rs
+--- a/rust/maprando/src/map_repository.rs	2026-11-26 17:14:15
++++ b/rust/maprando/src/map_repository.rs	2026-11-26 17:14:15
+@@ -911,7 +911,7 @@
+ 
+ fn shuffle_maps(map_vec: &mut [Map], seed: usize) {
+     let mut rng_seed = [0u8; 32];
+-    rng_seed[..8].copy_from_slice(&seed.to_le_bytes());
++    rng_seed[..8].copy_from_slice(&(seed as u64).to_le_bytes());
+     let mut rng = StdRng::from_seed(rng_seed);
+     map_vec.shuffle(&mut rng);
+ }
+diff -ru a/rust/maprando/src/patch.rs b/rust/maprando/src/patch.rs
+--- a/rust/maprando/src/patch.rs	2026-11-26 17:14:15
++++ b/rust/maprando/src/patch.rs	2026-11-26 17:14:15
+@@ -1932,17 +1932,17 @@
+ 
+     fn apply_title_screen_patches(&mut self) -> Result<()> {
+         let mut rng_seed = [0u8; 32];
+-        rng_seed[..8].copy_from_slice(&self.randomization.seed.to_le_bytes());
++        rng_seed[..8].copy_from_slice(&(self.randomization.seed as u64).to_le_bytes());
+         let mut rng = rand::rngs::StdRng::from_seed(rng_seed);
+ 
+         let mut img = Array3::<u8>::zeros((224, 256, 3));
+         loop {
+-            let top_left_idx = rng.gen_range(0..self.game_data.title_screen_data.top_left.len());
+-            let top_right_idx = rng.gen_range(0..self.game_data.title_screen_data.top_right.len());
++            let top_left_idx = rng.gen_range(0..self.game_data.title_screen_data.top_left.len() as u64) as usize;
++            let top_right_idx = rng.gen_range(0..self.game_data.title_screen_data.top_right.len() as u64) as usize;
+             let bottom_left_idx =
+-                rng.gen_range(0..self.game_data.title_screen_data.bottom_left.len());
++                rng.gen_range(0..self.game_data.title_screen_data.bottom_left.len() as u64) as usize;
+             let bottom_right_idx =
+-                rng.gen_range(0..self.game_data.title_screen_data.bottom_right.len());
++                rng.gen_range(0..self.game_data.title_screen_data.bottom_right.len() as u64) as usize;
+ 
+             let top_left_slice = self.game_data.title_screen_data.top_left[top_left_idx]
+                 .slice(ndarray::s![32..144, 0..128, ..]);
+diff -ru a/rust/maprando/src/randomize.rs b/rust/maprando/src/randomize.rs
+--- a/rust/maprando/src/randomize.rs	2026-11-26 17:14:15
++++ b/rust/maprando/src/randomize.rs	2026-11-26 17:14:15
+@@ -408,7 +408,7 @@
+ 
+ pub fn randomize_map_areas(map: &mut Map, seed: usize) {
+     let mut rng_seed = [0u8; 32];
+-    rng_seed[..8].copy_from_slice(&seed.to_le_bytes());
++    rng_seed[..8].copy_from_slice(&(seed as u64).to_le_bytes());
+     let mut rng = rand::rngs::StdRng::from_seed(rng_seed);
+ 
+     let mut area_mapping: Vec<usize> = (0..6).collect();
+@@ -528,7 +528,7 @@
+         return true;
+     };
+     let mut rng_seed = [0u8; 32];
+-    rng_seed[..8].copy_from_slice(&seed.to_le_bytes());
++    rng_seed[..8].copy_from_slice(&(seed as u64).to_le_bytes());
+     let mut rng = rand::rngs::StdRng::from_seed(rng_seed);
+ 
+     let mut area_mapping: Vec<isize> = vec![-1; NUM_AREAS];
+@@ -3407,7 +3407,7 @@
+     seed: usize,
+ ) -> LockedDoorData {
+     let mut rng_seed = [0u8; 32];
+-    rng_seed[..8].copy_from_slice(&seed.to_le_bytes());
++    rng_seed[..8].copy_from_slice(&(seed as u64).to_le_bytes());
+     let mut rng = rand::rngs::StdRng::from_seed(rng_seed);
+ 
+     let get_loc = |ptr_pair: DoorPtrPair| -> (RoomGeometryRoomIdx, usize, usize) {
+@@ -4941,7 +4941,7 @@
+             .unwrap()
+             .as_nanos();
+         let mut rng_seed = [0u8; 32];
+-        rng_seed[..8].copy_from_slice(&seed.to_le_bytes());
++        rng_seed[..8].copy_from_slice(&(seed as u64).to_le_bytes());
+         rng_seed[8..24].copy_from_slice(&t.to_le_bytes());
+         let mut rng = rand::rngs::StdRng::from_seed(rng_seed);
+         // Leave out vowels and characters that could read like vowels, to minimize the chance
+@@ -4950,7 +4950,7 @@
+         let mut out: String = String::new();
+         let num_chars = 9;
+         for _ in 0..num_chars {
+-            let i = rng.gen_range(0..alphabet.len());
++            let i = rng.gen_range(0..alphabet.len() as u64) as usize;
+             let c = alphabet.as_bytes()[i] as char;
+             out.push(c);
+         }
+@@ -5266,7 +5266,7 @@
+         for i in 0..num_attempts {
+             info!("[attempt {attempt_num_rando}] start location attempt {i}");
+             let start_loc_idx = match self.settings.start_location_settings.mode {
+-                StartLocationMode::Random => rng.gen_range(0..self.game_data.start_locations.len()),
++                StartLocationMode::Random => rng.gen_range(0..self.game_data.start_locations.len() as u64) as usize,
+                 StartLocationMode::Custom => {
+                     let mut idx: Option<usize> = None;
+                     let room_id = self
+@@ -5655,7 +5655,7 @@
+         rebuild_traversals: bool,
+     ) -> Result<(Randomization, SpoilerLog)> {
+         let mut rng_seed = [0u8; 32];
+-        rng_seed[..8].copy_from_slice(&seed.to_le_bytes());
++        rng_seed[..8].copy_from_slice(&(seed as u64).to_le_bytes());
+         let mut rng = rand::rngs::StdRng::from_seed(rng_seed);
+         if self.settings.start_location_settings.mode == StartLocationMode::Escape {
+             return self.dummy_randomize(seed, display_seed, &mut rng);
+diff -ru a/rust/maprando-game/src/lib.rs b/rust/maprando-game/src/lib.rs
+--- a/rust/maprando-game/src/lib.rs	2026-11-26 17:14:15
++++ b/rust/maprando-game/src/lib.rs	2026-11-26 17:14:15
+@@ -118,7 +118,7 @@
+ pub type ItemLocationId = usize; // Index into GameData.item_locations: 100 nodes each containing an item
+ pub type LinkLength = u32; // Length of a link (based on difficulty)
+ pub type ObstacleMask = usize; // Bitmask where `i`th bit (from least significant) indicates `i`th obstacle cleared within a room
+-pub type WeaponMask = usize; // Bitmask where `i`th bit indicates availability of (or vulnerability to) `i`th weapon.
++pub type WeaponMask = u64; // (u64, not usize: more than 32 weapons, and wasm32 has 32-bit usize) Bitmask where `i`th bit indicates availability of (or vulnerability to) `i`th weapon.
+ pub type Capacity = i16; // Data type used to represent quantities of energy, ammo, etc.
+ pub type ItemPtr = usize; // PC address of item in PLM list
+ pub type DoorPtr = usize; // PC address of door data for exiting given door
