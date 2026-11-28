@@ -1318,7 +1318,7 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..62f1f28
+index 0000000..6ed3043
 --- /dev/null
 +++ b/source/smz3online.cpp
 @@ -0,0 +1,1803 @@
@@ -2377,8 +2377,8 @@ index 0000000..62f1f28
 +    if (code < 0) { if (!raceKeeps(what) && strcmp(what, "poll")) raceAnswer(SMZ_RACE_ERROR, "No connection"); return -1; }
 +    if (code != 200) {
 +        char err[64];
-+        smz_race_error(buf, err, sizeof err);
-+        raceAnswer(SMZ_RACE_ERROR, !strcmp(err, "version") ? "Other version: update the app" : err[0] ? err : "The server said no");
++        smz_race_refusal(code, buf, err, sizeof err);
++        raceAnswer(SMZ_RACE_ERROR, err);
 +        return 0;
 +    }
 +    if (find) { raceAnswer(SMZ_RACE_ROOMS, buf); return 0; }

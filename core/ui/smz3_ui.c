@@ -561,6 +561,8 @@ void ui_race_fail(SmzUi *u, const char *msg)
         return;
     }
     snprintf(u->notice, sizeof u->notice, "%s", msg);
+    u->race.net_notice = 1;
+    if (!strcmp(u->race.code, u->race.left.code) && (!strcmp(msg, "closed") || !strcmp(msg, "full") || !strcmp(msg, "no such room"))) u->race.left.code[0] = 0;
     u->race.getting_ready = 0;
     if (u->screen == UI_BUSY || u->screen == UI_RACE_PUBLIC || u->screen == UI_RACE_LIST) { u->screen = UI_RACE_WAY; u->race.cursor = 0; }
 }
@@ -571,6 +573,15 @@ void ui_race_rooms(SmzUi *u, const char *json)
     int n = 0;   /* Online draft lists Drafts, Championship the rest */
     for (int i = 0; i < u->race.room_count; i++)
         if (!strcmp(u->race.rooms[i].format, "draft") == (u->race.format == RACE_DRAFT)) u->race.rooms[n++] = u->race.rooms[i];
+    const SmzRaceRoom *l = &u->race.left;
+    int listed = 0;
+    for (int i = 0; i < n; i++) listed |= !strcmp(u->race.rooms[i].code, l->code);
+    if (l->code[0] && !listed && !strcmp(l->format, "draft") == (u->race.format == RACE_DRAFT)) {
+        if (n == RACE_ROOMS) n--;
+        memmove(u->race.rooms + 1, u->race.rooms, n * sizeof *u->race.rooms);
+        u->race.rooms[0] = *l;
+        n++;
+    }
     u->race.room_count = n;
     u->race.rooms_loaded = json ? 1 : -1;
     if (u->race.cursor >= u->race.room_count) u->race.cursor = 0;
@@ -584,7 +595,8 @@ void ui_race_update(SmzUi *u, const char *json, int64_t local_now)
     SmzRace *r = &u->race.room;
     int was = r->state, was_n = r->n;
     if (smz_race_read(r, json, local_now)) return;
-    if (r->state != was) u->notice[0] = 0;   /* an error from the step before no longer applies */
+    if (r->state != was || u->race.net_notice) { u->notice[0] = 0; u->race.net_notice = 0; }   /* the server answers again: its last error no longer applies */
+    if (r->code[0]) u->race.left.code[0] = 0;
     const SmzRacePlayer *me = smz_race_me(r);
     if (me && me->ready) u->race.getting_ready = 0;
     int on_race = u->screen == UI_BUSY || (u->screen >= UI_RACE_SIZE && u->screen <= UI_RACE_READY) || (u->screen == UI_SPRITES && u->back == UI_RACE_READY);
@@ -593,6 +605,7 @@ void ui_race_update(SmzUi *u, const char *json, int64_t local_now)
     else if (r->state == RACE_CLOSED && u->screen != UI_RACE_READY && u->screen != UI_SPRITES) { u->screen = UI_RACE_READY; u->race.cursor = was == RACE_CLOSED ? u->race.cursor : 0; }
     else if (r->state == RACE_RUNNING && !u->race.started) { u->race.started = 1; u->action = ACT_RACE_START; }
     else if (r->state == RACE_CANCELLED) { race_reset(u); u->screen = UI_RACE_WAY; u->race.cursor = 0; snprintf(u->notice, sizeof u->notice, "The room closed"); }
+    if (u->screen != UI_RACE_ROOM && u->screen != UI_RACE_READY) u->race.ask_leave = 0;
     if (u->screen == UI_RACE_ROOM && r->n != was_n && u->race.cursor == was_n) u->race.cursor = r->n;   /* Start race stays picked, not the newcomer */
     int rows = race_rows(u);
     if (u->race.cursor >= rows) u->race.cursor = rows ? rows - 1 : 0;
@@ -615,6 +628,23 @@ static void race_input(SmzUi *u, UiButton b)
 {
     int n = race_rows(u), *c = &u->race.cursor;
     SmzRace *r = &u->race.room;
+    if (u->race.ask_leave) {   /* No first: B is Leave here, and A and B swap places on Nintendo-layout handhelds */
+        if (b == BTN_UP || b == BTN_DOWN || b == BTN_LEFT || b == BTN_RIGHT) u->race.ask ^= 1;
+        else if (b == BTN_B || (b == BTN_A && u->race.ask)) u->race.ask_leave = 0;
+        else if (b == BTN_A) {
+            u->race.ask_leave = 0;
+            if (r->state == RACE_CLOSED) {   /* the ready room takes this player back (race.js join) */
+                SmzRaceRoom *l = &u->race.left;
+                snprintf(l->code, sizeof l->code, "%s", r->code);
+                snprintf(l->format, sizeof l->format, "%s", r->format);
+                l->creator[0] = 0;
+                for (int i = 0; i < r->n; i++) if (!strcmp(r->p[i].pid, r->creator)) snprintf(l->creator, sizeof l->creator, "%s", r->p[i].name);
+                l->size = r->size; l->players = -1;
+            }
+            u->action = ACT_RACE_LEAVE; race_reset(u); u->screen = UI_RACE_WAY; *c = 0;
+        }
+        return;
+    }
     if ((b == BTN_UP || b == BTN_DOWN) && n) { *c = (*c + (b == BTN_UP ? n - 1 : 1)) % n; return; }
     if (b == BTN_B) {
         switch (u->screen) {
@@ -627,7 +657,7 @@ static void race_input(SmzUi *u, UiButton b)
             u->screen = u->race.format ? UI_RACE_LENGTH : UI_RACE_FORMAT; *c = u->race.format ? u->race.format - 1 : 0;
             break;
         case UI_RACE_LIST: u->screen = UI_RACE_WAY; *c = 2; break;
-        case UI_RACE_ROOM: case UI_RACE_READY: u->action = ACT_RACE_LEAVE; race_reset(u); u->screen = UI_RACE_WAY; *c = 0; break;
+        case UI_RACE_ROOM: case UI_RACE_READY: u->race.ask_leave = 1; u->race.ask = 1; break;
         default: break;
         }
         return;
@@ -1914,6 +1944,13 @@ UiCue ui_cue(const SmzUi *a, const SmzUi *z, int b)
 void ui_touch(SmzUi *u, int x, int y)
 {
     u->launching = 0;
+    if (u->race.ask_leave && (u->screen == UI_RACE_ROOM || u->screen == UI_RACE_READY)) {   /* only the box's two buttons, over the rows under it */
+        for (int i = 0; i < u->hit_count; i++) {
+            const UiHit *t = &u->hit[i];
+            if (t->kind == H_RACE && t->idx >= 100 && x >= t->x && y >= t->y && x < t->x + t->w && y < t->y + t->h) { u->race.ask = t->idx - 100; ui_input(u, BTN_A); }
+        }
+        return;
+    }
     for (int i = 0; i < u->hit_count; i++) {
         const UiHit *t = &u->hit[i];
         if (x < t->x || y < t->y || x >= t->x + t->w || y >= t->y + t->h) continue;
@@ -2451,7 +2488,8 @@ static void race_draw(SmzUi *u)
         for (int k = 0, first = u->race.cursor < 6 ? 0 : u->race.cursor - 5; k < 6 && first + k < u->race.room_count; k++) {   /* 6 rows that follow the cursor */
             const SmzRaceRoom *w = &u->race.rooms[first + k];
             snprintf(buf, sizeof buf, "%s  %s", w->creator, smz_race_format_name(w->format));
-            snprintf(note, sizeof note, "%d of %d", w->players, w->size);
+            if (w->players < 0) snprintf(note, sizeof note, "you left: join again");
+            else snprintf(note, sizeof note, "%d of %d", w->players, w->size);
             race_row(u, first + k, 36 + k * 32, buf, note, C_TEXT);
         }
         legend(u, u->race.room_count ? "A Join  B Back" : "B Back");
@@ -2515,6 +2553,19 @@ static void race_draw(SmzUi *u)
     default: break;
     }
     if (u->notice[0]) text(u, UI_W / 2, UI_H - 30, C_WARN, 1, u->notice);
+    if (u->race.ask_leave && (u->screen == UI_RACE_ROOM || u->screen == UI_RACE_READY)) {
+        int w = 200, h = 92, x = (UI_W - w) / 2, y = (UI_H - h) / 2;
+        rect(u, x - 1, y - 1, w + 2, h + 2, C_SEL);
+        rect(u, x, y, w, h, C_PANEL);
+        text(u, UI_W / 2, y + 10, C_TEXT, 1, "Leave this room?");
+        for (int k = 0; k < 2; k++) {
+            int bx = x + 12 + k * 92;
+            rect(u, bx, y + 36, 84, 26, u->race.ask == k ? C_SEL : C_BG);
+            hit(u, H_RACE, 100 + k, bx, y + 36, 84, 26);
+            text(u, bx + 42, y + 43, u->race.ask == k ? C_ACCENT : C_TEXT, 1, k ? "No" : "Yes");
+        }
+        text(u, UI_W / 2, y + 72, C_DIM, 1, "A Choose  B Stay");
+    }
 }
 
 void ui_draw(SmzUi *u)

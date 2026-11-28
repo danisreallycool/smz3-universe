@@ -132,6 +132,8 @@ typedef struct {
     int seed_code;    /* the Seed code row's value: the RUN tab shows the seed's code while it is 1 */
     int mr_where;     /* the Map Rando seeds row's value, a UI_MR_* */
     struct { int on, cursor, size, format, is_public, rooms_loaded, room_count, getting_ready, started, find_ms;   /* find_ms: since the list was last asked for */
+             int ask_leave, ask, net_notice;   /* "Leave this room?" is up, its row (1 No); the notice came from the server */
+             SmzRaceRoom left;                /* the ready room this player left (code "" none): Find a race offers it again */
              char code[8];                    /* the code typed to join, or the room picked in the list */
              char paused_code[8];             /* a paused race kept on this device ("" none), and when it goes on */
              int64_t paused_resume;

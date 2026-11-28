@@ -150,6 +150,12 @@ Changes on main since v0.15.0, for the next release's notes. Not built or tested
 
 ### Races
 
+- Races: B in the room or the ready room asks "Leave this room?" first, with No picked; on Android the in-race
+  leave boxes start on Stay too.
+- Races: a player who left the ready room before the start can join it again, with its code or from Find a race,
+  where it shows first ("you left: join again").
+- Races: a request turned away by Cloudflare's rate limit says "Too many requests: wait 10 s" (any other answer that
+  is not the server's gives its status), and a server error on the room screen goes away with the next good answer.
 - Races and Drafts tell the rivals each major item picked up ("got the Hookshot", "got the Titan's Mitt"), as the
   design always said; until now only bosses, pendants and crystals went out. Hearts, tanks, ammo and bottles stay quiet.
 

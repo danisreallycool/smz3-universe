@@ -393,11 +393,13 @@ module.exports = function race(ctx) {
             if ((room.game || 'smz3') !== game) return fail(res, 409, 'other game', { game: room.game || 'smz3' });
             const again = room.players.find(q => q.install === b.install && !q.left);
             if (again) return send(res, 200, { token: tokenOf(id, again.pid), id, code: room.code });   // the same device back in
-            if (room.state !== 'open') return fail(res, 409, 'closed');
+            const back = room.state === 'closed' && (room.gone || []).includes(b.install);   // left the ready room: may come back before the start
+            if (room.state !== 'open' && !back) return fail(res, 409, 'closed');
             if (room.players.length >= room.size) return fail(res, 409, 'full');
             const me = newPlayer(b);
             room.players.push(me);
-            note(room, 'system', me.pid, me.name + ' joined');
+            if (back) room.gone = room.gone.filter(i => i !== b.install);
+            note(room, 'system', me.pid, me.name + (back ? ' is back' : ' joined'));
             await store(room);
             send(res, 200, { token: tokenOf(id, me.pid), id, code: room.code });
           });
@@ -451,6 +453,7 @@ module.exports = function race(ctx) {
           if (me.left) return { room: view(room) };
           if (room.state === 'open' || room.state === 'closed') {
             room.players = room.players.filter(q => q !== me);
+            if (room.state === 'closed') room.gone = (room.gone || []).filter(i => i !== me.install).concat([me.install]).slice(-16);
             if (!room.players.length) { room.state = 'cancelled'; room.endedAt = now; room.endWhy = 'empty'; }
             else if (creator) room.creator = room.players[0].pid;   // the one who has been in longest
             if (room.state === 'closed' && room.players.length < 2) { room.state = 'open'; for (const q of room.players) q.ready = false; }

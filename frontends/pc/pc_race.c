@@ -87,8 +87,8 @@ static int request(const char *what, const char *fields, int with_token, int fin
     if (code < 0) { if (!keeps(what) && strcmp(what, "poll")) answer(RACE_ANS_ERROR, "No connection"); return -1; }
     if (code != 200) {
         char err[64];
-        smz_race_error(buf, err, sizeof err);
-        answer(RACE_ANS_ERROR, !strcmp(err, "version") ? "Other version: update the app" : err[0] ? err : "The server said no");
+        smz_race_refusal(code, buf, err, sizeof err);
+        answer(RACE_ANS_ERROR, err);
         return 0;
     }
     if (find) { answer(RACE_ANS_ROOMS, buf); return 0; }

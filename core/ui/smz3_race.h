@@ -53,6 +53,9 @@ int smz_race_read(SmzRace *r, const char *json, int64_t local_now);
 int smz_race_rooms(const char *json, SmzRaceRoom *rows, int max);
 /* The "error" of an answer, or "" (out gets at most cap bytes). */
 void smz_race_error(const char *json, char *out, size_t cap);
+/* What a player reads for a refused request: the server's error, or what the status says when the answer is not the
+ * server's (Cloudflare's rate limit answers 429 with a page of its own). */
+void smz_race_refusal(int status, const char *json, char *out, size_t cap);
 /* This player, or NULL. */
 const SmzRacePlayer *smz_race_me(const SmzRace *r);
 /* Server time now, from this device's clock. */

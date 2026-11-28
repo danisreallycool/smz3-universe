@@ -13479,10 +13479,10 @@ index c3c69c7..13cb599 100644
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
 new file mode 100644
-index 0000000..fd87356
+index 0000000..db2280c
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,215 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -13655,7 +13655,8 @@ index 0000000..fd87356
 +        if (code < 0) { if (!keeps(r.what) && r.what != "poll") answer(ERROR, "No connection"); return false }
 +        if (code != 200) {
 +            val err = runCatching { JSONObject(text).optString("error") }.getOrDefault("")
-+            answer(ERROR, if (err == "version") "Other version: update the app" else err.ifEmpty { "The server said no" })
++            // not the server's answer when there is no error: Cloudflare's rate limit sends 429 with a page of its own
++            answer(ERROR, when { err == "version" -> "Other version: update the app"; err.isNotEmpty() -> err; code == 429 -> "Too many requests: wait 10 s"; else -> "Server answered $code, try again" })
 +            return true
 +        }
 +        if (r.what == "open") { answer(ROOMS, text); return true }
@@ -13699,10 +13700,10 @@ index 0000000..fd87356
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
 new file mode 100644
-index 0000000..7ae8a2f
+index 0000000..808201b
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
-@@ -0,0 +1,621 @@
+@@ -0,0 +1,624 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -13956,6 +13957,7 @@ index 0000000..7ae8a2f
 +                Smz3Box.Option(stay) { },
 +            )
 +            back = { }; backLabel = stay
++            chosen = options.size - 1   // staying is the default: A and B swap places on Nintendo-layout handhelds
 +        }.show()
 +        return true
 +    }
@@ -13972,10 +13974,12 @@ index 0000000..7ae8a2f
 +            if (noAnswer) {
 +                title = "No connection"; message = "The race server has not answered for a minute."
 +                options = listOf(Smz3Box.Option("Leave") { onLeave() }, Smz3Box.Option("Keep waiting") { stay() })
++                chosen = 1
 +                backLabel = "Keep waiting"
 +            } else {
 +                title = "Leave the race?"
 +                options = listOf(Smz3Box.Option("Leave the race") { onLeave() }, Smz3Box.Option("Stay") { stay() })
++                chosen = 1
 +                backLabel = "Stay"
 +            }
 +            back = stay

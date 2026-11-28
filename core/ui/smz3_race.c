@@ -197,6 +197,15 @@ int smz_race_rooms(const char *json, SmzRaceRoom *rows, int max)
 
 void smz_race_error(const char *json, char *out, size_t cap) { str(json ? get(json, "error") : NULL, out, cap); }
 
+void smz_race_refusal(int status, const char *json, char *out, size_t cap)
+{
+    smz_race_error(json, out, cap);
+    if (!strcmp(out, "version")) snprintf(out, cap, "Other version: update the app");
+    else if (out[0]) return;
+    else if (status == 429) snprintf(out, cap, "Too many requests: wait 10 s");
+    else snprintf(out, cap, "Server answered %d, try again", status);
+}
+
 const SmzRacePlayer *smz_race_me(const SmzRace *r)
 {
     for (int i = 0; i < r->n; i++) if (r->you[0] && !strcmp(r->p[i].pid, r->you)) return &r->p[i];
