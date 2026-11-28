@@ -60,7 +60,9 @@ void smz_proof_check(const char *settings_json, const SmzProof *p, int64_t time_
     memset(v, 0, sizeof *v);
     v->checks = p->n;
     int sm = smz_settings_mode(settings_json) == SMZ_MODE_SM, z3 = smz_settings_mode(settings_json) == SMZ_MODE_Z3;
-    if (p->n < (strstr(settings_json, "\"challenge\":true") ? 1 : sm ? SMZ_PROOF_MIN_SM : SMZ_PROOF_MIN)) return reject(v, "too few checks");   /* a daily challenge may need only a few */
+    /* Only a goal set by the server (daily, Draft) may need few checks; a Championship's "challenge" flag alone does not lower it. */
+    int goal = strstr(settings_json, "\"goal\":\"") != NULL, championship = !goal && strstr(settings_json, "\"challenge\":true") != NULL;
+    if (p->n < (goal ? 1 : sm ? SMZ_PROOF_MIN_SM : SMZ_PROOF_MIN)) return reject(v, "too few checks");
     uint8_t used[SMZ_PROOF_MAX] = {0};
     int64_t last = 0;
     for (int i = 0; i < p->n; i++) {
@@ -75,8 +77,9 @@ void smz_proof_check(const char *settings_json, const SmzProof *p, int64_t time_
     if (time_ms - last > 20 * 60 * 1000 && time_ms - last > time_ms / 4) return reject(v, "run ends long after its last check");
 
     v->ok = 1;
-    if (strstr(settings_json, "\"nologic\"")) return;
-    if (sm) { if (smz_sm_proof_logic(settings_json, p, v)) return reject(v, "seed cannot be rebuilt"); }
+    int nologic = strstr(settings_json, "\"nologic\"") != NULL, goal_missed = 0;
+    if (nologic) { }   /* no seed given: only the timing rules below */
+    else if (sm) { if (smz_sm_proof_logic(settings_json, p, v)) return reject(v, "seed cannot be rebuilt"); }
     else if (z3) { if (smz_z3_proof_logic(settings_json, p, v)) return reject(v, "seed cannot be rebuilt"); }
     else {
         static SmzLogic logic;
@@ -91,6 +94,11 @@ void smz_proof_check(const char *settings_json, const SmzProof *p, int64_t time_
             int it = id >= 0 && id < 512 ? logic.seed.world.item_at[id] : -1;
             if (it > 0 && ni < 1100) { items[ni++] = it; dirty = 1; }
         }
+        if (championship) {   /* Ganon waits past Agahnim at the top of Ganon's Tower: its last chest must be in logic by the end */
+            smz_logic_reachable(&logic, items, ni, in_logic, 512);
+            for (int j = 0; j < (int)smz3_location_count && j < 512; j++)
+                if (!strcmp(smz3_locations[j].id, "GanonsTowerMoldormChest")) goal_missed = !in_logic[j];
+        }
     }
     if (v->out_of_logic * 10 > p->n) {
         v->suspect = 1;
@@ -101,5 +109,11 @@ void smz_proof_check(const char *settings_json, const SmzProof *p, int64_t time_
     } else if (time_ms / p->n < 6000) {
         v->suspect = 1;
         snprintf(v->reason, sizeof v->reason, "%d checks in %lld s", p->n, (long long)(time_ms / 1000));
+    } else if (goal_missed) {
+        v->suspect = 1;
+        snprintf(v->reason, sizeof v->reason, "final goal not in logic with the checks shown");
+    } else if (nologic) {
+        v->suspect = 1;
+        snprintf(v->reason, sizeof v->reason, "no seed to check the run against");
     }
 }
