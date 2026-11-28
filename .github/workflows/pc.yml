@@ -224,6 +224,9 @@ jobs:
           cp frontends/pc/ports/SMZ3.sh ports/
           cp dist/SMZ3-aarch64.AppImage ports/SMZ3/SMZ3.aarch64
           (cd ports && zip -r ../dist/SMZ3-ports-aarch64.zip .)
+      - name: Checksum every file
+        # the apps' self-update installs a file only when it matches its <file>.sha256 from this release
+        run: cd dist && for f in *; do sha256sum "$f" > "$f.sha256"; done
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}

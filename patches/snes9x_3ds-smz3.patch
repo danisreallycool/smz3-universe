@@ -1214,12 +1214,13 @@ new file mode 100644
 index 0000000..3b4b45d
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1708 @@
+@@ -0,0 +1,1786 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
 +
 +#include <3ds.h>
++#include <ctype.h>
 +#include <dirent.h>
 +#include <malloc.h>
 +#include <stdio.h>
@@ -1230,6 +1231,8 @@ index 0000000..3b4b45d
 +#include <time.h>
 +#define CURL_STATICLIB
 +#include <curl/curl.h>
++#include <mbedtls/sha256.h>
++#include <mbedtls/version.h>
 +
 +extern "C" {
 +#include "smz3_race.h"
@@ -2408,7 +2411,17 @@ index 0000000..3b4b45d
 +#define UPDATE_CHUNK (128 * 1024)
 +#define UPDATE_SOC (0x100000)
 +
-+struct UpdateSink { FILE *file; Handle cia; u64 at; u8 *buf; size_t n; bool failed; };
++struct UpdateSink { FILE *file; Handle cia; u64 at; u8 *buf; size_t n; bool failed; mbedtls_sha256_context sha; };
++
++#if MBEDTLS_VERSION_NUMBER >= 0x03000000
++#define sha256Starts mbedtls_sha256_starts
++#define sha256Update mbedtls_sha256_update
++#define sha256Finish mbedtls_sha256_finish
++#else
++#define sha256Starts mbedtls_sha256_starts_ret
++#define sha256Update mbedtls_sha256_update_ret
++#define sha256Finish mbedtls_sha256_finish_ret
++#endif
 +
 +static char gUpdateJson[256], gUpdateErr[40];
 +static volatile int gUpdateState;   // 0 idle, 1 working, 2 done, 3 failed
@@ -2450,6 +2463,7 @@ index 0000000..3b4b45d
 +{
 +    UpdateSink *s = (UpdateSink *)arg;
 +    size_t len = size * count;
++    sha256Update(&s->sha, (const unsigned char *)data, len);
 +    for (size_t done = 0; done < len;) {
 +        size_t k = len - done < UPDATE_CHUNK - s->n ? len - done : UPDATE_CHUNK - s->n;
 +        memcpy(s->buf + s->n, data + done, k);
@@ -2462,11 +2476,66 @@ index 0000000..3b4b45d
 +
 +static int updateProgress(void *, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t) { gUpdateTotal = total; gUpdateGot = now; return 0; }
 +
-+// Streams url into the sink: NULL once the whole file came (as long as the server said), else why not.
-+static const char *download(const char *url, UpdateSink *s)
++// HTTPS only, the redirect to GitHub's file host included.
++static void httpsOnly(CURL *c)
++{
++#if LIBCURL_VERSION_NUM >= 0x075500
++    curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https");
++    curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "https");
++#else
++    curl_easy_setopt(c, CURLOPT_PROTOCOLS, (long)CURLPROTO_HTTPS);
++    curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS, (long)CURLPROTO_HTTPS);
++#endif
++}
++
++struct SumBuf { char text[128]; size_t n; };
++
++static size_t sumWrite(char *data, size_t size, size_t count, void *arg)
++{
++    SumBuf *b = (SumBuf *)arg;
++    size_t len = size * count, k = len < sizeof b->text - 1 - b->n ? len : sizeof b->text - 1 - b->n;
++    memcpy(b->text + b->n, data, k);
++    b->n += k;
++    return len;
++}
++
++// The SHA-256 that url + ".sha256" (a sha256sum line the release publishes next to each file) gives, as 32 bytes.
++static bool fetchSum(const char *url, u8 want[32])
++{
++    char sumUrl[336];
++    SumBuf b = {};
++    snprintf(sumUrl, sizeof sumUrl, "%s.sha256", url);
++    CURL *c = curl_easy_init();
++    if (!c) return false;
++    curl_easy_setopt(c, CURLOPT_URL, sumUrl);
++    curl_easy_setopt(c, CURLOPT_USERAGENT, "smz3-3ds");
++    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
++    curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
++    curl_easy_setopt(c, CURLOPT_CAINFO, "romfs:/smz3/cacert.pem");
++    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 20L);
++    curl_easy_setopt(c, CURLOPT_TIMEOUT, 60L);
++    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, sumWrite);
++    curl_easy_setopt(c, CURLOPT_WRITEDATA, &b);
++    httpsOnly(c);
++    CURLcode rc = curl_easy_perform(c);
++    curl_easy_cleanup(c);
++    if (rc != CURLE_OK || b.n < 64) { log3dsWrite("update %s: curl %d, %u bytes", sumUrl, (int)rc, (unsigned)b.n); return false; }
++    for (int i = 0; i < 32; i++) {
++        unsigned v;
++        if (!isxdigit((unsigned char)b.text[2 * i]) || !isxdigit((unsigned char)b.text[2 * i + 1]) || sscanf(b.text + 2 * i, "%2x", &v) != 1) return false;
++        want[i] = (u8)v;
++    }
++    return true;
++}
++
++// Streams url into the sink, hashing it: NULL once the whole file came (as long as the server said) and its SHA-256 is want.
++static const char *download(const char *url, const u8 want[32], UpdateSink *s)
 +{
 +    CURL *c = curl_easy_init();
 +    if (!c) return "No network";
++    mbedtls_sha256_init(&s->sha);
++    sha256Starts(&s->sha, 0);
++    httpsOnly(c);
 +    curl_easy_setopt(c, CURLOPT_URL, url);
 +    curl_easy_setopt(c, CURLOPT_USERAGENT, "smz3-3ds");
 +    curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);   // GitHub answers with a redirect to its file host
@@ -2487,6 +2556,10 @@ index 0000000..3b4b45d
 +    if (rc != CURLE_OK) { log3dsWrite("update %s: curl %d", url, (int)rc); return s->failed ? "Couldn't write the SD card" : "Download failed"; }
 +    if (!sinkFlush(s)) return "Couldn't write the SD card";
 +    if (len <= 0 || (u64)len != s->at) { log3dsWrite("update %s: got %llu of %lld", url, (unsigned long long)s->at, (long long)len); return "Download incomplete"; }
++    u8 got[32];
++    sha256Finish(&s->sha, got);
++    mbedtls_sha256_free(&s->sha);
++    if (memcmp(got, want, 32)) { log3dsWrite("update %s: checksum mismatch", url); return "Download is corrupt"; }
 +    return NULL;
 +}
 +
@@ -2498,8 +2571,10 @@ index 0000000..3b4b45d
 +    snprintf(part, sizeof part, "%s.new", self);
 +    snprintf(old, sizeof old, "%s.old", self);
 +    snprintf(url, sizeof url, "%sSMZ3-3ds.3dsx", base);
++    u8 want[32];
++    if (!fetchSum(url, want)) return "The release has no checksum";
 +    if (!(s->file = fopen(part, "wb"))) return "Couldn't write the SD card";
-+    const char *err = download(url, s);
++    const char *err = download(url, want, s);
 +    if (fclose(s->file) && !err) err = "Couldn't write the SD card";
 +    s->file = NULL;
 +    if (!err) {
@@ -2517,11 +2592,13 @@ index 0000000..3b4b45d
 +{
 +    char url[320];
 +    snprintf(url, sizeof url, "%sSMZ3-3ds.cia", base);
++    u8 want[32];
++    if (!fetchSum(url, want)) return "The release has no checksum";
 +    Result rc = amInit();
 +    if (R_FAILED(rc)) { log3dsWrite("update: amInit %08lx", (unsigned long)rc); return "The console refused the install"; }
 +    const char *err = NULL;
 +    if (R_FAILED(rc = AM_StartCiaInstall(MEDIATYPE_SD, &s->cia))) { log3dsWrite("update: start %08lx", (unsigned long)rc); err = "The console refused the install"; }
-+    else if ((err = download(url, s))) AM_CancelCIAInstall(s->cia);
++    else if ((err = download(url, want, s))) AM_CancelCIAInstall(s->cia);   // a bad checksum is caught before Finish
 +    else if (R_FAILED(rc = AM_FinishCiaInstall(s->cia))) { log3dsWrite("update: finish %08lx", (unsigned long)rc); err = "The console refused the install"; }
 +    amExit();
 +    return err;
@@ -2536,7 +2613,8 @@ index 0000000..3b4b45d
 +    const char *err = NULL;
 +    u32 *soc = NULL;
 +    bool socOwn = false;
-+    if (!jsonStr(gUpdateJson, "base", base, sizeof base) || strncmp(base, "http", 4)) err = "No release to install";
++    if (!jsonStr(gUpdateJson, "base", base, sizeof base)) err = "No release to install";
++    else if (!smz3_release_base_ok(base)) err = "Not an official release";
 +    else if (!onNetwork()) err = "No wifi";
 +    else if (!curlReady || !(s.buf = (u8 *)malloc(UPDATE_CHUNK)) || !(soc = (u32 *)memalign(0x1000, UPDATE_SOC))) err = "Not enough memory";
 +    else {

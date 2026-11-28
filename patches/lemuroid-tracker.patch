@@ -14243,7 +14243,7 @@ new file mode 100644
 index 0000000..fa51cc8
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/AppUpdate.kt
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,108 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -14256,6 +14256,7 @@ index 0000000..fa51cc8
 +import java.io.File
 +import java.net.HttpURLConnection
 +import java.net.URL
++import java.security.MessageDigest
 +
 +/**
 + * The self-update: /api/version names the newest release, whose APK is downloaded to the cache and handed to the system
@@ -14263,6 +14264,7 @@ index 0000000..fa51cc8
 + */
 +object AppUpdate {
 +    private const val APK = "SMZ3-android-arm64.apk"
++    private val RELEASE_BASE = Regex("https://github\\.com/doctor-utsugi/smz3-universe/releases/download/v[0-9][0-9.]*/")
 +
 +    /** The last /api/version answer, kept for the menu's next opening. */
 +    @Volatile var latest: String? = null
@@ -14283,15 +14285,32 @@ index 0000000..fa51cc8
 +
 +    private fun apkFile(context: Context) = File(File(context.cacheDir, "update").apply { mkdirs() }, "smz3.apk")
 +
-+    /** Downloads the newest release's APK (redirects followed), reporting 0-100 to [progress]. Call off the main thread. */
-+    fun download(context: Context, progress: (Int) -> Unit): File {
-+        val url = JSONObject(latest ?: error("No update")).getString("base") + APK
-+        val out = apkFile(context)
++    /** Opens an HTTPS GET (redirects followed, which HttpURLConnection never does from https to http). */
++    private fun get(url: String): HttpURLConnection {
 +        val c = URL(url).openConnection() as HttpURLConnection
 +        c.connectTimeout = 15000
 +        c.readTimeout = 30000
++        if (c.responseCode != 200) { c.disconnect(); error("HTTP ${c.responseCode}") }
++        if (c.url.protocol != "https") { c.disconnect(); error("Not HTTPS") }
++        return c
++    }
++
++    /**
++     * Downloads the newest release's APK, reporting 0-100 to [progress], and keeps it only when its SHA-256 matches the
++     * release's <APK>.sha256. Only this repository's GitHub releases are taken, whatever base the server names. Call off
++     * the main thread.
++     */
++    fun download(context: Context, progress: (Int) -> Unit): File {
++        val base = JSONObject(latest ?: error("No update")).getString("base")
++        if (!RELEASE_BASE.matches(base)) error("Not an official release: $base")
++        val url = base + APK
++        val want = get("$url.sha256").let { c -> try { c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() } }
++            .trim().take(64).lowercase()
++        if (!Regex("[0-9a-f]{64}").matches(want)) error("The release has no checksum")
++        val out = apkFile(context)
++        val sha = MessageDigest.getInstance("SHA-256")
++        val c = get(url)
 +        try {
-+            if (c.responseCode != 200) error("HTTP ${c.responseCode}")
 +            val total = c.contentLengthLong
 +            var done = 0L
 +            c.inputStream.use { input ->
@@ -14301,12 +14320,14 @@ index 0000000..fa51cc8
 +                        val n = input.read(buf)
 +                        if (n < 0) break
 +                        output.write(buf, 0, n)
++                        sha.update(buf, 0, n)
 +                        done += n
 +                        if (total > 0) progress((done * 100 / total).toInt())
 +                    }
 +                }
 +            }
 +            if (total > 0 && done != total) error("Download cut short")
++            if (sha.digest().joinToString("") { "%02x".format(it) } != want) error("Checksum mismatch")
 +        } catch (e: Exception) {
 +            out.delete()
 +            throw e
