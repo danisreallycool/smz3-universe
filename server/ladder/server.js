@@ -73,7 +73,7 @@ const hmac = s => crypto.createHmac('sha256', SECRET).update(s).digest('hex');
 const PREFIX_FILE = path.join(DIR, 'token-prefix-since');
 if (!fs.existsSync(PREFIX_FILE)) fs.writeFileSync(PREFIX_FILE, String(Date.now()));
 const PREFIX_SINCE = Number(fs.readFileSync(PREFIX_FILE, 'utf8')) || Date.now();
-const LEGACY_MS = 24 * 3600 * 1000;
+const LEGACY_MS = MAX_MS;   // a ladder token handed out before the change can still finish its run
 const sign = (kind, body) => hmac(kind + ':' + body);
 function signedBy(kind, body, sig, startedAt) {
   const same = want => { const a = Buffer.from(String(sig)), b = Buffer.from(want); return a.length === b.length && crypto.timingSafeEqual(a, b); };
@@ -183,7 +183,9 @@ const presetOf = (game, v) => v === undefined || v === null || v === '' ? '' : P
 const presetList = Object.fromEntries(Object.entries(PRESETS).map(([g, ps]) => [g, Object.entries(ps).map(([key, p]) => ({ key, name: p.name }))]));
 
 // An Original run's seed as the client sends it: up to 9 digits, or 12 for a Map Rando preset (the seeds the games come with).
-const seedOk = (game, preset, seed) => (preset && PRESETS[game][preset].sm ? /^\d{1,12}$/ : /^\d{1,9}$/).test(String(seed || ''));
+// the apps pick seeds up to 2^31-1 (10 digits); Map Rando presets take longer ones
+const seedOk = (game, preset, seed) => preset && PRESETS[game][preset].sm ? /^\d{1,12}$/.test(String(seed || ''))
+  : /^\d{1,10}$/.test(String(seed || '')) && Number(seed) <= 2147483647;
 
 // The rules a ladder fixes, as the settings the checker rebuilds the seed from. Without a seed the checker keeps only its
 // timing rules and holds the run.
@@ -392,7 +394,9 @@ http.createServer((req, res) => {
         const sameTable = r => gameOfRun(r) === game && r.kind === kind && (r.preset || '') === preset && (kind === 'original' || periodOfRun(r) === month);
         const shown = db.runs.filter(r => !r.hold && sameTable(r));
         const best = Math.min(Infinity, ...shown.filter(r => r.install === install).map(r => r.timeMs));
-        const hold = verdict.suspect ? verdict.reason : kind === 'original' && !seedOk(game, preset, b.seed) ? 'no seed to check against'
+        // older Android builds send no seed over 9 digits: as before, such a run is judged on its timing rules only
+        const noSeed = kind === 'original' && !seedOk(game, preset, b.seed);
+        const hold = verdict.suspect && !(noSeed && /no seed/.test(verdict.reason)) ? verdict.reason
           : timeMs < best ? speedHold(shown.filter(r => r.install !== install).map(r => r.timeMs), timeMs) : null;
         if (hold) console.log('finish held', game, kind, preset, timeMs, hold);
         const mine = db.runs.findIndex(r => r.install === install && sameTable(r) && !r.hold === !hold);
