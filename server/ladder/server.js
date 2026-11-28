@@ -113,19 +113,29 @@ function onlyKeys(b, keys) {
   return b && typeof b === 'object' && !Array.isArray(b) && Object.keys(b).every(k => keys.includes(k));
 }
 
+// Who a limit counts: an IPv4 address, or an IPv6 /64 (one home or one host gets a whole /64 to pick from).
+function clientKey(ip) {
+  const a = String(ip || '').replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '').split('%')[0];
+  if (!a.includes(':')) return a;
+  const [head, tail] = a.split('::'), h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? h : h.concat(Array(Math.max(0, 8 - h.length - t.length)).fill('0'), t);
+  return groups.slice(0, 4).map(g => (parseInt(g, 16) || 0).toString(16)).join(':');
+}
+
 const hits = new Map();
 function limited(bucket, ip, max) {
-  const now = Date.now(), key = bucket + ip;
+  const now = Date.now(), key = bucket + '|' + clientKey(ip);
   const list = (hits.get(key) || []).filter(t => now - t < 3600000);
   list.push(now);
+  if (list.length > max + 1) list.splice(0, list.length - max - 1);   // enough to tell it is over, however hard it is hit
   hits.set(key, list);
   return list.length > max;
 }
 
 setInterval(() => {
   const now = Date.now();
-  for (const [k, list] of hits) if (!list.some(t => now - t < 3600000)) hits.delete(k);
-}, 600000).unref();
+  for (const [k, list] of hits) if (!list.length || now - list[list.length - 1] >= 3600000) hits.delete(k);
+}, 60000).unref();
 
 const periodOfRun = r => r.period || r.month;
 
