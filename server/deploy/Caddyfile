@@ -109,7 +109,7 @@ smz3.com, www.smz3.com {
 			import app
 		}
 		handle {
-			header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+			header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 			root * /srv/smz3-site
 			# the site's own routes (frontends/site/site.js) are one page; anything else is a file or a 404
 			@route path /games /downloads /faq /credits /rankings /ladder /ladder/*

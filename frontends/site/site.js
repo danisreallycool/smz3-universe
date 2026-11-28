@@ -220,14 +220,27 @@
       renderDaily();
     }
   }
-  // "Start with Hammer", "Kraid already defeated": one chip each, with its icon
+  // Which game an icon belongs to, for the tint of its item slot; chest, map, compass and the like belong to both.
+  const SM_ICONS = new Set(['missile', 'super-missile', 'power-bomb', 'energy-tank', 'reserve-tank', 'morph-ball', 'morph-bombs',
+    'charge-beam', 'ice-beam', 'wave-beam', 'spazer', 'plasma-beam', 'grapple', 'xray', 'varia', 'gravity', 'hijump',
+    'speed-booster', 'space-jump', 'screw-attack', 'spring-ball', 'kraid', 'phantoon', 'draygon', 'ridley', 'sporespawn',
+    'crocomire', 'botwoon', 'motherbrain', 'goldentorizo', 'metroid']);
+  const BOTH_ICONS = new Set(['chest', 'map', 'compass', 'daily', 'portal']);
+  const slotGame = key => !key || BOTH_ICONS.has(key) ? 'any' : SM_ICONS.has(key) ? 'sm' : 'z3';
+
+  // "Start with Hammer", "Kraid already defeated": one item slot each
   function chips(box, list) {
     for (const s of Array.isArray(list) ? list : []) {
       const text = String(s).replace(/^Start with /, '');
-      const li = el('li', 'chip' + (/already defeated/i.test(text) ? ' chip-done' : ''));
-      const i = icon(iconFor(null, text), 'icon-chip');
-      if (i) li.append(i);
-      li.append(el('span', '', text));
+      const done = /\s*already defeated$/i.test(text);
+      const name = text.replace(/\s*already defeated$/i, '');
+      const key = iconFor(null, text);
+      const li = el('li', 'chip chip-' + slotGame(key) + (done ? ' chip-done' : ''));
+      const slot = el('span', 'chip-box');
+      const i = icon(key, 'icon-chip');
+      if (i) slot.append(i);
+      li.append(slot, el('span', 'chip-label', name));
+      if (done) li.append(el('span', 'chip-tag', 'Defeated'));
       box.append(li);
     }
   }
@@ -276,13 +289,26 @@
   }
 
   // ---------- downloads ----------
+  // Each button points at the release page until GitHub confirms its file is in the release; then it links the file, and a
+  // file the release does not have hides its button. If GitHub does not answer, the buttons keep the release page.
   function loadVersion() {
     getJson('/api/version').then(d => {
       const tag = typeof d.tag === 'string' ? d.tag : '', base = typeof d.base === 'string' ? d.base : '';
       if (!tag) throw new Error('no tag');
       $('dl-version').textContent = tag;
       if (!/^https:\/\/github\.com\/doctor-utsugi\/smz3-universe\/releases\/download\/[^/]+\/$/.test(base)) return;
-      document.querySelectorAll('a[data-asset]').forEach(a => { a.href = base + a.dataset.asset; });
+      return getJson('https://api.github.com/repos/doctor-utsugi/smz3-universe/releases/tags/' + encodeURIComponent(tag)).then(r => {
+        const have = new Set((Array.isArray(r.assets) ? r.assets : []).map(x => x && x.name));
+        if (!have.size) return;
+        document.querySelectorAll('a[data-asset]').forEach(a => {
+          if (have.has(a.dataset.asset)) a.href = base + a.dataset.asset;
+          else a.hidden = true;
+        });
+        document.querySelectorAll('.plat').forEach(p => {
+          const links = p.querySelectorAll('a[data-asset]');
+          if (links.length && [...links].every(a => a.hidden)) p.hidden = true;
+        });
+      }).catch(() => {});
     }).catch(() => { $('dl-version').textContent = 'see GitHub'; });
   }
 

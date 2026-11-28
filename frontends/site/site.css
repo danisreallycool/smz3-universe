@@ -166,13 +166,7 @@ img { display: block; }
 .game-name { margin: 0; display: flex; flex-direction: column; font-family: var(--head); font-size: 24px; line-height: 1.15; color: var(--text); text-wrap: balance; }
 .game-sub { font-size: 14px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--hue); margin-top: 4px; }
 .game-text { margin: 0; color: var(--soft); font-size: 15px; }
-.game-modes { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.game-modes li {
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 999px;
-  background: rgba(11, 17, 24, 0.7); border: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--tab);
-}
-.game-modes .icon { width: 18px; height: 18px; }
-.mode-detail { font-weight: 400; color: var(--dim); }
+.game-modes { list-style: none; margin: 6px 0 0; padding: 2px; display: flex; flex-wrap: wrap; gap: 10px 12px; }
 @media (prefers-reduced-motion: no-preference) {
   .game { transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s cubic-bezier(0.16, 1, 0.3, 1); }
   .game:hover { transform: translateY(-3px); box-shadow: 0 14px 28px rgba(0, 0, 0, 0.45); }
@@ -267,10 +261,9 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 /* Icons: pixel art from SMZ3 Cas' Sprites, scaled without blur */
 .icon { width: 24px; height: 24px; object-fit: contain; image-rendering: pixelated; flex: none; }
 .icon-slot { display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.icon-big { width: 56px; height: 56px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); }
+.icon-big { width: 56px; height: 56px; margin: 2px; background: #070b12; box-shadow: 0 -2px 0 0 #8a9bb8, 0 2px 0 0 #8a9bb8, -2px 0 0 0 #8a9bb8, 2px 0 0 0 #8a9bb8, inset 2px 2px 0 rgba(0, 0, 0, 0.6), inset -2px -2px 0 rgba(255, 255, 255, 0.12); }
 .icon-big .icon { width: 40px; height: 40px; }
-.icon-chip { width: 18px; height: 18px; }
-.icon-goal { width: 28px; height: 28px; }
+.icon-goal { width: 36px; height: 36px; padding: 4px; margin: 2px; background: #070b12; box-shadow: 0 -2px 0 0 #8a9bb8, 0 2px 0 0 #8a9bb8, -2px 0 0 0 #8a9bb8, 2px 0 0 0 #8a9bb8; }
 
 /* Today: the game picker over the two live cards */
 .today-wrap { display: flex; flex-direction: column; gap: 12px; }
@@ -281,13 +274,37 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .daily-body { display: flex; gap: 14px; align-items: center; margin-top: 6px; }
 .daily-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .card-daily .card-main, #l-daily-info .card-main { font-size: 18px; }
-.chips { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.chips { list-style: none; margin: 12px 0 0; padding: 2px; display: flex; flex-wrap: wrap; gap: 10px 12px; }
+
+/* Item slots, drawn like the item menus of the two games: a window with a stepped pixel frame (the four 2px shadows leave
+   the corners out), a sunken box for the sprite, the name in the display face. Zelda items sit in a royal-blue window,
+   Super Metroid items in the dark teal of its pause screen, shared ones in slate. */
 .chip {
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 999px;
-  background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; color: var(--soft);
+  --frame: #8a9bb8; --fill-a: #1b2638; --fill-b: #111925; --box: #070b12; --ink: var(--text);
+  display: inline-flex; align-items: center; gap: 8px; padding: 3px 10px 3px 3px;
+  background: linear-gradient(180deg, var(--fill-a), var(--fill-b));
+  box-shadow: 0 -2px 0 0 var(--frame), 0 2px 0 0 var(--frame), -2px 0 0 0 var(--frame), 2px 0 0 0 var(--frame);
+  margin: 2px; font-family: var(--head); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; color: var(--ink);
 }
-.chip-done { color: var(--dim); }
-.chip-done span { text-decoration: line-through; text-decoration-color: rgba(135, 147, 166, 0.6); }
+.chip-z3, .game-z3 .chip { --frame: #d8c88a; --fill-a: #2a4aa8; --fill-b: #142a6a; --box: #0a1640; }
+.chip-sm, .game-sm .chip { --frame: #46c6a2; --fill-a: #12353a; --fill-b: #0a1d22; --box: #04100f; }
+.game-smz3 .chip { --frame: #e0a85a; --fill-a: #3a2a18; --fill-b: #1f170e; --box: #0f0a05; }
+.chip-box {
+  position: relative; width: 30px; height: 30px; flex: none; display: grid; place-items: center;
+  background: var(--box); box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.6), inset -2px -2px 0 rgba(255, 255, 255, 0.12);
+}
+.icon-chip { width: 24px; height: 24px; }
+.chip-label { line-height: 1.2; }
+.chip .mode-detail { font-family: var(--body); font-weight: 400; letter-spacing: 0; font-size: 12px; color: var(--soft); opacity: 0.85; }
+/* A boss that is already down: its sprite greys out behind a pixel X, and a small tag says so */
+.chip-done { --frame: #5d6676; --fill-a: #1a1e26; --fill-b: #12151b; --ink: var(--dim); }
+.chip-done .icon-chip { filter: grayscale(1) brightness(0.55); }
+.chip-done .chip-box::after {
+  content: ''; position: absolute; inset: 5px;
+  background: linear-gradient(45deg, transparent 43%, #ff5d6c 43% 57%, transparent 57%),
+    linear-gradient(-45deg, transparent 43%, #ff5d6c 43% 57%, transparent 57%);
+}
+.chip-tag { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #ff8a96; }
 .goals-list .goal { display: flex; gap: 10px; align-items: center; }
 .goal-body { flex: 1; min-width: 0; }
 
