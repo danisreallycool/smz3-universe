@@ -7,6 +7,28 @@ REJECT. The Oracle security list matches. It stays like this while `smz3-univers
 `smz3.com` / `api.smz3.com`: phase B cuts the duckdns site off, including its Let's Encrypt renewals. Remove the duckdns
 block from the Caddyfile (and the `caddy-4xx` fail2ban jail, which then sees nothing) in the same change.
 
+## Flood limit (phase A, applied)
+
+The duckdns site is direct, so Cloudflare does not absorb a flood there. New connections to 80 and 443 from anything but a
+Cloudflare range go through `SMZ3-FLOOD`: over 20 a second per source address (burst 100) are dropped. In
+`/etc/iptables/rules.v4` (`*filter`): the chain declared next to the others, the jump right before the port 80 ACCEPT,
+and the chain's rules before `COMMIT`:
+
+```
+:SMZ3-FLOOD - [0:0]
+-A INPUT -p tcp -m state --state NEW -m multiport --dports 80,443 -j SMZ3-FLOOD
+-A SMZ3-FLOOD -s 173.245.48.0/20 -j RETURN
+...                                   (one RETURN per range of www.cloudflare.com/ips-v4, as in phase B)
+-A SMZ3-FLOOD -s 131.0.72.0/22 -j RETURN
+-A SMZ3-FLOOD -m hashlimit --hashlimit-above 20/sec --hashlimit-burst 100 --hashlimit-mode srcip --hashlimit-name smz3-flood --hashlimit-htable-expire 60000 -j DROP
+```
+
+Apply it live with `iptables -N` / `-A` / `-I` rather than `iptables-restore`, which would drop fail2ban's chains and bans;
+check the file with `sudo sh -c 'iptables-restore --test < /etc/iptables/rules.v4'`. Many requests over one kept-alive
+connection are fail2ban's `caddy-flood` jail (600 a minute). Phase B replaces the jump with the `CLOUDFLARE` one.
+Rollback: `sudo iptables -D INPUT -p tcp -m state --state NEW -m multiport --dports 80,443 -j SMZ3-FLOOD`,
+`sudo iptables -F SMZ3-FLOOD && sudo iptables -X SMZ3-FLOOD`, and the lines out of the file.
+
 ## Phase B: iptables
 
 In `/etc/iptables/rules.v4`, in `*filter`: declare the chain next to the other chains, replace the two ACCEPT lines for
