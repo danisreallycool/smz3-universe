@@ -17,7 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const limits = require('./limits');
 
 const HOURS = [6, 14, 22];
 const LENGTH = 4 * 3600 * 1000;
@@ -69,19 +69,20 @@ module.exports = function daily(ctx) {
 
   // The challenge of a window, generated once and kept in data/daily/<id>.json.
   const cache = new Map(), pending = new Map();
+  const checking = new Set();   // window + install of the finishes whose proof is being checked
   function challenge(id, done) {
     if (cache.has(id)) return done(null, cache.get(id));
     const file = path.join(CDIR, id + '.json');
     try { const c = JSON.parse(fs.readFileSync(file, 'utf8')); cache.set(id, c); return done(null, c); } catch (e) {}
     if (pending.has(id)) return pending.get(id).push(done);
     pending.set(id, [done]);
-    execFile(BIN, gameOfWindow(id) === 'smz3' ? [id] : ['--' + gameOfWindow(id), id], { timeout: 60000, maxBuffer: 1 << 20 }, (err, out) => {
+    limits.run(BIN, gameOfWindow(id) === 'smz3' ? [id] : ['--' + gameOfWindow(id), id], { timeout: 60000, maxBuffer: 1 << 20 }, undefined, (err, out) => {
       let c = null;
       try { c = JSON.parse(out); } catch (e) {}
       if (c) { fs.writeFileSync(file, JSON.stringify(c)); cache.set(id, c); }
       for (const cb of pending.get(id)) cb(c ? null : 'challenge not available', c);
       pending.delete(id);
-    });
+    }, true);
   }
   const seen = new Map();   // window -> Map(install -> last time it asked)
   const CHAT_LEN = 80, CHAT_PER_MIN = 12, CHAT_KEEP = 60;
@@ -252,7 +253,12 @@ module.exports = function daily(ctx) {
         if (!Number.isInteger(b.timeMs) || b.timeMs < MIN_MS || b.timeMs > elapsed) return send(res, 400, { error: 'invalid time' });
         const mine = () => (db.results[w.id] || []).find(r => r.install === t.install);
         if (mine()) return send(res, 200, { ok: true, duplicate: true });
+        const key = w.id + ' ' + t.install;
+        if (checking.has(key)) return send(res, 409, { error: 'already being checked' });   // the apps send it again later
+        checking.add(key);
         verifyProof('daily', w.id, b, b.timeMs, (err, verdict) => {
+          checking.delete(key);
+          if (err === limits.BUSY) { res.setHeader('Retry-After', '30'); return send(res, 503, { error: 'busy, try again soon' }); }
           if (err) { console.log('daily finish refused', w.id, b.timeMs, err); return send(res, 400, { error: 'not accepted' }); }
           if (mine()) return send(res, 200, { ok: true, duplicate: true });
           const late = t.startedAt + b.timeMs > w.closesAt, c = cache.get(w.id);

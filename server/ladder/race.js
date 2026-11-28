@@ -18,7 +18,7 @@
 //   GET  /api/race/ladder?format=full|sprint|half&game=   (Draft has no ladder; Super Metroid has full only)
 // Room states: open (players join), closed (skins, ready room; the seed is out), running (from startAt), finished, cancelled.
 const fs = require('fs');
-const { execFile } = require('child_process');
+const limits = require('./limits');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -77,11 +77,11 @@ module.exports = function race(ctx) {
   // The Draft reserve of each game: each one new (a random id), never handed out twice.
   const drafts = { smz3: [], sm: [], z3: [] }, making = {};
   function makeDraft(game, done) {
-    execFile(DRAFT_BIN, [DRAFT_ARG[game], crypto.randomBytes(6).toString('hex')], { timeout: 60000, maxBuffer: 1 << 20 }, (err, out) => {
+    limits.run(DRAFT_BIN, [DRAFT_ARG[game], crypto.randomBytes(6).toString('hex')], { timeout: 60000, maxBuffer: 1 << 20 }, undefined, (err, out) => {
       let d = null;
       try { if (!err) d = JSON.parse(out); } catch (e) {}
       done(d && d.settings && d.goal ? d : null);
-    });
+    }, true);
   }
   function fillDrafts(game) {
     if (making[game] || drafts[game].length >= DRAFT_POOL) return;

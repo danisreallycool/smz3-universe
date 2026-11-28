@@ -47,7 +47,7 @@ const MIN_MS = { smz3: { original: 60 * MIN, monthly: 60 * MIN, weekly: 30 * MIN
 const minMs = (game, kind, preset) => (MIN_MS[game] || MIN_MS.smz3)[preset || kind] || MIN_MS.smz3.original;
 const MAX_MS = 3 * 24 * 3600 * 1000;      // a token is good for this long after it was issued
 const MAX_BODY = 16384;
-const { execFile } = require('child_process');
+const limits = require('./limits');
 const CHECKER = process.env.SMZ3CHECK || path.join(__dirname, 'smz3check');
 const START_PER_HOUR = 20;
 const FINISH_PER_HOUR = 20;
@@ -60,6 +60,7 @@ const SECRET = fs.readFileSync(SECRET_FILE, 'utf8').trim();
 let db = { runs: [], used: [] };
 try { db = JSON.parse(fs.readFileSync(DATA, 'utf8')); } catch (e) {}
 const used = new Set(db.used);
+const inflight = new Set();   // token ids whose proof is being checked right now
 function save() {
   db.used = [...used].slice(-5000);
   fs.writeFileSync(DATA + '.tmp', JSON.stringify(db));
@@ -206,18 +207,18 @@ function proofSettings(game, kind, period, seed, preset) {
   return JSON.stringify(s);
 }
 
-function verifyProof(game, kind, period, b, timeMs, done, preset) {
+// done(limits.BUSY) when the checker queue is full (never with must): the caller answers 503 and the client sends it again.
+function verifyProof(game, kind, period, b, timeMs, done, preset, must) {
   const settings = proofSettings(game, kind, period, b.seed, preset);
-  const child = execFile(CHECKER, [String(timeMs)], { timeout: 60000, maxBuffer: 1 << 16 }, (err, out) => {
+  const queued = limits.run(CHECKER, [String(timeMs)], { timeout: 60000, maxBuffer: 1 << 16 }, settings + '\n' + b.proof, (err, out) => {
     let v;
     try { v = JSON.parse(out); } catch (e) { return done('proof check failed'); }
     if (!v.ok) return done('proof refused: ' + v.reason);
     const verdict = { suspect: !!v.suspect, reason: v.reason };
     if (typeof v.smBits === 'string') return mapRandoLogic(settings, v.smBits, verdict, done);
     done(null, verdict);
-  });
-  child.stdin.on('error', () => {});
-  child.stdin.end(settings + '\n' + b.proof);
+  }, must);
+  if (!queued) done(limits.BUSY);
 }
 
 // Map Rando's own logic (maprando.js) holds a run with over 1 in 10 checks out of logic. A finish waits MR_WAIT_MS (clients
@@ -229,7 +230,8 @@ function mapRandoLogic(settings, bits, verdict, done) {
   mapRandoRoutes.check(settings, bits, (err, inLogic) => {
     clearTimeout(timer);
     let hold = null;
-    if (err) console.log('map rando logic check failed:', err.message);
+    if (err && err.busy) hold = 'Map Rando logic not checked: its queue was full';
+    else if (err) console.log('map rando logic check failed:', err.message);
     else {
       const out = inLogic.filter(x => !x).length;
       if (out * 10 > inLogic.length) hold = out + ' of ' + inLogic.length + ' checks out of logic';
@@ -258,7 +260,8 @@ function readJson(req, res, then) {
 
 // daily.js and race.js check proofs as (kind, period, b, timeMs, done): their settings come whole (a window's challenge, a
 // room's settings) and carry their own game, so no ladder game is needed.
-const verifyChallenge = (kind, period, b, timeMs, done) => verifyProof('smz3', kind, period, b, timeMs, done);
+// A race's finish waits for a slot instead (must): its client does not send a refused finish again.
+const verifyChallenge = (kind, period, b, timeMs, done) => verifyProof('smz3', kind, period, b, timeMs, done, undefined, kind === 'race');
 
 const CLOCK_SHIFT = Number(process.env.DAILY_CLOCK_SHIFT_MS || 0);   // local tests only: moves the daily challenge's clock
 // Every route but players.js sees a device's player id in place of its install id (players.js, PLAN_ROMM_SYNC.md).
@@ -383,7 +386,11 @@ http.createServer((req, res) => {
       const timeMs = b.timeMs, elapsed = Date.now() - Number(startedAt);
       if (!Number.isInteger(timeMs) || timeMs < minMs(game, kind, preset) || timeMs > MAX_MS || timeMs > elapsed || elapsed > MAX_MS) return send(res, 400, { error: 'invalid time' });
       if (used.has(id)) return send(res, 200, { ok: true, duplicate: true });
+      if (inflight.has(id)) return send(res, 409, { error: 'already being checked' });   // the apps send it again later
+      inflight.add(id);
       verifyProof(game, kind, month, b, timeMs, (err, verdict) => {
+        inflight.delete(id);
+        if (err === limits.BUSY) { res.setHeader('Retry-After', '30'); return send(res, 503, { error: 'busy, try again soon' }); }
         if (err) { console.log('finish refused', game, kind, preset, timeMs, err); return send(res, 400, { error: 'not accepted' }); }
         if (used.has(id)) return send(res, 200, { ok: true, duplicate: true });
         used.add(id);
