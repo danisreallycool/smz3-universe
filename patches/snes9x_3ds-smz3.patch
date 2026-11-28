@@ -3283,10 +3283,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..39a6372
+index 0000000..66a41a2
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6452 @@
+@@ -0,0 +1,6467 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -5061,9 +5061,18 @@ index 0000000..39a6372
 +    return w;
 +}
 +
-+// A Map Rando seed built on this console: a panel on the busy screen with the time so far, the two steps (the data,
-+// then the item placement tries, which run until one makes a beatable seed) and what a seed usually takes here
-+// (45 s for a Season 5 seed on a New 3DS, up to about twice that for the heaviest).
++// A Map Rando seed built on this console: the time so far, the two steps (the data, then the item placement tries,
++// which run until one makes a beatable seed) and a bar against the usual two minutes.
++static void mrMark(int x, int y, int state)   // 0 pending dot, 1 under way (play arrow), 2 done (check mark)
++{
++    if (state == 0) ui3dsDrawRect(x + 3, y + 5, x + 5, y + 7, PALETTE[C_DIM]);
++    else if (state == 1) for (int c = 0; c < 5; c++) ui3dsDrawRect(x + c + 1, y + 2 + c, x + c + 2, y + 11 - c, PALETTE[C_ACCENT]);
++    else {
++        for (int c = 0; c < 3; c++) ui3dsDrawRect(x + c, y + 6 + c, x + c + 2, y + 8 + c, PALETTE[C_GREEN]);
++        for (int c = 0; c < 6; c++) ui3dsDrawRect(x + 3 + c, y + 7 - c, x + 5 + c, y + 9 - c, PALETTE[C_GREEN]);
++    }
++}
++
 +static void drawMrWait(void)
 +{
 +    unsigned secs = 0, tries = 0;
@@ -5074,23 +5083,29 @@ index 0000000..39a6372
 +    int cx0 = clipX0, cy0 = clipY0, cx1 = clipX1, cy1 = clipY1;
 +    trkFb = (u16 *)gfxGetFramebuffer(scr, GFX_LEFT, NULL, NULL);
 +    clipX0 = 0; clipY0 = 0; clipX1 = 320; clipY1 = 240;
-+    const int X0 = 24, X1 = 296, Y0 = 52, Y1 = 200, MID = (X0 + X1) / 2;
-+    ui3dsDrawRect(X0, Y0, X1, Y1, PALETTE[C_PANEL]);
-+    ui3dsDrawRect(X0, Y0, X1, Y0 + 2, PALETTE[C_ACCENT]);
-+    ui3dsDrawStringWithNoWrapping(scr, X0, Y0 + 12, X1, Y0 + 26, PALETTE[C_TEXT], HALIGN_CENTER, "Building your Map Rando seed");
++    const int L = 44, R = 276;
++    ui3dsDrawRect(0, 0, 320, 240, PALETTE[C_BG]);
++    ui3dsDrawStringWithNoWrapping(scr, 0, 18, 320, 32, PALETTE[C_ACCENT], HALIGN_CENTER, "MAP RANDO");
++    ui3dsDrawStringWithNoWrapping(scr, 0, 34, 320, 48, PALETTE[C_TEXT], HALIGN_CENTER, "Building your seed");
 +    char t[12];
 +    snprintf(t, sizeof t, "%u:%02u", secs / 60, secs % 60);
-+    bigText(MID - ui3dsGetStringWidth(t, 0, 0xffff, 28) / 2, Y0 + 34, 28, PALETTE[C_ACCENT], t);
-+    const int BX0 = X0 + 20, BX1 = X1 - 20, BY = Y0 + 78, SPLIT = (BX0 + BX1) / 2;   // two steps on one bar
-+    ui3dsDrawRect(BX0, BY, SPLIT - 2, BY + 4, step > 1 ? PALETTE[C_GREEN] : PALETTE[C_SEL]);
-+    ui3dsDrawRect(SPLIT + 2, BY, BX1, BY + 4, PALETTE[C_SEL]);
-+    int lo = step > 1 ? SPLIT + 2 : BX0, hi = step > 1 ? BX1 : SPLIT - 2, run = 36;   // the step under way: a block sweeps it
-+    int at = lo + (int)(osGetTime() % 1600) * (hi - lo + run) / 1600 - run;
-+    ui3dsDrawRect(at < lo ? lo : at, BY, at + run > hi ? hi : at + run, BY + 4, PALETTE[C_ACCENT]);
-+    ui3dsDrawStringWithNoWrapping(scr, BX0, BY + 9, SPLIT, BY + 23, step == 1 ? PALETTE[C_TEXT] : PALETTE[C_DIM], HALIGN_CENTER, "Loading data");
-+    ui3dsDrawStringWithNoWrapping(scr, SPLIT, BY + 9, BX1, BY + 23, step == 2 ? PALETTE[C_TEXT] : PALETTE[C_DIM], HALIGN_CENTER, "Placing items");
-+    if (tries) { snprintf(t, sizeof t, "try %u", tries); ui3dsDrawStringWithNoWrapping(scr, SPLIT, BY + 24, BX1, BY + 38, PALETTE[C_DIM], HALIGN_CENTER, t); }
-+    ui3dsDrawStringWithNoWrapping(scr, X0, Y1 - 20, X1, Y1 - 6, PALETTE[C_DIM], HALIGN_CENTER, "Usually 30 s to 2 min");
++    bigText(160 - ui3dsGetStringWidth(t, 0, 0xffff, 32) / 2, 60, 32, PALETTE[C_TEXT], t);
++    static const char *const steps[2] = { "Loading data", "Placing items" };
++    for (int i = 0; i < 2; i++) {
++        int y = 106 + i * 18, state = step > i + 1 ? 2 : step == i + 1 ? 1 : 0;
++        int color = state == 1 ? PALETTE[C_ACCENT] : state == 2 ? PALETTE[C_GREEN] : PALETTE[C_DIM];
++        mrMark(L, y, state);
++        ui3dsDrawStringWithNoWrapping(scr, L + 14, y, R, y + 14, color, HALIGN_LEFT, steps[i]);
++    }
++    if (tries) {
++        snprintf(t, sizeof t, "Try %u", tries);
++        ui3dsDrawStringWithNoWrapping(scr, L, 124, R, 138, PALETTE[C_DIM], HALIGN_RIGHT, t);
++    }
++    int fill = (int)(secs > 114 ? 114 : secs) * (R - L) / 120;   // against 2 minutes, never full while it runs
++    ui3dsDrawRect(L, 148, R, 152, PALETTE[C_SEL]);
++    ui3dsDrawRect(L, 148, L + fill, 152, PALETTE[C_ACCENT]);
++    ui3dsDrawRect(L, 170, R, 171, PALETTE[C_SEL]);
++    ui3dsDrawStringWithNoWrapping(scr, 0, 180, 320, 194, PALETTE[C_DIM], HALIGN_CENTER, "Usually 1 to 3 minutes");
 +    trkFb = fbWas;
 +    clipX0 = cx0; clipY0 = cy0; clipX1 = cx1; clipY1 = cy1;
 +}
