@@ -317,6 +317,15 @@ int ui_opt_cosmetic(int i)
         || i == O_SM0 + O_SMRACE || i == O_Z30 + O_Z3TOURN || i == O_Z30 + O_Z3HEART || i == O_Z30 + O_Z3MENU || i == O_Z30 + O_Z3SWAP;
 }
 
+const char *ui_opt_tip(const SmzUi *u, int i)
+{
+    if (u->game_mode == SMZ_MODE_SM && u->value[O_SM0 + O_SMGEN]) {
+        if (i == O_HELP) return "The tracker's route. All: every step. Limited: a few steps. None: hidden.";
+        if (i == O_HELPS) return "Limited: how many route steps you can see.";
+    }
+    return UI_OPTS[i].tip;
+}
+
 int ui_opt_hidden(const SmzUi *u, int i)
 {
     int sm = u->game_mode == SMZ_MODE_SM, z3 = u->game_mode == SMZ_MODE_Z3;   /* each game shows only its own options */
@@ -326,7 +335,8 @@ int ui_opt_hidden(const SmzUi *u, int i)
     if (i >= O_SM0 + O_MRPRESET) return !mr;
     if (i >= O_SM0) return !sm || mr;
     if (z3) return !(i == O_SEED || i == O_LINK || i == O_MAP || i == O_FILTER || i == O_SHAPE || i == O_SAVES || i == O_REWIND);
-    if (mr) return !(i == O_SEED || i == O_FILTER || i == O_SHAPE || i == O_SAVES || i == O_REWIND);
+    if (mr && i == O_HELPS) return u->value[O_HELP] != 1;
+    if (mr) return !(i == O_SEED || i == O_FILTER || i == O_SHAPE || i == O_SAVES || i == O_REWIND || i == O_HELP);
     if (sm) return !(i == O_SEED || i == O_SAMUS || i == O_MAP || i == O_FILTER || i == O_SHAPE || i == O_SAVES || i == O_REWIND);
     int mode = u->value[O_MODE];
     if (i == O_HELPS) return u->value[O_HELP] != 1;
@@ -360,6 +370,8 @@ static int sm_settings_json(const SmzUi *u, int32_t seed_if_random, char *out, s
     /* every online run sets Race (no spoiler), as the server rebuilds its seed: the monthly, the weekly and an uploaded run */
     int race = u->value[O_SM0 + O_SMRACE] || u->run_mode >= 4 || ui_online_now(u), mr = u->value[O_SM0 + O_SMGEN], skill = u->value[O_SM0 + O_MRSKILL];
     char gen[160];
+    /* Map Rando's route in the tracker (smz3_route.h): a custom run off the ladders only */
+    const char *route = !mr || u->run_mode != 2 || ui_is_default(u) || ui_online_now(u) ? "none" : u->value[O_HELP] == 0 ? "all" : u->value[O_HELP] == 1 ? "limited" : "none";
     if (mr) snprintf(gen, sizeof gen, "\"generator\":\"maprando\",\"preset\":\"%s\"%s%s%s", MR_PRESETS[u->value[O_SM0 + O_MRPRESET]],
                      skill ? ",\"skill\":\"" : "", skill ? N_MRSKILL[skill] : "", skill ? "\"" : "");
     else snprintf(gen, sizeof gen, "\"logic\":\"%s\",\"goal\":\"defeatmb\",\"placement\":\"%s\",\"race\":\"%s\"",
@@ -368,11 +380,11 @@ static int sm_settings_json(const SmzUi *u, int32_t seed_if_random, char *out, s
     int n = snprintf(out, cap,
         "{\"game\":\"sm\",\"seed\":\"%d\",\"sm\":{%s},"
         "\"mapMode\":\"%s\",\"saveStates\":%s,\"rewind\":%s,\"defaultRules\":%s,\"screenFilter\":\"%s\",\"screenShape\":\"%s\",\"samusSprite\":\"%s\","
-        "\"linkSprite\":\"\",\"helpMode\":\"none\",\"helpCount\":0,\"plando\":\"\",\"musicPackage\":\"\",\"lightDarkRooms\":false,\"nerfedCharge\":false,"
+        "\"linkSprite\":\"\",\"helpMode\":\"none\",\"helpCount\":0,\"routeHelps\":\"%s\",\"routeCount\":%d,\"plando\":\"\",\"musicPackage\":\"\",\"lightDarkRooms\":false,\"nerfedCharge\":false,"
         "\"quickMorph\":false,\"showReachable\":false,\"showFixedKeys\":false,\"diff\":[",
         u->value[O_SEED] ? u->value[O_SEED] : seed_if_random, gen,
         u->value[O_MAP] && !mr ? "discovered" : "all", u->value[O_SAVES] ? "true" : "false", u->value[O_REWIND] ? "true" : "false",
-        ui_is_default(u) ? "true" : "false", FILTER[u->value[O_FILTER]], SHAPE[u->value[O_SHAPE]], samus);
+        ui_is_default(u) ? "true" : "false", FILTER[u->value[O_FILTER]], SHAPE[u->value[O_SHAPE]], samus, route, u->value[O_HELPS]);
     for (int i = O_SM0, first = 1; i < O_Z30 && n < (int)cap; i++) {   /* "Label: value" for the run's info screen */
         if (ui_opt_hidden(u, i) || (i == O_SM0 + O_SMGEN && !mr)) continue;
         char v[44];

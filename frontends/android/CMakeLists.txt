@@ -37,7 +37,7 @@ add_library(smz3core SHARED
     ../../core/ui/smz3_runlogic.c
     ../../core/ui/smz3_tracker.c
     ../../core/ui/smz3_smmap.c
-    ../../core/ui/smz3_json.c ../../core/ui/smz3_romm.c ../../core/ui/smz3_sync.c
+    ../../core/ui/smz3_json.c ../../core/ui/smz3_romm.c ../../core/ui/smz3_sync.c ../../core/ui/smz3_route.c
     ../../core/ui/smz3_rewind.c
     ../../core/ui/smz3_sm.c
     ../../core/common/smz3_bps.c

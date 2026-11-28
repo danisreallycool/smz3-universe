@@ -35,6 +35,8 @@ int smz_sm_maprando_pool(void);
 /* Off for a race and the weekly and monthly: everyone there plays the asked seed, never one of the set. */
 void smz_sm_maprando_pool_allow(int ok);
 const char *smz_sm_maprando_note(void);
+/* After a Map Rando generate: the seed's route for the tracker (smz3_route.h), "" for a seed that came without one. */
+const char *smz_sm_maprando_route(void);
 /* Whether a run's settings JSON is a Map Rando seed ("sm":{"generator":"maprando",...}). */
 int smz_sm_is_maprando(const char *json);
 /* What a smz_sm_generate error means for the player, NULL for the codes they cannot act on. */

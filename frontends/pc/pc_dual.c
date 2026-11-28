@@ -15,6 +15,7 @@
 #include "smz3_shortcuts.h"
 #include "smz3_text.h"
 #include "smz3_utf8.h"
+#include "pc_route.h"
 
 #define RUN_MAP_X 0.46f   /* where the run tab's map starts, as a part of the screen's width */
 #define MAX_HITS 256
@@ -23,12 +24,12 @@
 #define DOUBLE_TAP_MS 300
 #define LEAVE_MS 3000
 
-enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_HELP, TAB_CONFIG, TAB_CHAT, TAB_COUNT };
-static const char *const TAB_NAMES[TAB_COUNT] = {"RUN", "ITEMS", "CHECKS", "MAP", "HELP", "CONFIG", "CHAT"};
+enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_ROUTE, TAB_HELP, TAB_CONFIG, TAB_CHAT, TAB_COUNT };
+static const char *const TAB_NAMES[TAB_COUNT] = {"RUN", "ITEMS", "CHECKS", "MAP", "ROUTE", "HELP", "CONFIG", "CHAT"};
 
 enum { HIT_TAB, HIT_ZOOM, HIT_SLOT, HIT_SHORTCUT, HIT_PICK, HIT_PICK_CLEAR, HIT_PICK_CLOSE, HIT_REGION, HIT_HINT, HIT_REVEAL, HIT_REVEAL_REGION, HIT_CENTER, HIT_FOLLOW, HIT_DUNGEONS, HIT_AREA,
        HIT_CHIP, HIT_MINI_CHIP, HIT_CONFIG, HIT_HOTKEY, HIT_RESET, HIT_LEAVE, HIT_FIN_MENU, HIT_FIN_CREDITS, HIT_FIN_BACK,
-       HIT_PHRASE, HIT_CHAT_OFF, HIT_MUTE };
+       HIT_PHRASE, HIT_CHAT_OFF, HIT_MUTE, HIT_ROUTE_SHOW, HIT_ROUTE_ROOMS };
 enum { DRAG_NONE, DRAG_SCROLL, DRAG_PAN };
 
 typedef struct { float x, y, w, h; int id, arg; } Hit;
@@ -717,6 +718,80 @@ static void page_chat(float top)
     page_end(TAB_CHAT, top, y + 8 * u);
 }
 
+/* ---------- ROUTE (a Map Rando run) ---------- */
+
+/* 0 a dot (not yet), 1 an arrow (under way), 2 a check mark (done), drawn from boxes as the font has none of them */
+static void route_mark(float x, float y, float s, int state)
+{
+    if (state == 0) { gfx_rect(x + s * 0.4f, y + s * 0.45f, s * 0.2f, s * 0.2f, DIM); return; }
+    if (state == 1) { for (int i = 0; i < 5; i++) gfx_rect(x + s * (0.2f + i * 0.12f), y + s * (0.1f + i * 0.08f), s * 0.12f, s * (0.8f - i * 0.16f), AMBER); return; }
+    for (int i = 0; i < 3; i++) gfx_rect(x + s * (0.05f + i * 0.1f), y + s * (0.5f + i * 0.1f), s * 0.14f, s * 0.14f, GREEN);
+    for (int i = 0; i < 6; i++) gfx_rect(x + s * (0.3f + i * 0.11f), y + s * (0.7f - i * 0.12f), s * 0.14f, s * 0.14f, GREEN);
+}
+
+static void page_route(float top)
+{
+    float x = 16 * u, w = W - 32 * u, y = page_begin(TAB_ROUTE, 0, top, (float)W, H - top) + 12 * u, px = 15 * u;
+    SmzRoute *route = route_get();
+    if (!route) { page_end(TAB_ROUTE, top, y); return; }
+    if (F.race || F.daily) route_ranked();
+    static SmzRouteLine lines[SMZ_ROUTE_STEPS + SMZ_ROUTE_ITEMS + 8];
+    int n = smz_route_lines(route, F.wram, F.wram_len, lines, (int)(sizeof lines / sizeof *lines));
+    char s[96];
+    for (int i = 0; i < n; i++) {
+        const SmzRouteLine *l = &lines[i];
+        switch (l->kind) {
+        case SMZ_RL_HEAD:
+            gfx_text(x, y, 17 * u, AMBER, 0, l->left);
+            gfx_text(x + w, y + 2 * u, 14 * u, DIM, 2, l->right);
+            y += 28 * u;
+            break;
+        case SMZ_RL_NOTE: y = wrapped(x + (l->step ? 26 * u : 0), y, w, 14 * u, DIM, l->left) + 6 * u; break;
+        case SMZ_RL_DONE:
+            snprintf(s, sizeof s, "%d", l->step + 1);
+            gfx_text(x, y, px, DIM, 0, s);
+            route_mark(x + 18 * u, y, px, 2);
+            gfx_text(x + 40 * u, y, px, DIM, 0, cut_text(l->left, w - 40 * u, px));
+            y += px * 1.6f;
+            break;
+        case SMZ_RL_NEXT: case SMZ_RL_LATER: {
+            int k = i + 1;
+            while (k < n && lines[k].kind == SMZ_RL_ITEM) k++;
+            float box = (k - i) * px * 1.6f + (lines[k < n ? k : n - 1].kind == SMZ_RL_NOTE && lines[k < n ? k : n - 1].step == l->step ? px * 1.6f : 0) + 10 * u;
+            if (l->kind == SMZ_RL_NEXT) gfx_chamfer(x - 6 * u, y - 5 * u, w + 12 * u, box, 3, C(0x1D, 0x24, 0x30));
+            y += 2 * u;
+            snprintf(s, sizeof s, "%d", l->step + 1);
+            gfx_text(x, y, px, l->kind == SMZ_RL_NEXT ? TEXT : DIM, 0, s);
+            route_mark(x + 18 * u, y, px, l->kind == SMZ_RL_NEXT ? 1 : 0);
+            gfx_text(x + 40 * u, y, px, l->kind == SMZ_RL_NEXT ? TEXT : DIM, 0, l->left);
+            y += px * 1.6f;
+            break;
+        }
+        case SMZ_RL_ITEM: {
+            float iw = gfx_text_width(px, l->left);
+            gfx_text(x + 40 * u, y, px, AMBER, 0, l->left);
+            if (l->right[0]) gfx_text(x + 52 * u + iw, y + 1 * u, 13 * u, TEXT, 0, cut_text(l->right, w - 52 * u - iw, 13 * u));
+            y += px * 1.6f;
+            break;
+        }
+        case SMZ_RL_HIDDEN:
+            route_mark(x + 18 * u, y, px, 0);
+            gfx_text(x + 40 * u, y, px, DIM, 0, l->left);
+            y += px * 1.6f;
+            break;
+        case SMZ_RL_KEYS: {
+            float bw = (w - 8 * u) / 2;
+            y += 8 * u;
+            button(x, y, bw, 40 * u, l->left[0] ? l->left : "All steps shown", smz_route_can_reveal(route, F.wram, F.wram_len), HIT_ROUTE_SHOW, 0);
+            button(x + bw + 8 * u, y, bw, 40 * u, l->right, 1, HIT_ROUTE_ROOMS, 0);
+            y += 46 * u;
+            break;
+        }
+        }
+    }
+    page_end(TAB_ROUTE, top, y + 12 * u);
+}
+
 static void page_help(float top)
 {
     float x = 16 * u, w = W - 32 * u, y = page_begin(TAB_HELP, 0, top, (float)W, H - top) + 12 * u;
@@ -854,8 +929,8 @@ static void portal_check(void)
 static void draw_tabs(void)
 {
     int shown[TAB_COUNT], n = 0, help = hints_mode() != HELP_NONE || F.daily;
-    if ((tab == TAB_HELP && !help) || (tab == TAB_CHAT && !F.race && !F.chat)) tab = TAB_RUN;
-    for (int i = 0; i < TAB_COUNT; i++) if ((i != TAB_HELP || help) && (i != TAB_CHAT || F.race || F.chat)) shown[n++] = i;
+    if ((tab == TAB_HELP && !help) || (tab == TAB_CHAT && !F.race && !F.chat) || (tab == TAB_ROUTE && !route_get())) tab = TAB_RUN;
+    for (int i = 0; i < TAB_COUNT; i++) if ((i != TAB_HELP || help) && (i != TAB_CHAT || F.race || F.chat) && (i != TAB_ROUTE || route_get())) shown[n++] = i;
     float tw = (float)W / n;
     tab_h = 30 * u;
     for (int i = 0; i < n; i++) {
@@ -897,6 +972,7 @@ void dual_draw(SDL_Renderer *r, const DualFrame *f, int w, int h)
     else if (tab == TAB_CHECKS) page_checks(top);
     else if (tab == TAB_MAP) page_map(top);
     else if (tab == TAB_HELP) page_help(top);
+    else if (tab == TAB_ROUTE) page_route(top);
     else if (tab == TAB_CHAT) page_chat(top);
     else page_config(top);
     card_up = f->card != NULL;
@@ -965,6 +1041,8 @@ static void do_hit(const Hit *h)
     case HIT_PICK_CLOSE: picker = -1; break;
     case HIT_REGION: region_open[h->arg] ^= 1; break;
     case HIT_HINT: hints_ask(); break;
+    case HIT_ROUTE_SHOW: route_reveal(F.wram, F.wram_len); break;
+    case HIT_ROUTE_ROOMS: route_rooms(); break;
     case HIT_REVEAL: region_list = !region_list; break;
     case HIT_REVEAL_REGION:
         hints_reveal(region_locs + regions[h->arg].first, regions[h->arg].n);

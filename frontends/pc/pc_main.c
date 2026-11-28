@@ -60,6 +60,7 @@ static int web_poll_event(SDL_Event *e)
 #include "pc_maprando.h"
 #include "pc_race.h"
 #include "pc_store.h"
+#include "pc_route.h"
 #include "pc_sync.h"
 #include "z3_rom.h"
 #include "smz3_sync.h"
@@ -100,7 +101,10 @@ typedef struct {
     int32_t seed_if_random;
     const SmzUi *u;         /* the options to generate from; NULL: the menu's */
     volatile int done;
+    char route[SMZ_ROUTE_JSON + 64];   /* the run's route file (smz3_route.h) */
 } GenJob;
+
+static void save_route(int slot, const GenJob *j) { store_write(store_path("runs/slot%d.route", slot), j->route, strlen(j->route)); }
 
 static uint8_t *read_sprite(const char *kind, const char *name, size_t *len)
 {
@@ -129,6 +133,7 @@ static void *generate_thread(void *arg)
     snprintf(j->run.name, sizeof j->run.name, "%s", ui_run_label(gu));
     snprintf(j->run.seed, sizeof j->run.seed, "%s", seed);
     snprintf(j->run.settings, sizeof j->run.settings, "%s", json);
+    smz_route_text(j->route, sizeof j->route, smz_sm_is_maprando(json) ? smz_sm_maprando_route() : "");
     j->run.mode = gu->game_mode;
     for (unsigned i = 0; i < smz3_location_count; i++)
         if (j->run.mode == SMZ_MODE_SMZ3 || j->run.mode == (smz3_locations[i].game == SMZ3_GAME_ZELDA ? SMZ_MODE_Z3 : SMZ_MODE_SM))
@@ -278,6 +283,7 @@ static int cmd_new(int argc, char **argv)
     rom_file(&j.run, j.run.rom_path, sizeof j.run.rom_path);
     j.run.created = j.run.last_played = (int64_t)time(NULL) * 1000;
     if (store_write(j.run.rom_path, j.rom, smz_mode_rom_size(j.run.mode)) || store_run_save(slot, &j.run)) { fprintf(stderr, "new: cannot write the run files\n"); return 1; }
+    save_route(slot, &j);
     printf("slot %d  %s  seed %s\n", slot, j.run.name, j.run.seed);
     return 0;
 }
@@ -1225,8 +1231,50 @@ static void panel_right(const SmzTracker *t, float x, float w, float h, const Mi
     minimap_at_bottom(t, mm, x, w, h, y);
 }
 
-enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_HELP, TAB_CONFIG, TAB_COUNT, TAB_DAILY = TAB_COUNT };   /* the Daily tab only in a daily run */
-static const char *const TAB_NAMES[TAB_COUNT + 1] = {"RUN", "ITEMS", "CHECKS", "MAP", "HELP", "CONFIG", "DAILY"};
+enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_ROUTE, TAB_HELP, TAB_CONFIG, TAB_COUNT, TAB_DAILY = TAB_COUNT };   /* the Daily tab only in a daily run */
+static const char *const TAB_NAMES[TAB_COUNT + 1] = {"RUN", "ITEMS", "CHECKS", "MAP", "ROUTE", "HELP", "CONFIG", "DAILY"};
+
+/* The next tab by dir, past ROUTE when the run has no route. */
+static int tab_step(int tab, int dir, int ntabs)
+{
+    do tab = (tab + dir + ntabs) % ntabs; while (tab == TAB_ROUTE && !route_get());
+    return tab;
+}
+
+/* The ROUTE tab of the one-window overlay (the tracker window draws its own, with buttons). */
+static void route_tab(float x0, float y, float w, float bottom, float u, const uint8_t *wram, size_t wram_len)
+{
+    SmzRoute *r = route_get();
+    static SmzRouteLine lines[SMZ_ROUTE_STEPS + SMZ_ROUTE_ITEMS + 8];
+    int n = r ? smz_route_lines(r, wram, wram_len, lines, (int)(sizeof lines / sizeof *lines)) : 0;
+    SDL_Color text = C(0xE8, 0xEC, 0xF2), dim = C(0x87, 0x93, 0xA6), amber = C(0xE9, 0xA2, 0x3B), green = C(0x4C, 0xC3, 0x8A);
+    float line = 28 * u, px = 20 * u;
+    char s[160];
+    for (int i = 0; i < n && y < bottom - line; i++) {
+        const SmzRouteLine *l = &lines[i];
+        switch (l->kind) {
+        case SMZ_RL_HEAD: gfx_text(x0, y, 24 * u, amber, 0, l->left); gfx_text(x0 + w, y + 2 * u, px, dim, 2, l->right); y += 38 * u; break;
+        case SMZ_RL_NOTE: gfx_text(x0 + (l->step ? 60 * u : 0), y, px, dim, 0, l->left); y += line; break;
+        case SMZ_RL_DONE:
+            snprintf(s, sizeof s, "%d  done  %s", l->step + 1, l->left);
+            gfx_text(x0, y, px, green, 0, s); y += line; break;
+        case SMZ_RL_NEXT: case SMZ_RL_LATER:
+            if (l->kind == SMZ_RL_NEXT) gfx_rect(x0 - 6 * u, y - 4 * u, w + 12 * u, line, C(0x1D, 0x24, 0x30));
+            snprintf(s, sizeof s, "%d  %s", l->step + 1, l->kind == SMZ_RL_NEXT ? "> Next" : "Later");
+            gfx_text(x0, y, px, l->kind == SMZ_RL_NEXT ? amber : dim, 0, s); y += line; break;
+        case SMZ_RL_ITEM: {
+            float iw = gfx_text_width(px, l->left);
+            gfx_text(x0 + 60 * u, y, px, amber, 0, l->left);
+            if (l->right[0]) gfx_text(x0 + 76 * u + iw, y, px, text, 0, l->right);
+            y += line; break;
+        }
+        case SMZ_RL_HIDDEN: gfx_text(x0 + 60 * u, y, px, dim, 0, l->left); y += line; break;
+        case SMZ_RL_KEYS:
+            if (l->left[0]) { snprintf(s, sizeof s, "%s: A or Enter", l->left); gfx_text(x0, y + 10 * u, px, dim, 0, s); y += line; }
+            break;
+        }
+    }
+}
 
 /* The CONFIG tab: the settings shown on this screen setup (pc_settings' one list, as on the two-screen CONFIG tab), then
  * Buttons and keys, Item shortcuts and Back to main menu. Its row is the tracker's scroll. */
@@ -1365,8 +1413,10 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
     gfx_rect(x0 - 12 * u, y0 - 16 * u, w + 24 * u, win_h - 2 * y0 + 32 * u, back);
     float x = x0;
     int ct = chat ? TAB_COUNT : dr ? TAB_COUNT + 1 : -1, ntabs = ct >= 0 ? ct + 1 : TAB_COUNT;   /* ct: the CHAT tab */
+    int vis = ntabs - (route_get() ? 0 : 1);
     for (int i = 0; i < ntabs; i++) {
-        float tw = fminf(130 * u, w / ntabs);
+        if (i == TAB_ROUTE && !route_get()) continue;
+        float tw = fminf(130 * u, w / vis);
         gfx_rect(x, y0, tw - 6 * u, 36 * u, i == tab ? C(0x2E, 0x4A, 0x6B) : C(0x1D, 0x24, 0x30));
         gfx_text(x + (tw - 6 * u) / 2, y0 + 5 * u, 24 * u, i == tab ? C(0xE9, 0xA2, 0x3B) : C(0x87, 0x93, 0xA6), 1, i == ct ? "CHAT" : TAB_NAMES[i]);
         x += tw;
@@ -1485,6 +1535,8 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
             gfx_text(x0 + w - 12 * u, ry, 21 * u, C(0xE8, 0xEC, 0xF2), 2, vv);
         }
         if (scroll >= 0 && scroll < n && ids[scroll] >= 0) gfx_text(x0 + 12 * u, bot + 8 * u, 18 * u, C(0x87, 0x93, 0xA6), 0, settings_cfg_section(ids[scroll]));
+    } else if (tab == TAB_ROUTE) {
+        route_tab(x0, y, w, bottom, u, wram, wram_len);
     } else if (tab == TAB_MAP) {
         SDL_Rect area = {(int)x0, (int)y, (int)w, (int)(bottom - y - 30 * u)};
         if (dungeon_showing(dv, live)) dungeon_draw(ren, dv, area, t, in_logic, live, wram, wram_len, sram, sram_len, !discovered_only, SDL_GetTicks());
@@ -1524,6 +1576,10 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
         bar[nb++] = (HelpItem){"UD", "^", "Player"}; bar[nb++] = (HelpItem){"X", "F2", "Mute"}; bar[nb++] = (HelpItem){"Y", "F3", "Chat on/off"};
     }
     else if (tab == TAB_CHECKS) { bar[nb++] = (HelpItem){"UD", "^", "Scroll"}; bar[nb++] = (HelpItem){"RT", "PgUp", "Page"}; }
+    else if (tab == TAB_ROUTE && route_get()) {
+        bar[nb++] = (HelpItem){"A", "Enter", "Show next step"};
+        bar[nb++] = (HelpItem){"Y", "R", route_get()->no_rooms ? "Show rooms" : "Hide rooms"};
+    }
     else if (tab == TAB_CONFIG) { bar[nb++] = (HelpItem){"UD", "^", "Choose"}; bar[nb++] = (HelpItem){"LR", "<", "Change"}; bar[nb++] = (HelpItem){"A", "Enter", "Open"}; }
     else if (tab_scroll_max(tab, win_h, dr)) { bar[nb++] = (HelpItem){"UD", "^", "Scroll"}; }
     else if (tab == TAB_MAP && dungeon_showing(dv, live)) {
@@ -2238,6 +2294,8 @@ static void play(int slot, int game_save_only)
     int tw = 0, th = 0, tex_mode = 0, tab = getenv("SMZ3_TAB") ? atoi(getenv("SMZ3_TAB")) % ntabs : TAB_RUN, scroll = 0, show = getenv("SMZ3_TAB") != NULL, pause_on_overlay = 1, leaving = 0, running = 1, finished = 0, fast = 0;
     if (g_panels_hidden < 0) panels_load();
     if (ren2) { pause_on_overlay = 0; show = 0; }   /* dual screen: the tracker is always on its own screen, and the pad never leaves the game */
+    route_open(slot + 1, &run);
+    if (daily || online_slot_kind(slot + 1) || slot + 1 == RACE_SLOT) route_ranked();
     if (win2) dual_open(slot + 1, &run);
     int done_popup = 0, finished_before = run.game == 3;   /* the run-complete card, shown once when the run ends in this session */
     int64_t final_ms = 0;
@@ -2398,8 +2456,10 @@ static void play(int slot, int game_save_only)
                 }
                 else if (show) {
                     if (tab == TAB_CONFIG && (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_RETURN)) { if (config_tab_press(scroll, k == SDLK_LEFT ? -1 : 1)) { show = 0; leaving = 1; } }
-                    else if (k == SDLK_e || k == SDLK_w || (k == SDLK_RIGHT && tab != TAB_MAP)) tab = (tab + 1) % ntabs;
-                    else if (k == SDLK_q || (k == SDLK_LEFT && tab != TAB_MAP)) tab = (tab + ntabs - 1) % ntabs;
+                    else if (tab == TAB_ROUTE && k == SDLK_RETURN) { size_t wl; const uint8_t *wr = emu_wram(&wl); route_reveal(wr, wl); }
+                    else if (tab == TAB_ROUTE && k == SDLK_r) route_rooms();
+                    else if (k == SDLK_e || k == SDLK_w || (k == SDLK_RIGHT && tab != TAB_MAP)) tab = tab_step(tab, 1, ntabs);
+                    else if (k == SDLK_q || (k == SDLK_LEFT && tab != TAB_MAP)) tab = tab_step(tab, -1, ntabs);
                     else if (k == SDLK_p && !rg.on) pause_on_overlay = !pause_on_overlay;   /* a race never stops */
                     else if (k == SDLK_f && tab == TAB_MAP) mv.follow = !mv.follow;
                     else if (k == SDLK_DOWN && tab != TAB_MAP) scroll++;
@@ -2474,8 +2534,10 @@ static void play(int slot, int game_save_only)
                 else if (!states && !show && (qs || ql || qp || qn)) note("Save states are off in this run");
                 else if (b == pad_code(PA_TRACKER)) { if (!ren2) show = !show; }
                 else if (own && b == pad_code(PA_LEAVE)) { if (show) show = 0; else if (finished) exit_at = SDL_GetTicks(); else leaving = 1; }   /* like the key: the tracker closes first */
-                else if (show && b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) tab = (tab + 1) % ntabs;
-                else if (show && b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) tab = (tab + ntabs - 1) % ntabs;
+                else if (show && b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) tab = tab_step(tab, 1, ntabs);
+                else if (show && b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) tab = tab_step(tab, -1, ntabs);
+                else if (show && tab == TAB_ROUTE && b == SDL_CONTROLLER_BUTTON_A) { size_t wl; const uint8_t *wr = emu_wram(&wl); route_reveal(wr, wl); }
+                else if (show && tab == TAB_ROUTE && b == SDL_CONTROLLER_BUTTON_Y) route_rooms();
                 else if (show && b == SDL_CONTROLLER_BUTTON_B) show = 0;
                 else if (show && tab == TAB_CONFIG && (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT || b == SDL_CONTROLLER_BUTTON_A)) {
                     if (config_tab_press(scroll, b == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 1)) { show = 0; leaving = 1; }
@@ -3626,6 +3688,7 @@ static void window_main(int start_slot)
                         rom_file(&j.run, j.run.rom_path, sizeof j.run.rom_path);
                         j.run.created = j.run.last_played = (int64_t)time(NULL) * 1000;
                         if (store_write(j.run.rom_path, j.rom, smz_mode_rom_size(j.run.mode)) == 0 && store_run_save(slot + 1, &j.run) == 0) {
+                            save_route(slot + 1, &j);
                             online_mark_run(slot + 1, on, kind, ui_run_preset_key(&ui));
                             refill_slots();
                             pending_play = slot; pending_state_only = 0;

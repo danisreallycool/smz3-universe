@@ -1437,10 +1437,10 @@ index 0000000..5004db1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
 new file mode 100644
-index 0000000..92857a7
+index 0000000..dbd4ab3
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
-@@ -0,0 +1,1211 @@
+@@ -0,0 +1,1212 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.graphics.Paint
@@ -1953,6 +1953,7 @@ index 0000000..92857a7
 +        val prefs = com.swordfish.lemuroid.lib.preferences.SharedPreferencesHelper.getLegacySharedPreferences(context)
 +        prefs.edit().putString(context.getString(com.swordfish.lemuroid.R.string.pref_key_shader_filter), json.optString("screenFilter", "sharp")).apply()
 +        RunStore.clearExtras(context, slot)
++        runCatching { RunStore.routeFile(context, slot).writeText(Smz3Native.routeNewFile()) }
 +        RunStore.save(
 +            context,
 +            Run(
@@ -3445,10 +3446,10 @@ index 0000000..91f0bba
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RunStore.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RunStore.kt
 new file mode 100644
-index 0000000..6a099a5
+index 0000000..1aff682
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RunStore.kt
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,184 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -3504,6 +3505,9 @@ index 0000000..6a099a5
 +        (if (mode == "z3" && settings?.contains("\"world_state\":\"inverted\"") == true) 0x20 else 0)
 +
 +    fun runsDir(context: Context) = runsDir(context, mode)
++
++    /** A Map Rando run's route and what the player has seen of it (smz3_route.h). */
++    fun routeFile(context: Context, slot: Int, game: String = mode) = File(runsDir(context, game), "slot$slot.route")
 +
 +    /** The folder of [game]'s runs, whichever game the menu shows now (sending what another game left waiting). */
 +    fun runsDir(context: Context, game: String) = File(context.filesDir, if (game == "smz3") "runs" else "runs/$game").apply { mkdirs() }
@@ -3626,6 +3630,7 @@ index 0000000..6a099a5
 +        discoveryFile(context, slot, game).delete()
 +        marksFile(context, slot, game).delete()
 +        File(runsDir(context, game), "slot$slot.recent.json").delete()
++        routeFile(context, slot, game).delete()
 +        syncFile(context, slot, game).delete()
 +    }
 +}
@@ -7716,10 +7721,10 @@ index 0000000..a5aaa3c
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
 new file mode 100644
-index 0000000..7919202
+index 0000000..7bdbc27
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,300 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -7747,6 +7752,13 @@ index 0000000..7919202
 +
 +    /** Level per inventory item, -1 when unknown right now. */
 +    @JvmStatic external fun inventory(wram: ByteArray, sram: ByteArray): IntArray
++
++    /** The Map Rando route (Smz3Route.kt): the file a new run starts with, then load, lines, A and Y. */
++    @JvmStatic external fun routeNewFile(): String
++    @JvmStatic external fun routeLoad(file: String?, settings: String?, online: Boolean)
++    @JvmStatic external fun routeLines(wram: ByteArray?): String
++    @JvmStatic external fun routeReveal(wram: ByteArray?): String?
++    @JvmStatic external fun routeRooms(): String?
 +
 +    /** "game|name|icon" of an inventory item (game 1 Zelda, 2 Metroid). */
 +    @JvmStatic external fun inventoryInfo(index: Int): String
@@ -8093,10 +8105,10 @@ index 0000000..0574a4b
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
 new file mode 100644
-index 0000000..02adee4
+index 0000000..cb93805
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1333 @@
+@@ -0,0 +1,1416 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -8177,7 +8189,7 @@ index 0000000..02adee4
 +    private val density = context.resources.displayMetrics.density
 +    private fun dp(v: Int) = (v * density).toInt()
 +
-+    private companion object { const val HELP_TAB = 4; const val MAP_TAB = 3; const val CHAT_TAB = 6 }
++    private companion object { const val ROUTE_TAB = 4; const val HELP_TAB = 5; const val MAP_TAB = 3; const val CHAT_TAB = 7 }
 +
 +    private enum class Role { TEXT, DIM, ACCENT }
 +
@@ -8228,7 +8240,7 @@ index 0000000..02adee4
 +        root = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 +        tabRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
 +        val content = FrameLayout(context)
-+        val pageViews = listOf("RUN" to buildRunPage(), "ITEMS" to buildItemsPage(), "CHECKS" to buildChecksPage(), "MAP" to buildMapPage(), "HELP" to buildHelpPage(), "CONFIG" to buildConfigPage(), "CHAT" to buildChatPage())
++        val pageViews = listOf("RUN" to buildRunPage(), "ITEMS" to buildItemsPage(), "CHECKS" to buildChecksPage(), "MAP" to buildMapPage(), "ROUTE" to buildRoutePage(), "HELP" to buildHelpPage(), "CONFIG" to buildConfigPage(), "CHAT" to buildChatPage())
 +        pageViews.forEachIndexed { i, (title, page) ->
 +            val tab = label(15f, Role.DIM).apply {
 +                text = title
@@ -9179,6 +9191,88 @@ index 0000000..02adee4
 +        goals.visibility = if (goalsRun && !daily) View.VISIBLE else View.GONE
 +    }
 +
++    private lateinit var routeColumn: LinearLayout
++    private lateinit var routeButtons: LinearLayout
++    private lateinit var routeShow: Button
++    private lateinit var routeRooms: Button
++    private var routeShown: List<RouteLine>? = null
++
++    /** ROUTE: a Map Rando run's steps (Smz3Route); its rows are rebuilt only when they change. */
++    private fun buildRoutePage(): View {
++        val column = LinearLayout(context).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(16), dp(16), dp(16), dp(16))
++        }
++        routeColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
++        routeButtons = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, 0) }
++        routeShow = Button(context).apply { text = "Show next step"; setOnClickListener { Smz3Route.reveal(context); routeShown = null; renderRoute() } }
++        routeRooms = Button(context).apply { text = "Hide rooms"; setOnClickListener { Smz3Route.rooms(context); routeShown = null; renderRoute() } }
++        routeButtons.addView(routeShow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++        routeButtons.addView(routeRooms, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++        column.addView(routeColumn, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++        column.addView(routeButtons, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++        return ScrollView(context).apply { isScrollbarFadingEnabled = false; addView(column) }
++    }
++
++    private fun routeText(size: Float, vararg parts: Pair<String, Int>) = TextView(context).apply {
++        textSize = size
++        typeface = theme.typeface
++        val sb = android.text.SpannableStringBuilder()
++        for ((t, c) in parts) {
++            val at = sb.length
++            sb.append(t)
++            sb.setSpan(android.text.style.ForegroundColorSpan(c), at, sb.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
++        }
++        text = sb
++        setPadding(0, dp(3), 0, dp(3))
++    }
++
++    private fun renderRoute() {
++        val on = Smz3Route.on
++        tabs.getOrNull(ROUTE_TAB)?.visibility = if (on) View.VISIBLE else View.GONE
++        if (!on && selectedTab == ROUTE_TAB) select(0)
++        val lines = Smz3Route.lines
++        if (!on || lines == routeShown) return
++        routeShown = lines
++        routeColumn.removeAllViews()
++        routeButtons.visibility = View.GONE
++        val green = Color.rgb(0x4C, 0xC3, 0x8A)
++        var box: LinearLayout? = null
++        val wrap = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
++        for (l in lines) {
++            if (l.kind != Smz3Route.ITEM) box = null
++            val n = "${l.step + 1}"
++            when (l.kind) {
++                Smz3Route.HEAD -> {
++                    val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(8)) }
++                    row.addView(routeText(17f, l.left to theme.accent), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++                    row.addView(routeText(14f, l.right to theme.dim))
++                    routeColumn.addView(row, wrap)
++                }
++                Smz3Route.NOTE -> routeColumn.addView(routeText(14f, l.left to theme.dim).apply { if (l.step > 0) setPadding(dp(28), dp(3), 0, dp(3)) }, wrap)
++                Smz3Route.DONE -> routeColumn.addView(routeText(15f, "$n  " to theme.dim, "\u2713  " to green, l.left to theme.dim), wrap)
++                Smz3Route.NEXT, Smz3Route.LATER -> {
++                    val next = l.kind == Smz3Route.NEXT
++                    box = LinearLayout(context).apply {
++                        orientation = LinearLayout.VERTICAL
++                        setPadding(dp(8), dp(6), dp(8), dp(6))
++                        if (next) setBackgroundColor(theme.panel)
++                    }
++                    box.addView(routeText(15f, "$n  " to (if (next) theme.text else theme.dim), (if (next) "\u25B6  " else "\u00B7  ") to (if (next) theme.accent else theme.dim), l.left to (if (next) theme.text else theme.dim)), wrap)
++                    routeColumn.addView(box, wrap)
++                }
++                Smz3Route.ITEM -> (box ?: routeColumn).addView(routeText(15f, "     ${l.left}" to theme.accent, (if (l.right.isEmpty()) "" else "  ${l.right}") to theme.text), wrap)
++                Smz3Route.HIDDEN -> routeColumn.addView(routeText(15f, "\u00B7  " to theme.dim, l.left to theme.dim).apply { setPadding(dp(14), dp(6), 0, dp(3)) }, wrap)
++                Smz3Route.KEYS -> {
++                    routeButtons.visibility = View.VISIBLE
++                    routeShow.text = l.left.ifEmpty { "All steps shown" }
++                    routeShow.isEnabled = l.left == "Show next step"
++                    routeRooms.text = l.right
++                }
++            }
++        }
++    }
++
 +    private lateinit var helpStatus: TextView
 +    private lateinit var helpHistory: TextView
 +    private lateinit var hintButton: Button
@@ -9386,6 +9480,7 @@ index 0000000..02adee4
 +        renderGoalsMode(daily)
 +        renderRace()
 +        if (!daily) renderHelp(s.help)
++        renderRoute()
 +        map?.setVisibleChecks(s.help.visibleChecks)
 +        miniMap?.setVisibleChecks(s.help.visibleChecks)
 +        map?.setCleared(s.cleared, s.inLogic)
@@ -9429,6 +9524,79 @@ index 0000000..02adee4
 +    private fun prefs(context: android.content.Context) = context.getSharedPreferences("smz3_seed_code", android.content.Context.MODE_PRIVATE)
 +    fun shown(context: android.content.Context): Boolean = on ?: prefs(context).getBoolean("on", false).also { on = it }
 +    fun set(context: android.content.Context, value: Boolean) { on = value; prefs(context).edit().putBoolean("on", value).apply() }
++}
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Route.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Route.kt
+new file mode 100644
+index 0000000..3e112e1
+--- /dev/null
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Route.kt
+@@ -0,0 +1,67 @@
++package com.swordfish.lemuroid.app.shared.game.viewmodel
++
++import android.content.Context
++import com.swordfish.lemuroid.app.mobile.feature.runs.DailyChallenge
++import com.swordfish.lemuroid.app.mobile.feature.runs.MapRando
++import com.swordfish.lemuroid.app.mobile.feature.runs.OnlineLadder
++import com.swordfish.lemuroid.app.mobile.feature.runs.RaceClient
++import com.swordfish.lemuroid.app.mobile.feature.runs.RunStore
++
++/** One row of the ROUTE tab, as smz_route_lines gives it (core/ui/smz3_route.h). */
++data class RouteLine(val kind: Int, val step: Int, val left: String, val right: String)
++
++/** The Map Rando route of the run being played: what the tracker shows on its ROUTE tab, saved beside the run. */
++object Smz3Route {
++    const val HEAD = 0; const val NOTE = 1; const val DONE = 2; const val NEXT = 3; const val LATER = 4; const val ITEM = 5; const val HIDDEN = 6; const val KEYS = 7
++
++    private var slot: Int? = null
++    private var loaded = false
++    private var wram: ByteArray? = null
++    @Volatile var on = false
++        private set
++    @Volatile var lines: List<RouteLine> = emptyList()
++        private set
++
++    /** Loads the run's route when the slot changes; races, the daily and ladder runs never show it. */
++    @Synchronized
++    fun select(context: Context, slotNow: Int?) {
++        if (loaded && slotNow == slot) return
++        loaded = true
++        slot = slotNow
++        val run = slotNow?.let { RunStore.load(context, it) }
++        on = run != null && RunStore.mode == "sm" && MapRando.isMapRando(run.settings)
++        lines = emptyList()
++        if (!on || slotNow == null) return
++        val online = slotNow == DailyChallenge.SLOT || slotNow == RaceClient.SLOT || OnlineLadder.slotKind(context, slotNow) != 0
++        Smz3Native.routeLoad(runCatching { RunStore.routeFile(context, slotNow).readText() }.getOrNull(), run?.settings, online)
++    }
++
++    /** The rows for the player's items now, each tracker read. */
++    @Synchronized
++    fun update(ram: ByteArray) {
++        if (!on) return
++        wram = ram
++        lines = parse(Smz3Native.routeLines(ram))
++    }
++
++    @Synchronized
++    fun reveal(context: Context) {
++        val s = slot ?: return
++        if (!on) return
++        Smz3Native.routeReveal(wram)?.let { runCatching { RunStore.routeFile(context, s).writeText(it) } }
++        wram?.let { lines = parse(Smz3Native.routeLines(it)) }
++    }
++
++    @Synchronized
++    fun rooms(context: Context) {
++        val s = slot ?: return
++        if (!on) return
++        Smz3Native.routeRooms()?.let { runCatching { RunStore.routeFile(context, s).writeText(it) } }
++        wram?.let { lines = parse(Smz3Native.routeLines(it)) }
++    }
++
++    private fun parse(text: String) = text.lineSequence().filter { it.isNotEmpty() }.map {
++        val f = it.split('\t')
++        RouteLine(f.getOrNull(0)?.toIntOrNull() ?: NOTE, f.getOrNull(1)?.toIntOrNull() ?: 0, f.getOrNull(2) ?: "", f.getOrNull(3) ?: "")
++    }.toList()
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RewardsView.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RewardsView.kt
 new file mode 100644
@@ -10119,10 +10287,10 @@ index 0000000..378f91a
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
 new file mode 100644
-index 0000000..96bc1a0
+index 0000000..e846e80
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
-@@ -0,0 +1,499 @@
+@@ -0,0 +1,501 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -10426,6 +10594,8 @@ index 0000000..96bc1a0
 +                    pendingPlayTime = 0
 +                }
 +                Smz3Help.select(context, slotNow)
++                Smz3Route.select(context, slotNow)
++                if (mapRando) Smz3Route.update(wram)
 +                if (slotNow != countersSlot) {   // the world goal counters belong to the run
 +                    countersSlot = slotNow
 +                    Smz3Native.countersLoad(slotNow?.let { runCatching { RunStore.goalsFile(context, it).readText() }.getOrNull() })

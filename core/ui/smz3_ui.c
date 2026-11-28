@@ -1753,7 +1753,7 @@ static void mode_input(SmzUi *u, UiButton b)
     case 6:
         if (smz_sm_maprando_state() == SMZ_MR_OFFLINE && !smz_sm_maprando_pool()) snprintf(u->notice, sizeof u->notice, "Map Rando needs an internet connection");
         else if (!u->mode_list) { u->mode_list = 1; u->mode_cursor = 0; }
-        else begin_run(u, 2, "Map Rando", "SmGenerator=1");
+        else begin_run(u, 2, "Map Rando", "SmGenerator=1,HelpMode=1,HelpCount=5");   /* the tracker's route: 5 steps to see */
         break;
     default: u->screen = UI_SAVED; u->saved_cursor = u->saved_scroll = u->saved_col = u->saved_confirm = 0; break;
     }
@@ -2651,7 +2651,7 @@ void ui_draw(SmzUi *u)
         text(u, UI_W - 48, UI_H - 44, C_ACCENT, 1, "Next");
         hit(u, H_CREATE, 0, UI_W - 92, UI_H - 54, 88, 32);
         {
-            const char *tip = u->notice[0] ? u->notice : cur < n ? UI_OPTS[idx[cur]].tip : cur == n && save_row(u) ? "Saves these options under a name." : "Choose the sprites, then start.";
+            const char *tip = u->notice[0] ? u->notice : cur < n ? ui_opt_tip(u, idx[cur]) : cur == n && save_row(u) ? "Saves these options under a name." : "Choose the sprites, then start.";
             char line[44];
             size_t len = strlen(tip), cut = len;
             if (len > 28) { cut = 28; while (cut > 0 && tip[cut] != 0x20) cut--; if (!cut) cut = 28; }

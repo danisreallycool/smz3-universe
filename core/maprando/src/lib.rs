@@ -282,6 +282,26 @@ struct Found {
     randomization: Randomization,
     attempt: usize,
     item_seed: usize,
+    route: serde_json::Value,
+}
+
+/// The tracker's route: per logic step, the item kinds first found in it with their area and room.
+fn route_of(spoiler: &maprando::spoiler_log::SpoilerLog) -> serde_json::Value {
+    let mut seen = std::collections::HashSet::new();
+    let steps: Vec<serde_json::Value> = spoiler
+        .summary
+        .iter()
+        .map(|step| {
+            step.items
+                .iter()
+                .filter(|i| seen.insert(i.item.clone()))
+                .map(|i| serde_json::json!([i.item, i.location.area, i.location.room]))
+                .collect::<Vec<_>>()
+        })
+        .filter(|items| !items.is_empty())
+        .map(serde_json::Value::Array)
+        .collect();
+    serde_json::Value::Array(steps)
 }
 
 fn find(st: &State, json: &str, seed: u64, max_attempts: u32) -> Result<Found> {
@@ -330,10 +350,11 @@ fn find(st: &State, json: &str, seed: u64, max_attempts: u32) -> Result<Found> {
             ATTEMPTS.store(attempt as u32, Ordering::Relaxed);
             let item_seed = (rng.next_u64() & 0xFFFFFFFF) as usize;
             // No spoiler routes: rebuilding them changes nothing the ROM holds and took most of a seed's time.
-            if let Ok((mut randomization, _spoiler)) = r.randomize(attempt, item_seed, display_seed, false) {
+            if let Ok((mut randomization, spoiler)) = r.randomize(attempt, item_seed, display_seed, false) {
                 // Upstream names a seed from the clock (its storage key); here the name follows the seed so every host agrees.
                 randomization.seed_name = format!("smz{:x}", seed & 0xFFFF_FFFF_FFFF);
-                return Ok(Found { settings, randomization, attempt, item_seed });
+                let route = route_of(&spoiler);
+                return Ok(Found { settings, randomization, attempt, item_seed, route });
             }
         }
     }
@@ -363,6 +384,7 @@ fn generate(st: &State, json: &str, seed: u64, max_attempts: u32, rom: &[u8]) ->
             "displaySeed": f.randomization.display_seed,
             "hash": seed_hash(f.randomization.display_seed),
             "attempts": f.attempt,
+            "route": f.route,
         });
         Ok((out.data, info.to_string()))
     })

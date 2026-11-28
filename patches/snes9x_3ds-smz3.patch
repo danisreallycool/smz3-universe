@@ -1318,7 +1318,7 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..9f25b74
+index 0000000..792c7bc
 --- /dev/null
 +++ b/source/smz3online.cpp
 @@ -0,0 +1,1803 @@
@@ -2782,7 +2782,7 @@ index 0000000..9f25b74
 +// ---- Map Rando: neither 3DS can build a seed (docs/STANDALONE.md), so the server builds it and sends a BPS patch from the
 +// vanilla ROM (server/ladder/maprando.js), applied here to the player's own ROM
 +
-+struct MrSink { u8 *buf; size_t n, cap; char info[512]; };
++struct MrSink { u8 *buf; size_t n, cap; char info[8192]; };   // the info carries the seed's route
 +static volatile s64 gMrGot, gMrTotal;
 +static volatile int gMrPhase;   // 0 idle, 1 waiting while the server builds the seed, 2 downloading, 3 building it here
 +static volatile u64 gMrT0, gMrLoaded;   // while building here: when it started, and when the data was loaded (0 before)
@@ -3283,10 +3283,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..66a41a2
+index 0000000..7522303
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6467 @@
+@@ -0,0 +1,6596 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3315,6 +3315,7 @@ index 0000000..66a41a2
 +#include "smz3_romderived.h"
 +#include "smz3_rewind.h"
 +#include "smz3_sm.h"
++#include "smz3_route.h"
 +#include "smz3_z3.h"
 +#include "smz3_smmap.h"
 +#include "smz3music.h"
@@ -4252,6 +4253,13 @@ index 0000000..66a41a2
 +                    for (int i = 0; i < SMZ_HOST_HELP_COUNT; i++) fprintf(h, "%s\n", mode == 2 ? "" : job.hints + i * SMZ_HOST_HELP_TEXT);
 +                    fclose(h);
 +                }
++                if (smRun && smz_sm_is_maprando(r.settings)) {   // the tracker's ROUTE tab (smz3_route.h)
++                    static char routeText[SMZ_ROUTE_JSON + 64];
++                    char routePath[300];
++                    snprintf(routePath, sizeof routePath, "%.250s.route", r.rom_path);
++                    FILE *rf = smz_route_text(routeText, sizeof routeText, smz_sm_maprando_route()) > 0 ? fopen(routePath, "wb") : NULL;
++                    if (rf) { fputs(routeText, rf); fclose(rf); }
++                }
 +                snprintf(path, sizeof path, "%s/slot%d.run", runDir(), slot);
 +                ok = runSave(path, &r) == 0;
 +                if (ok) smzOnlineMarkRun(slot, dailyCheck ? 0 : ui_online_now(u), ui_run_weekly(u) ? 3 : ui_run_monthly(u) ? 2 : 1, ui_run_preset_key(u));
@@ -4309,6 +4317,8 @@ index 0000000..66a41a2
 +                snprintf(g, sizeof g, "%s.v14", f); remove(g);
 +            }
 +            snprintf(f, sizeof f, "%.250s.help", r.rom_path);
++            remove(f);
++            snprintf(f, sizeof f, "%.250s.route", r.rom_path);
 +            remove(f);
 +            remove(r.rom_path);
 +        }
@@ -4914,8 +4924,8 @@ index 0000000..66a41a2
 +static const TrkTheme THEME_ZELDA = {0x14231A, 0x1F3A24, 0xE8C14A, 0xF3EBC8, 0xA8A27A, 0x5BBF6A, 0x2B4A30, 0xFFD54A, 0x7BE08A};
 +static const TrkTheme THEME_METROID = {0x05080C, 0x0C1A24, 0xFF9A1F, 0xD8F6FF, 0x5E8DA0, 0x19D3C5, 0x13303F, 0xFF9A1F, 0x19D3C5};
 +
-+enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_HELP, TAB_CHAT, TAB_COUNT };
-+static const char *const TAB_NAMES[TAB_COUNT] = {"RUN", "ITEMS", "CHECKS", "MAP", "HELP", "CHAT"};
++enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_ROUTE, TAB_HELP, TAB_CHAT, TAB_COUNT };
++static const char *const TAB_NAMES[TAB_COUNT] = {"RUN", "ITEMS", "CHECKS", "MAP", "ROUTE", "HELP", "CHAT"};
 +
 +#define TAB_H 20
 +#define STRIP_H 30
@@ -5408,6 +5418,35 @@ index 0000000..66a41a2
 +    fclose(f);
 +}
 +
++// A Map Rando run's route (<rom>.route): races, the daily and ladder runs never show it.
++static SmzRoute route;
++static bool routeOn;
++
++static void routeFilePath(char *out, size_t cap) { snprintf(out, cap, "%.300s.route", Memory.ROMFilename); }
++
++static void readRoute(const char *settings, bool online)
++{
++    char path[320];
++    routeOn = smz_sm_is_maprando(settings) && strstr(settings, "\"game\":\"sm\"") != NULL;
++    routeFilePath(path, sizeof path);
++    static char t[SMZ_ROUTE_JSON + 64];
++    FILE *f = routeOn ? fopen(path, "rb") : NULL;
++    size_t n = f ? fread(t, 1, sizeof t - 1, f) : 0;
++    if (f) fclose(f);
++    t[n] = 0;
++    smz_route_load(&route, f ? t : NULL, settings, online);
++}
++
++static void saveRoute()
++{
++    static char t[SMZ_ROUTE_JSON + 64];
++    char path[320];
++    routeFilePath(path, sizeof path);
++    int n = smz_route_save(&route, t, sizeof t);
++    FILE *f = n > 0 ? fopen(path, "wb") : NULL;
++    if (f) { fwrite(t, 1, (size_t)n, f); fclose(f); }
++}
++
 +// ---- view state
 +
 +static int tab = TAB_RUN;
@@ -5458,6 +5497,7 @@ index 0000000..66a41a2
 +static bool tabShown(int t)
 +{
 +    if (t == TAB_HELP) return daily || help.mode != 2;
++    if (t == TAB_ROUTE) return routeOn;
 +    if (t == TAB_CHAT) return rg.on || daily;   // an online race's, or the daily window's
 +    return true;
 +}
@@ -7098,6 +7138,87 @@ index 0000000..66a41a2
 +    }
 +}
 +
++static int routeButtonY = -1;
++
++// 0 a dot (not yet), 1 an arrow (under way), 2 a check mark (done), from boxes: the font has none of them
++static void routeMark(int x, int y, int state, int rgb)
++{
++    if (state == 0) { fill(x + 4, y + 6, x + 7, y + 9, rgb); return; }
++    if (state == 1) { for (int c = 0; c < 5; c++) fill(x + 2 + c, y + 2 + c, x + 3 + c, y + 13 - c, rgb); return; }
++    for (int c = 0; c < 3; c++) fill(x + c, y + 7 + c, x + c + 2, y + 9 + c, rgb);
++    for (int c = 0; c < 6; c++) fill(x + 3 + c, y + 8 - c, x + 5 + c, y + 10 - c, rgb);
++}
++
++static void drawRoute(int y0, int y1)
++{
++    static SmzRouteLine lines[SMZ_ROUTE_STEPS + SMZ_ROUTE_ITEMS + 8];
++    if (rg.on || daily) route.mode = SMZ_ROUTE_RANKED;
++    int n = smz_route_lines(&route, Memory.RAM, Memory.RAM ? 0x20000 : 0, lines, (int)(sizeof lines / sizeof *lines));
++    int y = y0 + 6 - scrollY[TAB_ROUTE];
++    const int green = 0x4CC38A;
++    char s[16];
++    routeButtonY = -1;
++    for (int i = 0; i < n; i++) {
++        const SmzRouteLine *l = &lines[i];
++        snprintf(s, sizeof s, "%d", l->step + 1);
++        switch (l->kind) {
++        case SMZ_RL_HEAD:
++            text(8, y, theme.accent, l->left);
++            text(8, y, theme.dim, l->right, HALIGN_RIGHT, 310);
++            y += 18;
++            break;
++        case SMZ_RL_NOTE: y = textWrap(l->step ? 36 : 8, y, l->step ? 268 : 296, theme.dim, l->left) + 2; break;
++        case SMZ_RL_DONE:
++            text(8, y, theme.dim, s);
++            routeMark(20, y, 2, green);
++            textFit(36, y, 274, theme.dim, l->left);
++            y += 16;
++            break;
++        case SMZ_RL_NEXT: case SMZ_RL_LATER: {
++            bool next = l->kind == SMZ_RL_NEXT;
++            int h = 16;   // the box holds the step and its items (an item's room may take a second line)
++            for (int k = i + 1; k < n && (lines[k].kind == SMZ_RL_ITEM || (lines[k].kind == SMZ_RL_NOTE && lines[k].step == l->step)); k++)
++                h += lines[k].kind == SMZ_RL_ITEM && lines[k].right[0] && textW(lines[k].left) + 8 + textW(lines[k].right) > 274 ? 30 : 16;
++            if (next) fill(4, y - 3, 312, y + h, theme.panel);
++            text(8, y, next ? theme.text : theme.dim, s);
++            routeMark(20, y, next ? 1 : 0, next ? theme.accent : theme.dim);
++            text(36, y, next ? theme.text : theme.dim, l->left);
++            y += 16;
++            break;
++        }
++        case SMZ_RL_ITEM: {
++            int iw = textW(l->left);
++            text(36, y, theme.accent, l->left);
++            if (l->right[0] && iw + 8 + textW(l->right) <= 274) text(44 + iw, y, theme.text, l->right);
++            else if (l->right[0]) { y += 14; textFit(48, y, 262, theme.text, l->right); }
++            y += 16;
++            break;
++        }
++        case SMZ_RL_HIDDEN:
++            routeMark(20, y, 0, theme.dim);
++            text(36, y, theme.dim, l->left);
++            y += 16;
++            break;
++        case SMZ_RL_KEYS: {
++            y += 6;
++            bool can = smz_route_can_reveal(&route, Memory.RAM, Memory.RAM ? 0x20000 : 0);
++            const char *a = l->left[0] ? l->left : "All steps shown";
++            fill(8, y, 156, y + 22, theme.panel);
++            if (can) fill(8, y + 21, 156, y + 22, theme.accent);
++            text(8, y + 4, can ? theme.accent : theme.dim, a, HALIGN_CENTER, 156);
++            fill(164, y, 312, y + 22, theme.panel);
++            fill(164, y + 21, 312, y + 22, theme.accent);
++            text(164, y + 4, theme.accent, l->right, HALIGN_CENTER, 312);
++            routeButtonY = y + scrollY[TAB_ROUTE];
++            y += 30;
++            break;
++        }
++        }
++    }
++    contentH[TAB_ROUTE] = y + scrollY[TAB_ROUTE] - y0;
++    (void)y1;
++}
++
 +static int hintButtonY = -1;
 +
 +static void drawHelp(int y0, int y1)
@@ -8497,10 +8618,11 @@ index 0000000..66a41a2
 +    case TAB_CHECKS: drawChecks(y0, y1); break;
 +    case TAB_MAP: drawMapTab(y0, y1); break;
 +    case TAB_HELP: drawHelp(y0, y1); break;
++    case TAB_ROUTE: drawRoute(y0, y1); break;
 +    case TAB_CHAT: drawChat(y0, y1); break;
 +    }
 +    clampScroll(tab);
-+    if (tab == TAB_CHECKS || tab == TAB_HELP) {   // the tabs that scroll: a thin bar on the right while the list is longer than the screen
++    if (tab == TAB_CHECKS || tab == TAB_HELP || tab == TAB_ROUTE) {   // the tabs that scroll: a thin bar on the right while the list is longer than the screen
 +        int view = y1 - y0, max = contentH[tab] - view + 8;
 +        if (max > 0) {
 +            int track = view - 4, thumb = track * view / (view + max);
@@ -8582,6 +8704,12 @@ index 0000000..66a41a2
 +    }
 +    if (tab == TAB_CHAT) { chatTap(x, y); return; }
 +    if (tab == TAB_MAP && dungeonShowing(dv) && dungeonFloorTap(x, y, y0)) return;
++    if (tab == TAB_ROUTE && routeButtonY >= 0) {
++        int by = routeButtonY - scrollY[TAB_ROUTE];
++        if (y >= by && y < by + 22 && x >= 8 && x < 156) { if (smz_route_reveal(&route, Memory.RAM, Memory.RAM ? 0x20000 : 0)) saveRoute(); dirty = true; }
++        else if (y >= by && y < by + 22 && x >= 164 && x < 312) { smz_route_toggle_rooms(&route); saveRoute(); dirty = true; }
++        return;
++    }
 +    if (tab == TAB_HELP && hintButtonY >= 0) {
 +        int by = hintButtonY - scrollY[TAB_HELP];
 +        if (x >= 8 && x < 160 && y >= by && y < by + 22) {
@@ -8608,7 +8736,7 @@ index 0000000..66a41a2
 +    if (tab == TAB_MAP && dungeonShowing(dv)) return;
 +    if (tab == TAB_MAP && gameMapOn()) { float z = gameView.zoom >= 1 ? floorf(gameView.zoom + 0.5f) : 0.5f; gameView.follow = false; gameView.cx -= dx / z; gameView.cy -= dy / z; dirty = true; }
 +    else if (tab == TAB_MAP) { bigMap.follow = false; bigMap.cx -= dx / bigMap.zoom; bigMap.cy -= dy / bigMap.zoom; dirty = true; }
-+    else if (tab == TAB_CHECKS || tab == TAB_HELP) { scrollY[tab] -= dy; clampScroll(tab); dirty = true; }
++    else if (tab == TAB_CHECKS || tab == TAB_HELP || tab == TAB_ROUTE) { scrollY[tab] -= dy; clampScroll(tab); dirty = true; }
 +}
 +
 +// debug aid: SMZ_DIR/debug_touch.txt, lines "t <x> <y>" (a tap) or "d <dx> <dy>" (a drag), for driving the tracker
@@ -8840,6 +8968,7 @@ index 0000000..66a41a2
 +        calls = proofDirty = queued = finWritten = 0;
 +        nextToken = 0;
 +        readHelp();
++        readRoute(r0.settings, daily || curSlot == SMZ_RACE_SLOT || (curSlot >= 0 && smzOnlineSlotKind(curSlot) >= 1));
 +        helpNote[0] = 0;
 +        tab = TAB_RUN;
 +        memset(scrollY, 0, sizeof scrollY);

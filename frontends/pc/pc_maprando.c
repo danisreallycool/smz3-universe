@@ -92,7 +92,8 @@ static int from_server(const char *settings, uint64_t seed, const uint8_t *sm, s
     {   /* the reply's X-Seed-Info into the .head file the code below reads, as curl -D writes it */
         uint8_t *body = NULL;
         size_t body_len = 0;
-        char seed_info[1024] = "", head[1100];
+        static char seed_info[8192], head[8300];   /* the info carries the seed's route */
+        seed_info[0] = 0;
         status = web_http("GET", url, NULL, NULL, 0, &body, &body_len, "X-Seed-Info", seed_info, sizeof seed_info);
         if (status == 200 && body) store_write(patch_path, body, body_len);
         free(body);

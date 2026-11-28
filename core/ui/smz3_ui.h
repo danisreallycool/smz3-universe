@@ -231,6 +231,8 @@ int ui_opt_cosmetic(int opt);
 /* 1 for an option the other choices make moot (hidden on Create, not a change): the help count outside Limited helps, the
  * spazers outside Spazer Hunt, the goals All Dungeons and Spazer Hunt fix, the pyramid All Dungeons keeps closed. */
 int ui_opt_hidden(const SmzUi *u, int opt);
+/* The option's line of help for this run (Helps reads as the route in a Map Rando run). */
+const char *ui_opt_tip(const SmzUi *u, int opt);
 int ui_run_ladder(const SmzUi *u);
 /* The daily challenge: once enabled, the run list has a Daily row on top and a token counter by the Ladder button. The host
  * hands in each /api/daily answer (ui_daily_set) and says whether it keeps an attempt of the open window (Continue instead

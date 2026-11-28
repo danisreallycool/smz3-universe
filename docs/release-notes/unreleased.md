@@ -70,6 +70,13 @@ Changes on main since v0.15.0, for the next release's notes. Not built or tested
   downloaded (offline, or the server fails), a run with a preset and no skill change plays one of them, and the Map
   Rando row says so. Races, the weekly and the monthly never use them, so everyone there plays the same map.
 - 3DS: while the server makes a Map Rando seed the screen says "Downloading the Map Rando seed", not a count of seconds.
+- 3DS: a Map Rando seed built on the console waits on its own screen: the time so far in large digits, the two steps
+  (loading the data, placing the items) with the try under way, a bar, and "Usually 1 to 3 minutes".
+- The tracker of a Map Rando run has a ROUTE tab (PC, web, Android, 3DS): the seed's logic steps, each with the items it
+  opens and their area and room. Steps the player has done are ticked by the items they hold; the rest stay hidden
+  until asked for. The run's Helps option sets how many: all, a limited number (5 by default in a custom Map Rando
+  run) or none, and "Hide rooms" leaves only the items. Preset, ladder, race and daily runs never show it. The seeds
+  the game comes with have no route, and seeds from the server only once the server runs this version.
 - Linux handhelds: the Ports launcher unpacks the app on the card instead of /tmp, which is RAM there, and clears a copy
   left by a run the system closed.
 - PC: a run that cannot be made shows why in a box you close with A, instead of a line that the screen cut short.

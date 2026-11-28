@@ -1696,3 +1696,67 @@ JNIEXPORT jobjectArray JNICALL NATIVE(uiCloudInfo)(JNIEnv *env, jclass cls)
     const char *v[3] = {slot, g_ui.cloud.link, g_ui.cloud.addr};
     return jstrings(env, v, 3);
 }
+
+/* The Map Rando route of the run being played (smz3_route.h); Smz3Route.kt makes every call under one lock. */
+#include "smz3_route.h"
+
+static SmzRoute g_route;
+
+static jstring route_file_text(JNIEnv *env)
+{
+    static char t[SMZ_ROUTE_JSON + 64];
+    return smz_route_save(&g_route, t, sizeof t) > 0 ? (*env)->NewStringUTF(env, t) : NULL;
+}
+
+/* The route file of the run generateSm just made: "" when it is not a Map Rando run. */
+JNIEXPORT jstring JNICALL NATIVE(routeNewFile)(JNIEnv *env, jclass cls)
+{
+    static char t[SMZ_ROUTE_JSON + 64];
+    if (!smz_sm_is_maprando(g_sm_json) || smz_route_text(t, sizeof t, smz_sm_maprando_route()) < 0) t[0] = 0;
+    return (*env)->NewStringUTF(env, t);
+}
+
+JNIEXPORT void JNICALL NATIVE(routeLoad)(JNIEnv *env, jclass cls, jstring file, jstring settings, jboolean online)
+{
+    const char *f = file ? (*env)->GetStringUTFChars(env, file, NULL) : NULL;
+    const char *s = settings ? (*env)->GetStringUTFChars(env, settings, NULL) : NULL;
+    smz_route_load(&g_route, f, s, online);
+    if (f) (*env)->ReleaseStringUTFChars(env, file, f);
+    if (s) (*env)->ReleaseStringUTFChars(env, settings, s);
+}
+
+/* One line per row: kind, step, left, right, tab-separated (smz_route_lines). */
+JNIEXPORT jstring JNICALL NATIVE(routeLines)(JNIEnv *env, jclass cls, jbyteArray wram)
+{
+    static SmzRouteLine lines[SMZ_ROUTE_STEPS + SMZ_ROUTE_ITEMS + 8];
+    static char out[16384];
+    jsize wl = wram ? (*env)->GetArrayLength(env, wram) : 0;
+    jbyte *w = wram ? (*env)->GetByteArrayElements(env, wram, NULL) : NULL;
+    int n = smz_route_lines(&g_route, (const uint8_t *)w, (size_t)wl, lines, (int)(sizeof lines / sizeof *lines));
+    if (w) (*env)->ReleaseByteArrayElements(env, wram, w, JNI_ABORT);
+    size_t k = 0;
+    out[0] = 0;
+    for (int i = 0; i < n && k < sizeof out; i++) {
+        int m = snprintf(out + k, sizeof out - k, "%d\t%d\t%s\t%s\n", lines[i].kind, lines[i].step, lines[i].left, lines[i].right);
+        if (m < 0 || (size_t)m >= sizeof out - k) break;
+        k += (size_t)m;
+    }
+    return (*env)->NewStringUTF(env, out);
+}
+
+/* A: the next step shown; the new file text to save, or null when nothing changed. */
+JNIEXPORT jstring JNICALL NATIVE(routeReveal)(JNIEnv *env, jclass cls, jbyteArray wram)
+{
+    jsize wl = wram ? (*env)->GetArrayLength(env, wram) : 0;
+    jbyte *w = wram ? (*env)->GetByteArrayElements(env, wram, NULL) : NULL;
+    int changed = smz_route_reveal(&g_route, (const uint8_t *)w, (size_t)wl);
+    if (w) (*env)->ReleaseByteArrayElements(env, wram, w, JNI_ABORT);
+    return changed ? route_file_text(env) : NULL;
+}
+
+/* Y: rooms hidden or shown; the new file text to save. */
+JNIEXPORT jstring JNICALL NATIVE(routeRooms)(JNIEnv *env, jclass cls)
+{
+    smz_route_toggle_rooms(&g_route);
+    return route_file_text(env);
+}

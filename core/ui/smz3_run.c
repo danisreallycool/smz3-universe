@@ -89,7 +89,7 @@ void smz_run_summary(const SmzRun *r, char *out, int cap)
 
 int smz_run_rom_name(const char *json, const char *seed, char *out, int cap)
 {
-    static const char *const SKIP[] = {"\"seed\":\"", "\"mapMode\":\"", "\"screenFilter\":\"", "\"screenShape\":\""};
+    static const char *const SKIP[] = {"\"seed\":\"", "\"mapMode\":\"", "\"screenFilter\":\"", "\"screenShape\":\"", "\"routeHelps\":\""};
     uint32_t h = 0x811C9DC5u;
     for (const char *p = json; *p;) {
         int skipped = 0;
@@ -103,8 +103,9 @@ int smz_run_rom_name(const char *json, const char *seed, char *out, int cap)
                 skipped = 1;
             }
         }
-        if (!skipped && !strncmp(p, "\"helpCount\":", 12)) {       /* how many helps the player may ask for is a tracker option */
-            p += 12;
+        int count = !strncmp(p, "\"helpCount\":", 12) ? 12 : !strncmp(p, "\"routeCount\":", 13) ? 13 : 0;
+        if (!skipped && count) {       /* how many helps the player may ask for is a tracker option */
+            p += count;
             while (*p >= '0' && *p <= '9') p++;
             if (*p == ',') p++;
             skipped = 1;

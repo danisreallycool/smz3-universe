@@ -253,10 +253,34 @@ static int mr_settings(const char *json, char *out, size_t cap)
     return 0;
 }
 
+static char g_mr_route[6144];
+const char *smz_sm_maprando_route(void) { return g_mr_route; }
+
+/* The info's "route" array, kept whole or not at all. */
+static void keep_route(const char *info)
+{
+    const char *p = strstr(info, "\"route\":[");
+    g_mr_route[0] = 0;
+    if (!p) return;
+    p += 8;
+    int depth = 0, quoted = 0;
+    for (const char *q = p; *q; q++) {
+        if (quoted) { if (*q == '\\' && q[1]) q++; else if (*q == '"') quoted = 0; continue; }
+        if (*q == '"') quoted = 1;
+        else if (*q == '[') depth++;
+        else if (*q == ']' && !--depth) {
+            if ((size_t)(q + 1 - p) < sizeof g_mr_route) snprintf(g_mr_route, sizeof g_mr_route, "%.*s", (int)(q + 1 - p), p);
+            return;
+        }
+    }
+}
+
 static int mr_generate(char *json, size_t json_cap, const uint8_t *sm, uint8_t *rom_out, size_t cap, char *words, size_t wcap)
 {
-    char settings[256], info[512], seed[24];
+    static char info[8192];
+    char settings[256], seed[24];
     g_mr_note[0] = 0;
+    g_mr_route[0] = 0;
     if (mr_settings(json, settings, sizeof settings)) return -5;
     json_field(json, "seed", seed, sizeof seed);
     info[0] = 0;
@@ -269,7 +293,7 @@ static int mr_generate(char *json, size_t json_cap, const uint8_t *sm, uint8_t *
         if (mr_from_pool(settings, strtoull(seed, NULL, 10), sm, rom_out, cap, info, sizeof info, &got)) return SMZ_SM_ERR_MAPRANDO;
         set_seed(json, json_cap, got);   /* offline, or the server failed: one of the seeds the game comes with */
         snprintf(g_mr_note, sizeof g_mr_note, "Offline seed. Connect to get new ones");
-    }
+    } else keep_route(info);
     json_field(info, "hash", words, wcap);
     return 0;
 }
