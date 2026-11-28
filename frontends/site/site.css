@@ -37,7 +37,6 @@ body {
 }
 
 a { color: var(--accent); }
-a:hover { color: var(--accent-hi); }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 img { display: block; }
 [hidden] { display: none !important; }
@@ -57,11 +56,8 @@ img { display: block; }
   font-weight: 600; font-size: 14px; text-decoration: none; text-align: center;
 }
 .btn-line { border: 1px solid var(--accent); color: var(--accent); }
-.btn-line:hover { background: rgba(242, 163, 58, 0.1); }
 .btn-ghost { border: 1px solid var(--border); color: var(--text); }
-.btn-ghost:hover { border-color: var(--dim); color: var(--text); }
 .btn-solid { background: var(--accent); color: #1a0f00; border: 1px solid var(--accent); }
-.btn-solid:hover { background: var(--accent-hi); color: #1a0f00; }
 .btn-big { padding: 14px 24px; border-radius: 8px; font-size: 16px; font-weight: 700; min-height: 48px; }
 
 /* Header */
@@ -130,7 +126,6 @@ img { display: block; }
   display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 6px; text-decoration: none;
   font-family: var(--head); font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tab);
 }
-.sections-nav a:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
 .sections-nav a[aria-current] { color: var(--gold); box-shadow: inset 0 -3px 0 var(--accent); border-radius: 6px 6px 0 0; }
 
 .panels { display: flex; flex-direction: column; gap: 16px; }
@@ -168,8 +163,6 @@ img { display: block; }
 .game-text { margin: 0; color: var(--soft); font-size: 15px; }
 .game-modes { list-style: none; margin: 6px 0 0; padding: 2px; display: flex; flex-wrap: wrap; gap: 10px 12px; }
 @media (prefers-reduced-motion: no-preference) {
-  .game { transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.35s cubic-bezier(0.16, 1, 0.3, 1); }
-  .game:hover { transform: translateY(-3px); box-shadow: 0 14px 28px rgba(0, 0, 0, 0.45); }
   .game-art { animation: game-bob 3.2s ease-in-out infinite; }
   .game-z3 .game-art { animation-delay: -1.1s; }
   .game-sm .game-art { animation-delay: -2.2s; }
@@ -194,7 +187,6 @@ img { display: block; }
   font-family: var(--body); font-weight: 600; font-size: 14px;
   background: var(--panel-2); border: 1px solid var(--border); color: var(--tab);
 }
-.pill:hover { color: var(--text); border-color: var(--dim); }
 .pill[aria-pressed="true"], .pill[aria-current] { border-color: var(--gold); color: var(--gold); }
 a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .board-title { font-family: var(--head); color: var(--accent); font-size: 15px; text-align: center; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
@@ -245,9 +237,6 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
   .card-head { flex-wrap: wrap; }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .btn, .sections-nav a, .pill { transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
-}
 
 .ext { width: 13px; height: 13px; margin-left: 5px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
@@ -360,4 +349,3 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .faq code { font-size: 13px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 
 .art-credit { color: var(--dim); }
-.art-credit:hover { color: var(--text); }
