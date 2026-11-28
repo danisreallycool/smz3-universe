@@ -3272,10 +3272,10 @@ index 0000000..9c19c4a
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..4ba4e98
+index 0000000..a129779
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6403 @@
+@@ -0,0 +1,6415 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -7544,12 +7544,16 @@ index 0000000..4ba4e98
 +
 +static bool chatClosed() { return !rg.on && smzDailyNowMs() >= dr.closes_at; }   // the daily's window is over: its chat takes no lines
 +
-+static void raceSay(const char *text)
++// false when a race line would pass the server's 12 a minute, which it drops without a word: the host says so instead
++static bool raceSay(const char *text)
 +{
-+    if (!text[0] || rg.chatOff || chatClosed()) return;
++    static int64_t sent[SMZ_RACE_CHAT_PER_MIN];
++    if (!text[0] || rg.chatOff || chatClosed()) return true;
++    if (rg.on && !smz_race_chat_fits(sent, (int64_t)osGetTime())) return false;
 +    if (rg.on) smzRaceChat(text);
 +    else { smzDailyChatSay(text); snprintf(dchatSent, sizeof dchatSent, "%s", text); }
 +    uiCueSound(UI_CUE_CONFIRM);
++    return true;
 +}
 +
 +// The paused race this 3DS keeps: the game's state, and the token, code and resume time (as this 3DS's clock) for the menu.
@@ -7916,6 +7920,7 @@ index 0000000..4ba4e98
 +        x += w + 4;
 +    }
 +    int y = py - 4, nl;   // the lines, newest at the bottom, up to the tabs
++    if (chatNoteUntil && osGetTime() < chatNoteUntil) { y -= 13; textFit(6, y, 308, theme.accent, chatNote); }   // a phrase that was not sent
 +    const SmzRaceLine *lines = chatLines(&nl);
 +    for (int i = nl - 1; i >= 0 && y - 13 >= y0; i--) {
 +        const SmzRaceLine *l = &lines[i];
@@ -7938,7 +7943,9 @@ index 0000000..4ba4e98
 +        size_t n = strlen(rg.typed);
 +        if (h.id != CH_SEND) chatNoteUntil = 0;
 +        switch (h.id) {
-+        case CH_PHRASE: raceSay(rg.on ? PHRASES[h.arg] : SMZ_DAILY_PHRASE[h.arg]); break;
++        case CH_PHRASE:
++            if (!raceSay(rg.on ? PHRASES[h.arg] : SMZ_DAILY_PHRASE[h.arg])) { chatNote = "Chat limit: 12 lines a minute"; chatNoteUntil = osGetTime() + 2500; }
++            break;
 +        case CH_KB: rg.kb = true; break;
 +        case CH_OFF: rg.chatOff = !rg.chatOff; break;
 +        case CH_MUTE: if (h.arg < RACE_MAX && chatWho[h.arg][0]) raceMute(chatWho[h.arg]); break;
@@ -7952,7 +7959,12 @@ index 0000000..4ba4e98
 +                chatNoteUntil = osGetTime() + 2500;
 +                break;
 +            }
-+            raceSay(rg.typed); rg.typed[0] = 0; rg.kb = false;
++            if (!raceSay(rg.typed)) {   // kept for when the minute lets it through
++                chatNote = "Chat limit: 12 lines a minute";
++                chatNoteUntil = osGetTime() + 2500;
++                break;
++            }
++            rg.typed[0] = 0; rg.kb = false;
 +            break;
 +        case CH_CLOSE: rg.kb = false; break;
 +        }
