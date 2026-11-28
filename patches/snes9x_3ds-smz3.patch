@@ -867,6 +867,113 @@ index e7864df..70c89e7 100644
 +extern bool snd3dsMuted;   // the game menu's Mute audio
  
  #endif
+diff --git a/source/3dsui.cpp b/source/3dsui.cpp
+index 1d42d20..d9202b8 100644
+--- a/source/3dsui.cpp
++++ b/source/3dsui.cpp
+@@ -408,6 +408,40 @@ int ui3dsDrawRGBA4_CharToTexture(u16 *buffer, u8 c, int xStart, int yStart, int
+     return charWidth;
+ }
+ 
++// UTF-8 text (player names from the server) in the font's Windows-1252 cells: a character is drawn at its first byte, in
++// the cell of its code point (a '?' for one the font lacks), and its other bytes take no room. Bytes that are no UTF-8
++// stay as the 1252 characters they always were. ui3dsGlyph gives -1 for a byte to skip.
++static int ui3dsUtf8Len(const unsigned char *s)
++{
++    if (s[0] >= 0xC2 && s[0] <= 0xDF) return (s[1] & 0xC0) == 0x80 ? 2 : 0;
++    if (s[0] >= 0xE0 && s[0] <= 0xEF) return (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 ? 3 : 0;
++    if (s[0] >= 0xF0 && s[0] <= 0xF4) return (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80 ? 4 : 0;
++    return 0;
++}
++
++static int ui3dsGlyph(const char *text, int i)
++{
++    const unsigned char *s = (const unsigned char *)text;
++    int c = s[i];
++    if (c < 0x80) return c;
++    int n = ui3dsUtf8Len(s + i);
++    if (n == 2 || n == 3) {
++        int cp = n == 2 ? (c & 0x1F) << 6 | (s[i + 1] & 0x3F) : (c & 0x0F) << 12 | (s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F);
++        if (cp >= 0xA0 && cp <= 0xFF) return cp;
++        static const unsigned short HIGH[32] = {0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0,
++                                                0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178};
++        for (int k = 0; k < 32; k++) if (HIGH[k] && HIGH[k] == cp) return 0x80 + k;
++        return '?';
++    }
++    if (n == 4) return '?';
++    if ((c & 0xC0) == 0x80)
++        for (int back = 1; back <= 3 && i - back >= 0; back++) {
++            if ((s[i - back] & 0xC0) == 0x80) continue;
++            return ui3dsUtf8Len(s + i - back) > back ? -1 : c;
++        }
++    return c;
++}
++
+ // single-line (!) width helper.
+ int ui3dsGetStringWidth(const char *s, int startPos, int endPos, int destHeight)
+ {
+@@ -415,9 +449,12 @@ int ui3dsGetStringWidth(const char *s, int startPos, int endPos, int destHeight)
+     int totalWidth = 0;
+     for (int i = startPos; i <= endPos; i++)
+     {
+-        u8 c = s[i];
+-        if (c == 0)
++        if (s[i] == 0)
+             break;
++        int g = ui3dsGlyph(s, i);
++        if (g < 0)
++            continue;
++        u8 c = (u8)g;
+ 
+         if (c == '\n')
+             c = ' ';
+@@ -449,6 +486,8 @@ void ui3dsEllipsize(const char *src, char *dst, size_t dstSize, int maxWidth, in
+ 
+     if (keep + 1 >= static_cast<int>(dstSize))
+         keep = static_cast<int>(dstSize) - 2;
++    while (keep > 0 && (src[keep] & 0xC0) == 0x80)   // not inside a UTF-8 character
++        keep--;
+     if (keep < 0)
+         keep = 0;
+ 
+@@ -581,10 +620,12 @@ int ui3dsDrawStringToTexture(u16 *textureBuffer, const char *text, int x, int y,
+ 
+     while (text[i] != 0)
+     {
++        int g = ui3dsGlyph(text, i);
++        if (g < 0) { i++; continue; }
+         int w = upscaled
+-            ? ui3dsDrawUpscaledCharToTexture(textureBuffer, (u8)text[i], x, y, xMax, yMax,
++            ? ui3dsDrawUpscaledCharToTexture(textureBuffer, (u8)g, x, y, xMax, yMax,
+                                              color_rgba4, destHeight, scale, samples)
+-            : ui3dsDrawRGBA4_CharToTexture(textureBuffer, (u8)text[i], x, y, xMax, yMax, color_rgba4);
++            : ui3dsDrawRGBA4_CharToTexture(textureBuffer, (u8)g, x, y, xMax, yMax, color_rgba4);
+ 
+         if (w == 0) break;
+ 
+@@ -619,8 +660,10 @@ int ui3dsDrawRGB565_StringToFramebuffer(gfxScreen_t targetScreen, int absoluteX,
+ 
+         for (int i = startPos; i <= endPos; i++)
+         {
+-            u8 c = buffer[i];
+-            if (c == 0) break;
++            if (buffer[i] == 0) break;
++            int g = ui3dsGlyph(buffer, i);
++            if (g < 0) continue;
++            u8 c = (u8)g;
+ 
+             if (c == '\n') {
+                 c = ' ';
+@@ -666,7 +709,8 @@ static int ui3dsWrapLines(const char *buffer, int maxWidth, int *lineStart, int
+                 lineWidth = 999999;     // force the line break.
+             }
+         }
+-        lineWidth += fontWidth[(unsigned char)buffer[i]];
++        int g = ui3dsGlyph(buffer, i);
++        lineWidth += g < 0 ? 0 : fontWidth[g];
+         if (lineWidth > maxWidth)
+         {
+             lineStart[strLineCount] = curStartPos;
 diff --git a/source/3dsutils.cpp b/source/3dsutils.cpp
 index 9688a80..c195f76 100644
 --- a/source/3dsutils.cpp
@@ -3165,10 +3272,10 @@ index 0000000..9c19c4a
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..1cabdaf
+index 0000000..4ba4e98
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6399 @@
+@@ -0,0 +1,6403 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -4906,7 +5013,11 @@ index 0000000..1cabdaf
 +        }
 +        if (!fit) fit = (int)strnlen(p, sizeof line - 1);
 +        snprintf(line, sizeof line, "%.*s", fit, p);
-+        while (fit > 1 && textW(line) > w) line[--fit] = 0;   // one word wider than the line: it breaks where it must
++        while (fit > 1 && textW(line) > w) {   // one word wider than the line: it breaks where it must, between characters
++            fit--;
++            while (fit > 1 && (p[fit] & 0xC0) == 0x80) fit--;
++            line[fit] = 0;
++        }
 +        if (n == maxLines - 1 && p[fit]) { char c[168]; snprintf(c, sizeof c, "%s ...", line); ui3dsEllipsize(c, line, sizeof line, w); }
 +        if (draw) text(x, y, rgb, line, HALIGN_LEFT, x + w);
 +        y += 14;
