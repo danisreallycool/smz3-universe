@@ -3290,7 +3290,7 @@ new file mode 100644
 index 0000000..f10c069
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6824 @@
+@@ -0,0 +1,6825 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -8456,6 +8456,7 @@ index 0000000..f10c069
 +    h = h * 31 + (waiting ? back * 16 + in + 1 : 0);
 +    h = h * 31 + (asking ? (rg.pick ? rg.pickI + 2 : 1) : 0);
 +    h = h * 31 + (goal ? 1 : 0);
++    h = h * 31 + (unsigned)rg.room.state;   // a card shown while running reads again once the race is over
 +    return (int)(h | 1);
 +}
 +
