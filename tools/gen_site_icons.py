@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Icons for the smz3.com site (frontends/site/icons), from SMZ3 Cas' Sprites (vendor/SMZ3CasSprites), the set the apps
-already ship: item icons, the dungeon marks for A Link to the Past bosses it has no picture of, the Link sprites that draw
+already ship: item icons, Agahnim's dungeon mark, the Link sprites that draw
 Link, a boss or an enemy (their preview, trimmed), and the Metroid from the Samus set. Nothing comes from a ROM. Run after vendor/SMZ3CasSprites is checked out;
-site.js names the icons by these keys."""
+site.js names the icons by these keys. The bosses and enemies the set has no picture of come from
+tools/gen_site_rom_icons.py."""
 from pathlib import Path
 from PIL import Image
 
@@ -28,10 +29,7 @@ ITEMS = {
     "screw-attack": "screw attack", "spring-ball": "spring ball",
     "chest": "chest", "compass": "compass", "map": "map", "portal": "other game item", "daily": "important other game item",
 }
-DUNGEONS = {
-    "agahnim": "agahnim", "armos": "eastern palace", "lanmola": "desert palace", "moldorm": "tower of hera",
-    "helmasaur": "palace of darkness", "mothula": "skull woods", "blind": "thieves' town", "trinexx": "turtle rock",
-}
+DUNGEONS = {"agahnim": "agahnim"}
 LINK = {
     "ganon": "ganon.2", "kholdstare": "kholdstare.2", "arrghus": "arrghus.3", "vitreous": "vitreous.1",
     "link": "default", "moblin": "moblin.2", "octorok": "octorok.1", "stalfos": "stalfos.1", "lynel": "lynel-botw.1", "soldier": "soldiersprite.1",

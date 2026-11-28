@@ -60,6 +60,7 @@
     ['kraid', 'kraid'], ['phantoon', 'phantoon'], ['draygon', 'draygon'], ['ridley', 'ridley'], ['crocomire', 'crocomire'],
     ['botwoon', 'botwoon'], ['agahnim', 'agahnim'], ['ganon', 'ganon'], ['armos', 'armos'], ['moldorm', 'moldorm'],
     ['arrghus', 'arrghus'], ['mothula', 'mothula'], ['blind', 'blind'], ['vitreous', 'vitreous'], ['trinexx', 'trinexx'],
+    ['hinox', 'hinox'], ['keese', 'keese'], ['rope', 'rope'], ['pirate', 'pirate'], ['zoomer', 'zoomer'], ['sidehopper', 'sidehopper'],
     ['moblin', 'moblin'], ['octorok', 'octorok'], ['stalfos', 'stalfos'], ['lynel', 'lynel'], ['soldier', 'soldier'],
     ['maridia', 'gravity'], ['norfair', 'varia'], ['brinstar', 'morph-ball'], ['crateria', 'energy-tank'], ['wrecked ship', 'phantoon'],
     ['tourian', 'motherbrain'], ['death mountain', 'mitt'], ['dark world', 'moon-pearl'], ['pyramid', 'ganon'],
