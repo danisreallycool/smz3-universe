@@ -861,7 +861,7 @@ index 0000000..a773caa
 +    right: Smz3PadLayout.Placement,
 +) = remember { mutableStateOf(left to right) }.also { it.value = left to right }
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt
-index 57f2e76..2e1afbc 100644
+index 57f2e76..c075582 100644
 --- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/main/MainActivity.kt
 @@ -1,5 +1,10 @@
@@ -931,7 +931,7 @@ index 57f2e76..2e1afbc 100644
  
              val infoDialogDisplayed =
                  remember {
-@@ -172,176 +203,36 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity {
+@@ -172,176 +203,45 @@ class MainActivity : RetrogradeComponentActivity(), BusyActivity {
                      .collectAsState(MainViewModel.UiState())
                      .value
  
@@ -1122,6 +1122,15 @@ index 57f2e76..2e1afbc 100644
 +                                    }
 +                                    if (found == null) {
 +                                        failed("This run's ROM is missing")
++                                        return@launch
++                                    }
++                                    // Lemuroid turns a launch down with only a toast while its library work runs (as after a force
++                                    // stop) or a game process still holds its lock; the menu would then wait for a game forever
++                                    val lock = com.swordfish.lemuroid.app.shared.game.GameProcessLock
++                                    var waited = 0
++                                    while ((isBusy() || lock.isHeldByAnotherProcess(applicationContext)) && waited < 20_000) { kotlinx.coroutines.delay(250); waited += 250 }
++                                    if (isBusy() || lock.isHeldByAnotherProcess(applicationContext)) {
++                                        failed("Still busy: try again in a moment")
 +                                        return@launch
 +                                    }
 +                                    RunStore.setActiveSlot(applicationContext, run.slot)
@@ -4279,7 +4288,7 @@ index 8f91e6c..0bdf7f6 100644
 +    }
  }
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/GameViewModelInput.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/GameViewModelInput.kt
-index 998ae22..70b25d3 100644
+index 998ae22..7ce1e99 100644
 --- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/GameViewModelInput.kt
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/GameViewModelInput.kt
 @@ -239,6 +239,15 @@ class GameViewModelInput(
@@ -4298,7 +4307,41 @@ index 998ae22..70b25d3 100644
          owner.launchOnState(Lifecycle.State.CREATED) {
              initializeVirtualGamePadMotionsFlow()
          }
-@@ -330,6 +339,7 @@ class GameViewModelInput(
+@@ -259,10 +268,16 @@ class GameViewModelInput(
+         }
+     }
+ 
++    /** An online race: Lemuroid's menu (L3 + R3, or Guide) would stop this player's game and offers states it forbids;
++     * Back or Select + Start opens the race's leave box instead. */
++    private val race by lazy { com.swordfish.lemuroid.app.mobile.feature.runs.RunStore.activeSlot(appContext) == com.swordfish.lemuroid.app.mobile.feature.runs.RaceClient.SLOT }   // one run per game screen
++    private fun inRace() = race
++
+     private suspend fun initializeGamePadShortcutsFlow() {
+         inputDeviceManager.getGameShortcutsObservable()
+             .distinctUntilChanged()
+             .safeCollect { allShortcuts ->
++                if (inRace()) return@safeCollect   // the race takes no menu from the pad (docs/BUTTONS.md)
+                 allShortcuts.values
+                     .firstNotNullOfOrNull { shortcuts ->
+                         shortcuts.firstOrNull { it.type == GameShortcutType.MENU }
+@@ -306,7 +321,7 @@ class GameViewModelInput(
+                 val bindKeyCode = bindings(device)[InputKey(keyCode)]?.keyCode ?: keyCode
+ 
+                 if (port == 0) {
+-                    if (bindKeyCode == KeyEvent.KEYCODE_BUTTON_MODE && action == KeyEvent.ACTION_DOWN) {
++                    if (bindKeyCode == KeyEvent.KEYCODE_BUTTON_MODE && action == KeyEvent.ACTION_DOWN && !inRace()) {
+                         sideEffects.showMenu(tilt, this)
+                         return@safeCollect
+                     }
+@@ -318,6 +333,7 @@ class GameViewModelInput(
+                     }
+ 
+                     shortcuts[device]?.forEach { shortcut ->
++                        if (shortcut.type == GameShortcutType.MENU && inRace()) return@forEach
+                         if (shortcut.keys.isNotEmpty() && pressedKeys.containsAll(shortcut.keys)) {
+                             when (shortcut.type) {
+                                 GameShortcutType.MENU -> sideEffects.showMenu(tilt, this)
+@@ -330,6 +346,7 @@ class GameViewModelInput(
                      }
                  }
  
@@ -13914,10 +13957,10 @@ index 0000000..a8c4787
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
 new file mode 100644
-index 0000000..19ef5b0
+index 0000000..2f7dfb0
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
-@@ -0,0 +1,760 @@
+@@ -0,0 +1,764 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -14099,6 +14142,7 @@ index 0000000..19ef5b0
 +    private var offlineNoted = false
 +    private var back = false       // a paused race loaded again, waiting for the others and the start
 +    private var stateLoaded = false
++    @Volatile private var backSent = false
 +    private var kept = false       // this game was paused here: its state is kept, the card sends it to the menu
 +    private var held: Boolean? = null   // the core stands still; unknown until set, as a remade activity finds it as it was
 +    private var hold: Dialog? = null
@@ -14389,6 +14433,7 @@ index 0000000..19ef5b0
 +                }
 +                RaceClient.stateFile(activity).delete()
 +                RaceClient.send("back", null, true)
++                backSent = true
 +            }.start()
 +        }
 +        if (back && (state == "finished" || state == "cancelled" || (state == "running" && goIn <= 0))) { back = false; RaceClient.forgetPaused(activity) }
@@ -14444,7 +14489,9 @@ index 0000000..19ef5b0
 +            if (back && state == "paused") {
 +                val inRace = (0 until players.length()).map { players.getJSONObject(it) }.filter { !it.optBoolean("left") }
 +                holdText?.textSize = 24f
-+                holdText?.text = "Waiting for the others: ${inRace.count { it.optBoolean("back") }} of ${inRace.size} back\nIt goes on ${whenAt(resumeAt)} at the latest"
++                // this player counts once "back" is on its way, before a poll says so
++                val backNow = inRace.count { it.optBoolean("back") || (backSent && it.optString("pid") == you) }
++                holdText?.text = "Waiting for the others: $backNow of ${inRace.size} back\nIt goes on ${whenAt(resumeAt)} at the latest"
 +            } else if (state == "running" && goIn <= 0) {
 +                if (goUntil == 0L && goIn < -1500) hold?.dismiss()   // back in a race already under way
 +                else if (goUntil == 0L) { goUntil = now + 1000; holdText?.text = withGoal("GO"); holdText?.textSize = 96f; holdText?.setTextColor(Color.rgb(0x7F, 0xD8, 0x8F)); Smz3Finish.cue(6) }
@@ -15916,10 +15963,10 @@ index 0000000..f489188
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceTrack.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceTrack.kt
 new file mode 100644
-index 0000000..5d5d9a6
+index 0000000..b5fb8c3
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceTrack.kt
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,103 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -15974,8 +16021,12 @@ index 0000000..5d5d9a6
 +        val h = laneHeight()
 +        val pad = 2 * density
 +        val nameW = width * 0.34f
++        // the times and %s get a column of their own at the right, so a finisher's time never sits on a bar or a runner
++        text.textAlign = Paint.Align.RIGHT
++        val tagW = lanes.maxOfOrNull { text.measureText(tag(it)) } ?: 0f
 +        val track0 = nameW + 4 * density
-+        val track1 = width - pad - 10 * density
++        val track1 = width - pad - tagW - 10 * density
++        val roomy = track1 - track0 >= 30 * density   // too narrow for a track: names and times only
 +        lanes.forEachIndexed { i, l ->
 +            val y = pad + i * h
 +            val mid = y + h / 2
@@ -15983,24 +16034,25 @@ index 0000000..5d5d9a6
 +            text.textAlign = Paint.Align.LEFT
 +            val label = (if (l.place > 0) "${l.place} " else "") + l.name
 +            canvas.drawText(ellipsize(label, nameW - 2 * density), pad, mid + text.textSize / 3, text)
-+            fill.color = LANE
-+            rect.set(track0, mid - 3 * density, track1, mid + 3 * density)
-+            canvas.drawRoundRect(rect, 3 * density, 3 * density, fill)
-+            fill.color = FLAG
-+            canvas.drawRect(track1, y + 2 * density, track1 + 2 * density, y + h - 2 * density, fill)
-+            val x = track0 + (track1 - track0) * l.progress / 100f
-+            fill.color = if (l.left) DIM else if (l.mine) GOLD else RIVAL
-+            rect.set(track0, mid - 3 * density, x, mid + 3 * density)
-+            canvas.drawRoundRect(rect, 3 * density, 3 * density, fill)
-+            canvas.drawCircle(x, mid, 6 * density, fill)
-+            val tag = l.time ?: if (l.left) "left" else "${l.progress}%"
++            if (roomy) {
++                fill.color = LANE
++                rect.set(track0, mid - 3 * density, track1, mid + 3 * density)
++                canvas.drawRoundRect(rect, 3 * density, 3 * density, fill)
++                fill.color = FLAG
++                canvas.drawRect(track1, y + 2 * density, track1 + 2 * density, y + h - 2 * density, fill)
++                val x = track0 + (track1 - track0) * l.progress / 100f
++                fill.color = if (l.left) DIM else if (l.mine) GOLD else RIVAL
++                rect.set(track0, mid - 3 * density, x, mid + 3 * density)
++                canvas.drawRoundRect(rect, 3 * density, 3 * density, fill)
++                canvas.drawCircle(minOf(x, track1 - 6 * density), mid, 6 * density, fill)
++            }
 +            text.color = if (l.time != null) GOLD else TEXT
 +            text.textAlign = Paint.Align.RIGHT
-+            val tw = text.measureText(tag)
-+            val tx = if (x + 10 * density + tw < track1) x + 10 * density + tw else x - 10 * density
-+            canvas.drawText(tag, tx, mid + text.textSize / 3, text)
++            canvas.drawText(tag(l), width - pad, mid + text.textSize / 3, text)
 +        }
 +    }
++
++    private fun tag(l: Lane) = l.time ?: if (l.left) "left" else "${l.progress}%"
 +
 +    private fun ellipsize(s: String, w: Float): String {
 +        if (text.measureText(s) <= w) return s
