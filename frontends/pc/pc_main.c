@@ -2628,7 +2628,7 @@ static void play(int slot, int game_save_only)
                 if (!show && !leaving && sc_pad_press(b)) continue;
                 if (show && tab == chat_tab && rg.on && b == SDL_CONTROLLER_BUTTON_Y && b != pad_code(PA_TRACKER) && b != pad_code(PA_LEAVE)) { if (race_pause_from_chat()) show = 0; continue; }
                 if (show && tab == chat_tab && b != pad_code(PA_TRACKER) && b != pad_code(PA_LEAVE) && race_chat_pad(b)) continue;
-                if (show && b == SDL_CONTROLLER_BUTTON_START && !leaving) { settings_open(); continue; }
+                if (show && b == SDL_CONTROLLER_BUTTON_START && !leaving && !SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK)) { settings_open(); continue; }
                 if (leaving) {   /* X asks too, so a pad with Nintendo's X and Y swapped still reaches the picker */
                     if ((b == SDL_CONTROLLER_BUTTON_Y || b == SDL_CONTROLLER_BUTTON_X) && rg.on && race_can_pause(go_in)) pause_open();
                     else if (b == SDL_CONTROLLER_BUTTON_A) { exit_at = SDL_GetTicks(); g_race_to_runs = rg.on && !race_leaving_abandons(); }
@@ -2638,6 +2638,7 @@ static void play(int slot, int game_save_only)
                 }
                 int combo = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK);
                 combo = combo && !win2;   /* Select belongs to the hotkeys there */
+                if (combo && b == SDL_CONTROLLER_BUTTON_START) { if (show) show = 0; else if (finished) exit_at = SDL_GetTicks(); else leaving = 1; continue; }
                 int qs = (own && b == pad_code(PA_QSAVE)) || (combo && b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
                 int ql = (own && b == pad_code(PA_QLOAD)) || (combo && b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
                 int qp = (own && b == pad_code(PA_QPREV)) || (combo && b == SDL_CONTROLLER_BUTTON_DPAD_LEFT);

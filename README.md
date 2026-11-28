@@ -171,7 +171,8 @@ the top of the tracker's CONFIG tab. Then choose Quit in the game's menu (Start 
 On a handheld with one screen (the RG 40XXV):
 
 - The buttons follow the letters printed on the console, whatever mapping the system hands to games.
-- With no R3, L3 opens the tracker and the menu button leaves the run. On the MAP tab only the D-pad moves the map.
+- With no R3, L3 opens the tracker; Select + Start (or the menu button) leaves the run. On the MAP tab only the D-pad
+  moves the map.
 - The tracker's CONFIG tab has the settings (save slot, fast-forward speed, screen, the corner info and the daily
   challenge) and the button setup. The corner shows the % and the time, as the side panels don't fit.
 - Map Rando seeds are made on the handheld, in 10 to 70 seconds.

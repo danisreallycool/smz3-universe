@@ -147,6 +147,7 @@ static float pad_icon(float x, float cy, float h, const char *p)
     if (!strcmp(p, "A") || !strcmp(p, "B") || !strcmp(p, "X") || !strcmp(p, "Y")) return face(x, cy, h, p);
     SDL_Color edge = rgb(0x6F, 0x7D, 0x93, 1);
     if (!strcmp(p, "LR2")) { float w1 = pill(x, cy, h, pad_name("L"), edge); return w1 + h * 0.2f + pill(x + w1 + h * 0.2f, cy, h, pad_name("R"), edge); }
+    if (!strcmp(p, "SELSTART")) { float w1 = pill(x, cy, h, pad_name("SELECT"), edge); return w1 + h * 0.2f + pill(x + w1 + h * 0.2f, cy, h, pad_name("START"), edge); }
     if (!strcmp(p, "L") || !strcmp(p, "R") || !strcmp(p, "LT") || !strcmp(p, "RT") || !strcmp(p, "SELECT") || !strcmp(p, "START")) return pill(x, cy, h, pad_name(p), edge);
     if (!strcmp(p, "R3") || !strcmp(p, "L3")) return pill(x, cy, h, p, edge);
     if (!strcmp(p, "STICK")) { float cx = x + h / 2; disc(cx, cy, h * 0.48f, edge); disc(cx, cy, h * 0.4f, rgb(0x1D, 0x24, 0x30, 1)); disc(cx, cy, h * 0.16f, rgb(0xE8, 0xEC, 0xF2, 1)); return h; }
@@ -172,6 +173,7 @@ static float icon_w(float h, const char *p, const char *kb)
         if (!strcmp(p, "STICK")) return h;
         if (!strcmp(p, "R3") || !strcmp(p, "L3")) return fmaxf(h, text_w(h, p) + h * 0.7f);
         if (!strcmp(p, "LR2")) return 2 * fmaxf(h, text_w(h, pad_name("L")) + h * 0.7f) + h * 0.2f;
+        if (!strcmp(p, "SELSTART")) return fmaxf(h, text_w(h, pad_name("SELECT")) + h * 0.7f) + fmaxf(h, text_w(h, pad_name("START")) + h * 0.7f) + h * 0.2f;
         return fmaxf(h, text_w(h, pad_name(p)) + h * 0.7f);
     }
     const char *k = kb ? kb : p;

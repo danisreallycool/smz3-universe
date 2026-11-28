@@ -16,7 +16,7 @@ static SDL_GameController *the_pad;   /* the pad in use, for the buttons it has 
 static const int DEFAULTS[PA_COUNT] = {
     SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y,
     SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_BACK,
-    SDL_CONTROLLER_BUTTON_RIGHTSTICK, SDL_CONTROLLER_BUTTON_LEFTSTICK, PAD_AXIS_BASE + SDL_CONTROLLER_AXIS_TRIGGERRIGHT,
+    SDL_CONTROLLER_BUTTON_RIGHTSTICK, -1, PAD_AXIS_BASE + SDL_CONTROLLER_AXIS_TRIGGERRIGHT,   /* leave: Select + Start, as on every platform (docs/BUTTONS.md) */
     -1, -1, -1, -1,   /* quick states: free by default, Select + R / L / D-pad also work while playing */
     PAD_AXIS_BASE + SDL_CONTROLLER_AXIS_TRIGGERLEFT,
     -1,   /* side panels: H on the keyboard */
@@ -276,7 +276,7 @@ const char *pad_action_icon(int action)
 {
     static const char *const ICON[] = {"A", "B", "X", "Y", "SELECT", NULL, "START", "L3", "R3", "L", "R", "UP", "DOWN", "LEFT", "RIGHT"};
     int code = action >= 0 && action < PA_COUNT ? code_of[action] : -1;
-    if (code < 0) return NULL;
+    if (code < 0) return action == PA_LEAVE ? "SELSTART" : NULL;
     if (code == PAD_AXIS_BASE + SDL_CONTROLLER_AXIS_TRIGGERLEFT) return "LT";
     if (code == PAD_AXIS_BASE + SDL_CONTROLLER_AXIS_TRIGGERRIGHT) return "RT";
     if (code < (int)(sizeof ICON / sizeof ICON[0]) && ICON[code]) return ICON[code];
