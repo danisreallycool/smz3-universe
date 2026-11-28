@@ -67,7 +67,7 @@ const CHAT_LEN = 80, CHAT_PER_MIN = 12, EVENT_LEN = 40;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 module.exports = function race(ctx) {
-  const { DIR, hmac, rankHold, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
+  const { DIR, hmac, speedHold, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
   const clock = ctx.now || Date.now;
   const r = require('./redis')({ host: process.env.SMZ3_REDIS_HOST || '127.0.0.1', port: Number(process.env.SMZ3_REDIS_PORT || 6379), db: Number(process.env.SMZ3_REDIS_DB || 5) });
   const K = s => 'smz3:' + s;
@@ -519,7 +519,7 @@ module.exports = function race(ctx) {
           if ((room.state !== 'finished' && room.state !== 'running') || !mine || mine.place !== 1 || me.timeMs == null) return fail(res, 409, 'only the winner who finished');
           const table = db.ladder[ladderKey(game, room.format)] || (db.ladder[ladderKey(game, room.format)] = []);
           const own = table.filter(e => e.install === me.install && !e.hold).map(e => e.timeMs)[0];
-          const hold = me.held || (own != null && own <= me.timeMs ? null : rankHold(table.filter(e => e.install !== me.install && !e.hold).map(e => e.timeMs), me.timeMs));
+          const hold = me.held || (own != null && own <= me.timeMs ? null : speedHold(table.filter(e => e.install !== me.install && !e.hold).map(e => e.timeMs), me.timeMs));
           if (hold && !me.held) console.log('race ladder held', room.id, me.timeMs, hold);
           const i = table.findIndex(e => e.install === me.install && !e.hold === !hold);   // a held time waits beside the shown one
           const entry = { player: me.name, country: me.country, timeMs: me.timeMs, at: now, install: me.install, hold: hold || undefined, paused: room.pauses ? true : undefined };

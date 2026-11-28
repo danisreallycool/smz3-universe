@@ -29,7 +29,7 @@ const GAMES = ['smz3', 'sm', 'z3'];   // the games with a daily challenge
 const PREFIX = { smz3: '', sm: 'sm-', z3: 'z3-' };
 
 module.exports = function daily(ctx) {
-  const { DIR, hmac, sign, signedBy, rankHold, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
+  const { DIR, hmac, sign, signedBy, speedHold, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
   const clock = ctx.now || Date.now;   // tests move it
   const BIN = process.env.SMZ3DAILY || path.join(__dirname, 'smz3daily');
   const FILE = path.join(DIR, 'daily.json');
@@ -264,7 +264,7 @@ module.exports = function daily(ctx) {
           const late = t.startedAt + b.timeMs > w.closesAt, c = cache.get(w.id);
           const fast = c && c.estimate && b.timeMs < c.estimate.searchMin * 60000 * FAST_SHARE;
           const hold = verdict.suspect ? verdict.reason : late ? null : fast ? 'under a quarter of the estimate'
-            : rankHold(table(w.id).map(r => r.timeMs), b.timeMs);
+            : speedHold(table(w.id).map(r => r.timeMs), b.timeMs);
           if (hold) console.log('daily finish held', w.id, b.timeMs, hold);
           const entry = { install: t.install, player: clean(b.player, 24) || 'Player', country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', timeMs: b.timeMs,
             finishedAt: clock(), late: late || undefined, hold: hold || undefined };

@@ -20,7 +20,7 @@
 // A finished run is only accepted with a token the server signed when the run began, and its time
 // cannot be longer than the wall clock time since then or shorter than its game's MIN_MS. It must also carry a proof of run, the
 // checks it cleared with their play times; smz3check replays them against the known seed. A proof that cannot have
-// happened is refused, one that leans on far too many checks out of logic, or would enter a table's top 3 (rankHold), is
+// happened is refused, one that leans on far too many checks out of logic, or is far faster than its table (speedHold), is
 // held (hold) until admin.js approves it. The client only hears "not accepted" or held; the reason goes to the log.
 const http = require('http');
 const https = require('https');
@@ -80,14 +80,13 @@ function signedBy(kind, body, sig, startedAt) {
   if (same(sign(kind, body))) return true;
   return Date.now() < PREFIX_SINCE + LEGACY_MS && Number(startedAt) < PREFIX_SINCE && same(hmac(body));
 }
-// Seeds are public, so a forged proof can look clean: a finish that would be in a table's top HOLD_TOP, or under half its
-// median, is held until admin.js approves it. times: the table's other entries.
-const HOLD_TOP = 3;
-function rankHold(times, timeMs) {
+// Seeds are public, so a forged proof can look clean: a finish under half its table's median (once the table has
+// HOLD_MIN_TABLE entries) is held until admin.js approves it. times: the table's other entries.
+const HOLD_MIN_TABLE = 5;
+function speedHold(times, timeMs) {
+  if (times.length < HOLD_MIN_TABLE) return null;
   const sorted = times.slice().sort((a, b) => a - b);
-  if (sorted.filter(t => t < timeMs).length < HOLD_TOP) return 'top ' + HOLD_TOP + ' of its table';
-  if (timeMs * 2 < sorted[sorted.length >> 1]) return 'under half the median';
-  return null;
+  return timeMs * 2 < sorted[sorted.length >> 1] ? 'under half the median' : null;
 }
 const monthOf = t => new Date(t).toISOString().slice(0, 7);
 // ISO week of a time, e.g. 2026-W44 (weeks start on Monday, UTC)
@@ -264,11 +263,11 @@ const readPlayerJson = (req, res, then) => readJson(req, res, b => {
   if (b && typeof b.install === 'string') { b.install = playerOf(b.install); stats.heard(b.install); }
   then(b);
 });
-const dailyRoutes = require('./daily')({ DIR, hmac, sign, signedBy, rankHold, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge, now: CLOCK_SHIFT ? () => Date.now() + CLOCK_SHIFT : undefined });
+const dailyRoutes = require('./daily')({ DIR, hmac, sign, signedBy, speedHold, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge, now: CLOCK_SHIFT ? () => Date.now() + CLOCK_SHIFT : undefined });
 
 const goalRoutes = require('./goals')({ DIR, send, readJson: readPlayerJson, onlyKeys, limited, clean, daily: dailyRoutes });
 
-const raceRoutes = require('./race')({ DIR, hmac, rankHold, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge });
+const raceRoutes = require('./race')({ DIR, hmac, speedHold, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge });
 
 const playerRoutes = require('./players')({ DIR, send, readJson, onlyKeys, limited, validInstall: dailyRoutes.validInstall });
 playerOf = playerRoutes.of;
@@ -394,7 +393,7 @@ http.createServer((req, res) => {
         const shown = db.runs.filter(r => !r.hold && sameTable(r));
         const best = Math.min(Infinity, ...shown.filter(r => r.install === install).map(r => r.timeMs));
         const hold = verdict.suspect ? verdict.reason : kind === 'original' && !seedOk(game, preset, b.seed) ? 'no seed to check against'
-          : timeMs < best ? rankHold(shown.filter(r => r.install !== install).map(r => r.timeMs), timeMs) : null;
+          : timeMs < best ? speedHold(shown.filter(r => r.install !== install).map(r => r.timeMs), timeMs) : null;
         if (hold) console.log('finish held', game, kind, preset, timeMs, hold);
         const mine = db.runs.findIndex(r => r.install === install && sameTable(r) && !r.hold === !hold);
         const entry = { game: game === 'smz3' ? undefined : game, kind, preset: preset || undefined, month: kind === 'monthly' ? month : undefined, period: kind === 'weekly' ? month : undefined, player: clean(b.player, 24) || 'Player', country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', timeMs, finishedAt: Date.now(), install, hold: hold || undefined };
