@@ -370,8 +370,8 @@ static int sm_settings_json(const SmzUi *u, int32_t seed_if_random, char *out, s
     /* every online run sets Race (no spoiler), as the server rebuilds its seed: the monthly, the weekly and an uploaded run */
     int race = u->value[O_SM0 + O_SMRACE] || u->run_mode >= 4 || ui_online_now(u), mr = u->value[O_SM0 + O_SMGEN], skill = u->value[O_SM0 + O_MRSKILL];
     char gen[160];
-    /* Map Rando's route in the tracker (smz3_route.h): a custom run off the ladders only */
-    const char *route = !mr || u->run_mode != 2 || ui_is_default(u) || ui_online_now(u) ? "none" : u->value[O_HELP] == 0 ? "all" : u->value[O_HELP] == 1 ? "limited" : "none";
+    /* Map Rando's route in the tracker (smz3_route.h): only a Cozy or custom run off the ladders, as its Helps say */
+    const char *route = !mr || (u->run_mode != 0 && u->run_mode != 2) || ui_is_default(u) || ui_online_now(u) ? "none" : u->value[O_HELP] == 0 ? "all" : u->value[O_HELP] == 1 ? "limited" : "none";
     if (mr) snprintf(gen, sizeof gen, "\"generator\":\"maprando\",\"preset\":\"%s\"%s%s%s", MR_PRESETS[u->value[O_SM0 + O_MRPRESET]],
                      skill ? ",\"skill\":\"" : "", skill ? N_MRSKILL[skill] : "", skill ? "\"" : "");
     else snprintf(gen, sizeof gen, "\"logic\":\"%s\",\"goal\":\"defeatmb\",\"placement\":\"%s\",\"race\":\"%s\"",

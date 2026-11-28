@@ -785,8 +785,8 @@ static const UiLadderPreset Z3_PRESETS[] = {
     {"ad_keys", "AD Keys", "AD Keys", "All Dungeons, full keysanity", "Z3Goal=2,Z3DungeonItems=3,Z3Hints=0"},
 };
 static const UiLadderPreset SM_PRESETS[] = {
-    {"mr_s5", "Map Rando Season 5", "Season 5", "The community race league's settings", "SmGenerator=1,SmMrPreset=1"},
-    {"mr_beginner", "Map Rando Beginner", "Beginner", "Map Rando's default settings", "SmGenerator=1,SmMrPreset=0"},
+    {"mr_s5", "Map Rando Season 5", "Season 5", "The community race league's settings", "SmGenerator=1,SmMrPreset=1,HelpMode=2"},
+    {"mr_beginner", "Map Rando Beginner", "Beginner", "Map Rando's default settings", "SmGenerator=1,SmMrPreset=0,HelpMode=2"},
 };
 
 int ui_ladder_presets(int mode, const UiLadderPreset **out)
@@ -1496,19 +1496,19 @@ static int presets_row(const SmzUi *u) { const UiLadderPreset *p; return z3_mode
 static int mode_rows(const SmzUi *u)
 {
     const UiLadderPreset *p;
-    if (u->mode_list) return ui_ladder_presets(u->game_mode, &p) + sm_mode(u);
+    if (u->mode_list) return ui_ladder_presets(u->game_mode, &p) + 2 * sm_mode(u);
     return 3 + maprando_row(u) + presets_row(u) + (u->saved_count > 0 && !single_game(u)) + (online_game(u) && u->monthly_seed > 0) + (online_game(u) && u->weekly_seed > 0);
 }
 
 #define MODE_PRESET 10   /* mode_kind of race preset k: MODE_PRESET + k */
 /* 0 Cozy, 1 Original, 2 Custom, 3 Saved customs, 4 Monthly seed, 5 Weekly run, 6 Map Rando, 7 Race presets (the rows that apply,
- * in this order); in the presets list each preset, then Super Metroid's own Map Rando run */
+ * in this order); in the presets list each preset, then Super Metroid's Cozy Map Rando (8) and its own Map Rando run */
 static int mode_kind(const SmzUi *u, int row)
 {
     if (u->mode_list) {
         const UiLadderPreset *p;
         int n = ui_ladder_presets(u->game_mode, &p);
-        return row < n ? MODE_PRESET + row : 6;
+        return row < n ? MODE_PRESET + row : row == n && sm_mode(u) ? 8 : 6;
     }
     int kinds[8] = {0, 1, 2}, n = 3;
     if (maprando_row(u)) kinds[n++] = 6;
@@ -1753,8 +1753,9 @@ static void mode_input(SmzUi *u, UiButton b)
     case 6:
         if (smz_sm_maprando_state() == SMZ_MR_OFFLINE && !smz_sm_maprando_pool()) snprintf(u->notice, sizeof u->notice, "Map Rando needs an internet connection");
         else if (!u->mode_list) { u->mode_list = 1; u->mode_cursor = 0; }
-        else begin_run(u, 2, "Map Rando", "SmGenerator=1,HelpMode=1,HelpCount=5");   /* the tracker's route: 5 steps to see */
+        else begin_run(u, 2, "Map Rando", "SmGenerator=1,HelpMode=2");   /* the tracker's route only when the player turns Helps on */
         break;
+    case 8: begin_run(u, 0, "Cozy Map Rando", "SmGenerator=1,SmMrPreset=0,HelpMode=1,HelpCount=5,SaveStates=1,Rewind=1"); break;   /* 5 route steps to see */
     default: u->screen = UI_SAVED; u->saved_cursor = u->saved_scroll = u->saved_col = u->saved_confirm = 0; break;
     }
 }
@@ -2907,12 +2908,13 @@ void ui_draw(SmzUi *u)
         for (int r = 0; r < rows; r++) {
             int y = 34 + r * pitch, k = mode_kind(u, r);
             const char *name = k >= MODE_PRESET ? pre[k - MODE_PRESET].name : k == 0 ? chill(u)->name : k == 1 ? original(u)->name : k == 2 ? "Custom" : k == 3 ? "Saved customs"
-                : k == 4 ? "Monthly run" : k == 6 ? (u->mode_list ? "Custom Map Rando" : "Map Rando") : k == 7 ? "Race presets" : weekly(u)->name;
+                : k == 4 ? "Monthly run" : k == 6 ? (u->mode_list ? "Custom Map Rando" : "Map Rando") : k == 7 ? "Race presets" : k == 8 ? "Cozy Map Rando" : weekly(u)->name;
             const char *wgoal = sm_mode(u) ? "Mother Brain" : z3_mode(u) ? "Fast Ganon, 2 crystals" : "2 crystals, 1 boss";
             char desc[48];
             if (k >= MODE_PRESET) snprintf(desc, sizeof desc, "%s", pre[k - MODE_PRESET].desc);
             else if (k == 7) snprintf(desc, sizeof desc, "Casual Boots, Standard, AD Keys: own tables");
             else if (k == 6 && u->mode_list) snprintf(desc, sizeof desc, "Pick the preset and skill yourself");
+            else if (k == 8) snprintf(desc, sizeof desc, "Beginner settings, 5 route helps");
             else if (k == 0) snprintf(desc, sizeof desc, "%s", chill(u)->desc);
             else if (k == 1) snprintf(desc, sizeof desc, "%s", original(u)->desc);
             else if (k == 2) snprintf(desc, sizeof desc, "Pick every option yourself");

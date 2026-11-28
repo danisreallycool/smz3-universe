@@ -197,7 +197,7 @@ int smz_route_lines(const SmzRoute *r, const uint8_t *wram, size_t wram_len, Smz
     add(out, &n, cap, SMZ_RL_HEAD, 0, "Map Rando route", right);
     if (r->mode == SMZ_ROUTE_OFF || r->mode == SMZ_ROUTE_RANKED) {
         add(out, &n, cap, SMZ_RL_NOTE, 0, "Spoilers are off in this mode", NULL);
-        add(out, &n, cap, SMZ_RL_NOTE, 0, "Custom runs show it with Helps on.", NULL);
+        add(out, &n, cap, SMZ_RL_NOTE, 0, "Cozy Map Rando shows it, custom runs with Helps.", NULL);
         add(out, &n, cap, SMZ_RL_NOTE, 0, "Ranked and online runs never show it.", NULL);
         return n;
     }
