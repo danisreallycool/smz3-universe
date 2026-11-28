@@ -3287,10 +3287,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..e1082b8
+index 0000000..3e2a123
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6604 @@
+@@ -0,0 +1,6796 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3376,16 +3376,22 @@ index 0000000..e1082b8
 +// A Full race can pause: the game is kept in the race slot's own state, and the token and code in a file for the menu.
 +#define RACE_STATE_FILE RUN_DIR "/race.state"
 +#define RACE_PAUSED_FILE RUN_DIR "/race.paused"
++// A running race keeps its token and code here, and a state every half minute or so, until it is left or done: after a
++// crash or a power cut the menu offers it again. Never a state slot of the run.
++#define RACE_LIVE_FILE RUN_DIR "/race.live"
++#define RACE_LIVE_STATE RUN_DIR "/race.live.frz"
++#define RACE_LIVE_TMP RUN_DIR "/race.live.tmp"
 +static struct {
 +    bool armed, on, finishSent, card, ladder, ended;
 +    bool resume, loadPending, back, skipOld, kept, paused, offlineNoted, mineShown, pick, cheered;   // the pause: resumed, loading, back, kept here, asking
++    bool rejoin, liveOn;   // back in a race the app closed in; the race's token is kept on the SD card
 +    bool chatOff, kb, kbUpper;
 +    bool draft;   // a Draft: its goal, shown at the 3, 2, 1, is the finish
-+    int bosses, crystals, need, lastCount, newsSeq, pickI, nMuted;
++    int bosses, crystals, need, lastCount, newsSeq, pickI, nMuted, quiet;
 +    SmzRaceItems items;   // the major items already told to the rivals
 +    int64_t shown, voteDone, voteNo;   // the vote last answered, the one last answered no
 +    char news[96], say[112], typed[84], muted[RACE_MAX][12];
-+    u64 newsUntil, sayAt;
++    u64 newsUntil, sayAt, liveAt;
 +    SmzRace room;
 +} rg;
 +
@@ -4500,6 +4506,24 @@ index 0000000..e1082b8
 +
 +static void raceHold(bool hold);
 +
++// The running race's state is written by a thread of its own, so the game does not wait on the SD card.
++static Thread liveThread;
++static void liveWait()
++{
++    if (!liveThread) return;
++    threadJoin(liveThread, U64_MAX);
++    threadFree(liveThread);
++    liveThread = NULL;
++}
++
++// Left or done: nothing for the menu to bring back.
++static void liveDrop()
++{
++    liveWait();
++    remove(RACE_LIVE_FILE); remove(RACE_LIVE_STATE); remove(RACE_LIVE_STATE ".goals"); remove(RACE_LIVE_TMP);
++    rg.liveOn = false;
++}
++
 +// Back from a race's game (or out before it began): out before the finish, the rivals see it at once.
 +static bool raceLeave()
 +{
@@ -4508,16 +4532,18 @@ index 0000000..e1082b8
 +    bool away = rg.back && rg.room.state == RACE_PAUSED;   // back from a pause and out again before it went on: that is leaving
 +    if ((rg.room.state == RACE_RUNNING && (!me || me->time_ms < 0) && !rg.kept) || away) smzRaceSend("leave", "", true);
 +    if (away || !rg.kept) { remove(RACE_PAUSED_FILE); remove(RACE_STATE_FILE); }
++    liveDrop();
 +    smzRaceForget();
-+    rg.armed = rg.on = rg.resume = false;
++    rg.armed = rg.on = rg.resume = rg.rejoin = false;
 +    raceHold(false);
 +    return true;
 +}
 +
-+// The paused race this 3DS keeps: token, code and resume time (this 3DS's clock), one per line. False when there is none.
-+static bool racePausedRead(char *tok, size_t tcap, char code[8], int64_t *resume)
++// A race this 3DS keeps (paused, or running when the app closed): token, code and resume time (this 3DS's clock, -1 for
++// a running one), one per line. False when there is none.
++static bool racePausedRead(char *tok, size_t tcap, char code[8], int64_t *resume, const char *path = RACE_PAUSED_FILE)
 +{
-+    FILE *f = fopen(RACE_PAUSED_FILE, "rb");
++    FILE *f = fopen(path, "rb");
 +    if (!f) return false;
 +    char line[3][112] = {};
 +    for (int i = 0; i < 3 && fgets(line[i], sizeof line[i], f); i++) line[i][strcspn(line[i], "\r\n")] = 0;
@@ -4533,15 +4559,18 @@ index 0000000..e1082b8
 +    char tok[100], code[8];
 +    int64_t at;
 +    if (racePausedRead(tok, sizeof tok, code, &at)) ui_race_set_paused(u, code, at);
++    else if (racePausedRead(tok, sizeof tok, code, &at, RACE_LIVE_FILE)) ui_race_set_paused(u, code, -1);
 +    else ui_race_set_paused(u, "", 0);
 +}
 +
-+// Championship > the paused race: the server takes the token again, and the race slot loads with its state.
++// Championship > the paused race, or the one the app closed in: the server takes the token again (the seat it kept), and
++// the race slot loads with its state.
 +static bool raceResume()
 +{
 +    char tok[100], code[8];
 +    int64_t at;
-+    if (!racePausedRead(tok, sizeof tok, code, &at)) return false;
++    rg.rejoin = !racePausedRead(tok, sizeof tok, code, &at);
++    if (rg.rejoin && !racePausedRead(tok, sizeof tok, code, &at, RACE_LIVE_FILE)) { rg.rejoin = false; return false; }
 +    smzRaceResume(tok);
 +    memset(&rg.room, 0, sizeof rg.room);
 +    rg.armed = rg.resume = true;
@@ -7664,12 +7693,44 @@ index 0000000..e1082b8
 +
 +#define CARD_BTN_Y 196   // the buttons of this screen's cards: the run's details and the race's result
 +
-+static const int PAUSE_HOURS[] = {1, 3, 8, 24, 48, 72, 168};
-+#define PAUSE_CHOICES ((int)(sizeof PAUSE_HOURS / sizeof PAUSE_HOURS[0]))
++// The pause's length: 1 to 5 minutes, then by 5 up to 55, every hour up to 23, and 1 to 7 days (race.js keeps a paused
++// race a week from its first pause).
++#define PAUSE_CHOICES 45
++#define PAUSE_UNIT0 15   // the first hour
++#define PAUSE_UNIT1 38   // the first day
++#define PAUSE_DEFAULT 17   // 3 hours
++static int pauseMinutes(int i) { return i < 5 ? i + 1 : i < PAUSE_UNIT0 ? (i - 3) * 5 : i < PAUSE_UNIT1 ? (i - 14) * 60 : (i - 37) * 1440; }
++static int pauseUnit(int i) { return i < PAUSE_UNIT0 ? 0 : i < PAUSE_UNIT1 ? 1 : 2; }
++static void pauseLength(int i, char *out, size_t cap)
++{
++    static const char *const UNIT[3] = {"minute", "hour", "day"};
++    int m = pauseMinutes(i), u = pauseUnit(i), n = u == 0 ? m : u == 1 ? m / 60 : m / 1440;
++    snprintf(out, cap, "%d %s%s", n, UNIT[u], n > 1 ? "s" : "");
++}
 +static const char *const PHRASES[] = {"Good luck!", "GG", "Nice!", "Close one!", "brb", "Back", "Ready?", "Wow"};
 +#define N_PHRASES ((int)(sizeof PHRASES / sizeof PHRASES[0]))
 +
 +static_assert(N_PHRASES == SMZ_DAILY_PHRASES, "the chat tab draws the race's and the daily's phrases in the same buttons");
++
++// The game menu's "News and chat on game": the rivals' news and the chat lines over the game (on by default).
++#define OVERLAY_FILE SMZ_DIR "/race_overlay.txt"
++static int overlayOn = -1;
++static bool overlayShown()
++{
++    if (overlayOn < 0) {
++        overlayOn = 1;
++        if (FILE *f = fopen(OVERLAY_FILE, "r")) { int v; if (fscanf(f, "%d", &v) == 1) overlayOn = v != 0; fclose(f); }
++    }
++    return overlayOn;
++}
++static void overlaySet(bool on)
++{
++    overlayOn = on;
++    mkdir(SMZ_DIR, 0777);
++    if (FILE *f = fopen(OVERLAY_FILE, "w")) { fprintf(f, "%d\n", on ? 1 : 0); fclose(f); }
++}
++static bool overlayNews() { return overlayShown() && osGetTime() < rg.newsUntil; }
++static bool overlayChat() { return overlayShown() && rg.sayAt && osGetTime() - rg.sayAt < 6000 && rg.say[0]; }
 +
 +static int64_t raceNow() { return smzDailyNowMs() + rg.room.offset; }   // the server's clock
 +static int64_t raceGoIn() { return rg.room.go_at ? rg.room.go_at - raceNow() : 0; }
@@ -7716,10 +7777,17 @@ index 0000000..e1082b8
 +}
 +static const char *raceWithdrawLabel() { return raceMine() ? "Withdraw" : "Change to no"; }
 +
++static void raceOpenPick() { rg.pick = true; rg.pickI = PAUSE_DEFAULT; uiCueSound(UI_CUE_CONFIRM); dirty = true; }
++
++static void racePickStep(int d) { int i = rg.pickI + d < 0 ? 0 : rg.pickI + d >= PAUSE_CHOICES ? PAUSE_CHOICES - 1 : rg.pickI + d; if (i != rg.pickI) { rg.pickI = i; uiCueSound(UI_CUE_MOVE); dirty = true; } }
++static void racePickUnit(int u) { static const int FIRST[3] = {0, PAUSE_UNIT0, PAUSE_UNIT1}; if (pauseUnit(rg.pickI) != u) { rg.pickI = FIRST[u]; uiCueSound(UI_CUE_MOVE); dirty = true; } }
++
 +static void raceAskPause()
 +{
++    // race.js wants at least a minute from its own clock and at most a week from the first pause: a little margin both ways
++    int64_t ms = pauseMinutes(rg.pickI) * 60000LL + 15000, most = 7 * 24 * 3600000LL - 60000;
 +    char f[48];
-+    snprintf(f, sizeof f, "\"resumeAt\":%lld", (long long)(raceNow() + PAUSE_HOURS[rg.pickI] * 3600000LL));
++    snprintf(f, sizeof f, "\"resumeAt\":%lld", (long long)(raceNow() + (ms < most ? ms : most)));
 +    smzRaceSend("pause", f, true);
 +    rg.pick = false;
 +    uiCueSound(UI_CUE_CONFIRM);
@@ -7773,6 +7841,8 @@ index 0000000..e1082b8
 +    rg.armed = false;
 +    rg.finishSent = rg.card = rg.ladder = rg.ended = false;
 +    rg.back = rg.skipOld = rg.kept = rg.offlineNoted = rg.mineShown = rg.pick = rg.paused = rg.loadPending = rg.cheered = false;
++    rg.liveOn = false;
++    rg.quiet = 0;
 +    rg.chatOff = rg.kb = false;
 +    rg.typed[0] = 0;
 +    rg.nMuted = 0;
@@ -7784,12 +7854,13 @@ index 0000000..e1082b8
 +    rg.newsUntil = rg.sayAt = 0;
 +    if (!rg.on && tab == TAB_CHAT) tab = TAB_RUN;
 +    rg.draft = rg.on && !strcmp(rg.room.format, "draft");
-+    if (!rg.on) { rg.resume = false; return; }
++    if (!rg.on) { rg.resume = rg.rejoin = false; return; }
++    if (!rg.resume) { rg.rejoin = false; liveDrop(); }   // a new race: what an old one kept is no use
 +    smzRaceSetSlow(true);
 +    rg.shown = rg.room.since;
 +    int crystals = needGanon > needTower ? needGanon : needTower;   // what the progress counts: a single game's own goals
 +    rg.need = smz3_z3_alone() ? crystals + 3 : smz3_sm_alone() ? needTourian : crystals + needTourian;
-+    if (rg.resume) { rg.resume = false; rg.loadPending = true; rg.back = rg.skipOld = true; }   // the state loads with the first frame
++    if (rg.resume) { rg.resume = false; rg.loadPending = rg.skipOld = true; rg.back = !rg.rejoin; }   // the state loads with the first frame
 +}
 +
 +// The race's answers, every frame: new lines for the corner and the strip, the pause, the end.
@@ -7797,6 +7868,14 @@ index 0000000..e1082b8
 +{
 +    static char ans[32768];
 +    SmzRace *r = &rg.room;
++    if (rg.loadPending && rg.rejoin) {   // the race the app closed in: its last state (a cut write left the new one whole in tmp)
++        rg.loadPending = false;
++        const char *path = access(RACE_LIVE_STATE, F_OK) == 0 ? RACE_LIVE_STATE : RACE_LIVE_TMP;
++        snd3dsDrainMixing();
++        if (access(path, F_OK) == 0) impl3dsLoadState(path);   // none: the game goes on from its own save
++        snd3dsResumeMixing();
++        rg.quiet = 5;   // what the state had was told before the crash
++    }
 +    if (rg.loadPending) {   // a paused race: its state loads once, then the server hears this player is back
 +        rg.loadPending = false;
 +        snd3dsDrainMixing();
@@ -7810,11 +7889,12 @@ index 0000000..e1082b8
 +    for (int k; (k = smzRaceTake(ans, sizeof ans)) >= 0;) {
 +        got = true;
 +        if (k == SMZ_RACE_ERROR) {
-+            if (rg.back && r->state == RACE_NONE) { r->state = RACE_CANCELLED; snprintf(r->end_why, sizeof r->end_why, "The race is gone"); }   // expired while away
++            if ((rg.back || rg.rejoin) && r->state == RACE_NONE) { r->state = RACE_CANCELLED; snprintf(r->end_why, sizeof r->end_why, "The race is gone"); }   // expired while away
 +            else raceNews(ans);
 +        } else smz_race_read(r, ans, smzDailyNowMs());
 +    }
 +    if (rg.skipOld && r->state != RACE_NONE) { rg.shown = r->since; rg.skipOld = false; }   // back after a pause: only what is new
++    if (r->format[0]) rg.draft = !strcmp(r->format, "draft");   // a race taken up again knows its format with the first answer
 +    smzRaceSetSince(r->since);
 +    for (int i = 0; i < r->lines; i++) {
 +        const SmzRaceLine *l = &r->line[i];
@@ -7832,6 +7912,17 @@ index 0000000..e1082b8
 +    if (r->state == RACE_PAUSED && !rg.back && !rg.kept) { rg.kept = rg.card = rg.paused = true; rg.pick = false; raceKeepPaused(); got = true; }
 +    const SmzRacePlayer *me = smz_race_me(r);
 +    if (me && me->time_ms >= 0 && !rg.mineShown && r->state == RACE_RUNNING) { rg.mineShown = rg.card = true; got = true; }   // a multi race goes on: the places so far
++    if (rg.rejoin && me && me->left && !rg.ended) { rg.ended = rg.card = true; got = true; }   // away longer than the server keeps a seat
++    bool live = r->state == RACE_RUNNING && !rg.back && !rg.kept && me && me->time_ms < 0 && !me->left;
++    if (live && !rg.liveOn) {
++        char tok[100], text[200];
++        smzRaceToken(tok, sizeof tok);
++        int n = snprintf(text, sizeof text, "%s\n%s\n-1\n", tok, r->code);
++        mkdir(RUN_DIR, 0777);
++        if (FILE *f = fopen(RACE_LIVE_FILE, "wb")) { fwrite(text, 1, (size_t)n, f); fclose(f); }
++        rg.liveOn = true;
++        rg.liveAt = osGetTime();
++    } else if (!live && rg.liveOn && r->state != RACE_NONE) liveDrop();
 +    if (!rg.ended && (r->state == RACE_FINISHED || r->state == RACE_CANCELLED)) { rg.ended = rg.card = true; got = true; }
 +    if (rg.card && !rg.cheered && r->state != RACE_CANCELLED && raceFirst()) { rg.cheered = true; sfxPlay(SFX_FANFARE); }   // the run-complete fanfare, once
 +    if (rg.back && (r->state == RACE_FINISHED || r->state == RACE_CANCELLED || (r->state == RACE_RUNNING && raceGoIn() <= 0))) {   // going again, or over
@@ -7867,12 +7958,42 @@ index 0000000..e1082b8
 +    }
 +}
 +
++// The running race's state, about twice a minute (once on an Old 3DS): frozen to memory between two frames, as the rewind
++// does, and written to the SD card by a thread.
++static struct { u8 *buf; size_t n; char goals[640]; int gn; } liveJob;
++static void liveWrite(void *)
++{
++    if (liveJob.gn >= 0) if (FILE *f = fopen(RACE_LIVE_STATE ".goals", "wb")) { fwrite(liveJob.goals, 1, (size_t)liveJob.gn, f); fclose(f); }
++    FILE *f = fopen(RACE_LIVE_TMP, "wb");
++    bool ok = f && fwrite(liveJob.buf, 1, liveJob.n, f) == liveJob.n;
++    if (f) ok = fclose(f) == 0 && ok;
++    if (ok) { remove(RACE_LIVE_STATE); rename(RACE_LIVE_TMP, RACE_LIVE_STATE); }   // the SD card's rename does not replace a file
++    free(liveJob.buf);
++    liveJob.buf = NULL;
++}
++
++static void raceLiveSave(bool now)
++{
++    if (!rg.on || !rg.liveOn || rg.card || rg.loadPending || raceFrozen() || raceWaiting() || holdBuf) return;
++    u64 t = osGetTime();
++    if (!now && (t - rg.liveAt < (settings3DS.isNew3DS ? 30000u : 60000u) || gTight)) return;   // an Old 3DS: a frame with room
++    liveWait();
++    rg.liveAt = t;
++    if (!(liveJob.buf = (u8 *)malloc(RW_BUF_CAP))) return;
++    LightLock_Lock(&snd3DS.snesAccessLock);
++    liveJob.n = S9xFreezeToMemory(liveJob.buf, RW_BUF_CAP);
++    LightLock_Unlock(&snd3DS.snesAccessLock);
++    liveJob.gn = smz_counters_text(&goalc, liveJob.goals, sizeof liveJob.goals);
++    if (!liveJob.n || !(liveThread = threadCreate(liveWrite, NULL, 32 * 1024, 0x38, -2, false))) { free(liveJob.buf); liveJob.buf = NULL; }
++}
++
 +// Once a second with the tracker: bosses and crystals go out as news and progress; the game's end sends the finish.
 +static void raceTick()
 +{
 +    if (!rg.on || !trk.started) return;
 +    int nb = trk.boss_mask & 15 & ~rg.bosses, nc = trk.crystal_mask & 0x7F & ~rg.crystals;
-+    bool quiet = rg.back || rg.loadPending;   // back after a pause: what the saved game had was told before
++    bool quiet = rg.back || rg.loadPending || rg.quiet > 0;   // back after a pause or a crash: what the saved game had was told before
++    if (rg.quiet > 0) rg.quiet--;
 +    if (nb || nc) {
 +        static const char *const BOSS[4] = {"beat Kraid", "beat Phantoon", "beat Draygon", "beat Ridley"};
 +        static const char *const PENDANT[4] = {"got the Green Pendant", "got the Blue Pendant", "got the Red Pendant", NULL};   // A Link to the Past's boss mask
@@ -7932,10 +8053,37 @@ index 0000000..e1082b8
 +static void raceCardLine(char *out, size_t cap)
 +{
 +    const SmzRace *r = &rg.room;
++    const SmzRacePlayer *me = smz_race_me(r);
 +    if (rg.paused) { char w[24]; raceWhen(r->resume_at, w, sizeof w); snprintf(out, cap, "Goes on %s. Come back on this 3DS.", w); }
 +    else if (r->state == RACE_CANCELLED && r->end_why[0]) snprintf(out, cap, "%s", r->end_why);
-+    else snprintf(out, cap, "%s%s", smz_race_format_name(r->format), r->state == RACE_RUNNING ? ": the race goes on" : r->pauses ? ", paused" : "");
++    else if (rg.rejoin && me && me->left && me->time_ms < 0) snprintf(out, cap, "Away too long: out of the race");
++    else if (r->state == RACE_RUNNING) snprintf(out, cap, "%s: the race goes on", smz_race_format_name(r->format));
++    else if (r->pauses) snprintf(out, cap, "%s, %d pause%s", smz_race_format_name(r->format), r->pauses, r->pauses > 1 ? "s" : "");
++    else snprintf(out, cap, "%s", smz_race_format_name(r->format));
 +}
++
++// The players by place, then the ones without one by their %; returns how many.
++static int raceOrder(int order[RACE_MAX])
++{
++    const SmzRace *r = &rg.room;
++    int n = 0;
++    for (int pl = 0; pl <= r->n; pl++)
++        for (int i = 0; i < r->n; i++) if ((pl < r->n && r->p[i].place == pl + 1) || (pl == r->n && !r->p[i].place)) order[n++] = i;
++    for (int i = 1; i < n; i++)
++        for (int j = i; j > 0 && !r->p[order[j]].place && !r->p[order[j - 1]].place && r->p[order[j]].progress > r->p[order[j - 1]].progress; j--) { int k = order[j]; order[j] = order[j - 1]; order[j - 1] = k; }
++    return n;
++}
++
++// A player's result on the cards: the time, "Left", or how far they got.
++static void raceResult(const SmzRacePlayer *p, char *out, size_t cap)
++{
++    if (p->time_ms >= 0) fmtTime(p->time_ms, out, cap);
++    else if (p->left) snprintf(out, cap, "Left");
++    else if (p->progress > 0) snprintf(out, cap, "%d%%", p->progress > 99 ? 99 : p->progress);
++    else snprintf(out, cap, "-");
++}
++
++#define STRIP_PAUSE_X 234
 +
 +// The strip over the tracker's tabs: the race's clock and what is going on.
 +static void drawRaceStrip()
@@ -7977,7 +8125,13 @@ index 0000000..e1082b8
 +        snprintf(line, sizeof line, "Race ends in %d:%02d", (int)(left / 60000), (int)(left / 1000 % 60));
 +        textFit(x, 1, 316 - x, 0xE05A4F, line);
 +    }
-+    if (rg.sayAt && osGetTime() - rg.sayAt < 6000 && tab != TAB_CHAT) { textFit(6, 15, 308, 0xE8ECF2, rg.say); return; }
++    int lineW = 308;
++    if (raceCanPause()) {   // the pause asked by touch too, at the strip's right
++        fill(STRIP_PAUSE_X, 2, 316, STRIP_H - 2, 0x2E4A6B);
++        text(STRIP_PAUSE_X, (STRIP_H - 13) / 2, 0xE8ECF2, "Ask to pause", HALIGN_CENTER, 316);
++        lineW = STRIP_PAUSE_X - 10;
++    }
++    if (rg.sayAt && osGetTime() - rg.sayAt < 6000 && tab != TAB_CHAT) { textFit(6, 15, lineW, 0xE8ECF2, rg.say); return; }
 +    int n = 0;
 +    line[0] = 0;
 +    for (int i = 0; i < r->n; i++) {   // the rivals: their progress, or their time
@@ -7989,7 +8143,7 @@ index 0000000..e1082b8
 +        else snprintf(a, sizeof a, "%d%%", p->progress);
 +        snprintf(line + k, sizeof line - k, "%s%s %s", n++ ? "   " : "", p->name, a);
 +    }
-+    textFit(6, 15, 308, 0x4FC3F7, line);
++    textFit(6, 15, lineW, 0x4FC3F7, line);
 +}
 +
 +// RUN's race block as a horse race: one lane per player, a runner at their % and the finish line at the right. Returns
@@ -7997,11 +8151,7 @@ index 0000000..e1082b8
 +static int drawRaceStandings(int x, int y, int cw)
 +{
 +    const SmzRace *r = &rg.room;
-+    int order[RACE_MAX], n = 0;
-+    for (int pl = 0; pl <= r->n; pl++)
-+        for (int i = 0; i < r->n; i++) if ((pl < r->n && r->p[i].place == pl + 1) || (pl == r->n && !r->p[i].place)) order[n++] = i;
-+    for (int i = 1; i < n; i++)   // the ones without a place by their %
-+        for (int j = i; j > 0 && !r->p[order[j]].place && !r->p[order[j - 1]].place && r->p[order[j]].progress > r->p[order[j - 1]].progress; j--) { int k = order[j]; order[j] = order[j - 1]; order[j - 1] = k; }
++    int order[RACE_MAX], n = raceOrder(order);
 +    text(x, y, theme.dim, "RACE");
 +    y += 13;
 +    int nameW = 52, t0 = x + nameW, t1 = x + cw - 4;
@@ -8172,19 +8322,26 @@ index 0000000..e1082b8
 +
 +// The pause picker or a rival's vote, over the tracker: what it asks and two (or four) buttons by touch.
 +#define ASK_BTN_Y 150
++#define ASK_UNIT_Y 114
 +static void drawRaceAsk()
 +{
 +    fill(0, 0, 320, 240, 0x0B0F15);
 +    char line[96], when[24];
-+    if (rg.pick) {
-+        int h = PAUSE_HOURS[rg.pickI];
-+        raceWhen(raceNow() + h * 3600000LL, when, sizeof when);
++    if (rg.pick) {   // the length, and its unit picked at once
++        char len[24];
++        pauseLength(rg.pickI, len, sizeof len);
++        raceWhen(raceNow() + pauseMinutes(rg.pickI) * 60000LL, when, sizeof when);
 +        text(0, 40, 0xF2A33A, "Pause until", HALIGN_CENTER, 320);
-+        if (h < 24) snprintf(line, sizeof line, "in %d hour%s, %s", h, h > 1 ? "s" : "", when);
-+        else snprintf(line, sizeof line, "in %d day%s, %s", h / 24, h > 24 ? "s" : "", when);
++        snprintf(line, sizeof line, "in %s, %s", len, when);
 +        text(0, 80, 0xE8ECF2, line, HALIGN_CENTER, 320);
 +        fill(12, 72, 52, 104, 0x1D2430); text(12, 80, 0xE8ECF2, "<", HALIGN_CENTER, 52);
 +        fill(268, 72, 308, 104, 0x1D2430); text(268, 80, 0xE8ECF2, ">", HALIGN_CENTER, 308);
++        static const char *const UNITS[3] = {"Minutes", "Hours", "Days"};
++        for (int u = 0; u < 3; u++) {
++            int x0 = 12 + u * 100, on = pauseUnit(rg.pickI) == u;
++            fill(x0, ASK_UNIT_Y, x0 + 96, ASK_UNIT_Y + 26, on ? 0x2E4A6B : 0x1D2430);
++            text(x0, ASK_UNIT_Y + 6, on ? 0xF2A33A : 0xE8ECF2, UNITS[u], HALIGN_CENTER, x0 + 96);
++        }
 +        fill(12, ASK_BTN_Y, 156, ASK_BTN_Y + 32, 0xF2A33A); text(12, ASK_BTN_Y + 9, 0x10161F, "A  Ask the others", HALIGN_CENTER, 156);
 +        fill(164, ASK_BTN_Y, 308, ASK_BTN_Y + 32, 0x1D2430); text(164, ASK_BTN_Y + 9, 0xE8ECF2, "B  Cancel", HALIGN_CENTER, 308);
 +        return;
@@ -8214,7 +8371,8 @@ index 0000000..e1082b8
 +static void raceAskTap(int x, int y)
 +{
 +    if (rg.pick) {
-+        if (y >= 72 && y < 104 && (x < 52 || x >= 268)) { rg.pickI = (rg.pickI + (x < 52 ? PAUSE_CHOICES - 1 : 1)) % PAUSE_CHOICES; uiCueSound(UI_CUE_MOVE); }
++        if (y >= 72 && y < 104 && (x < 52 || x >= 268)) racePickStep(x < 52 ? -1 : 1);
++        else if (y >= ASK_UNIT_Y && y < ASK_UNIT_Y + 26 && x >= 12 && x < 308) racePickUnit((x - 12) / 100 > 2 ? 2 : (x - 12) / 100);
 +        else if (y >= ASK_BTN_Y && y < ASK_BTN_Y + 32) { if (x < 160) raceAskPause(); else { rg.pick = false; uiCueSound(UI_CUE_BACK); } }
 +        dirty = true;
 +        return;
@@ -8238,20 +8396,17 @@ index 0000000..e1082b8
 +    raceCardLine(sub, sizeof sub);
 +    textFit(4, 32, 312, 0x8793A6, sub);
 +    fill(40, 49, 280, 50, 0x2A3442);
-+    int y = 56;
-+    for (int pl = 0; pl <= r->n; pl++)   // by place, then the ones without one
-+        for (int i = 0; i < r->n && y < CARD_BTN_Y - 30; i++) {
-+            const SmzRacePlayer *p = &r->p[i];
-+            if ((pl < r->n && p->place != pl + 1) || (pl == r->n && p->place)) continue;
-+            char t[32], pos[8];
-+            if (p->time_ms >= 0) fmtTime(p->time_ms, t, sizeof t); else snprintf(t, sizeof t, "%s", p->left ? "Left" : r->state == RACE_RUNNING ? "racing" : "-");
-+            snprintf(pos, sizeof pos, p->place ? "%d" : "", p->place);
-+            int c = p == me ? 0xF2A33A : 0xE8ECF2;
-+            text(24, y, c, pos);
-+            textFit(44, y, 160, c, p->name);
-+            text(296, y, c, t, HALIGN_RIGHT);
-+            y += 16;
-+        }
++    int order[RACE_MAX], n = raceOrder(order), step = n > 6 ? 14 : 16;   // eight players fit over the buttons
++    for (int k = 0, y = 56; k < n; k++, y += step) {
++        const SmzRacePlayer *p = &r->p[order[k]];
++        char t[32], pos[8];
++        raceResult(p, t, sizeof t);
++        snprintf(pos, sizeof pos, p->place ? "%d" : "", p->place);
++        int c = p == me ? 0xF2A33A : p->left ? 0x8793A6 : 0xE8ECF2;
++        text(24, y, c, pos);
++        textFit(44, y, 160, c, p->name);
++        text(296, y, c, t, HALIGN_RIGHT);
++    }
 +    if (rg.paused) {
 +        fill(80, CARD_BTN_Y, 240, CARD_BTN_Y + 32, 0xF2A33A);
 +        text(80, CARD_BTN_Y + 9, 0x10161F, "Back to the runs", HALIGN_CENTER, 240);
@@ -8278,19 +8433,24 @@ index 0000000..e1082b8
 +// What the game screen's layer shows in a race, as a number that changes with it (0: nothing). Plays the countdown's sounds.
 +static int raceLayerSig()
 +{
-+    if (!rg.on) return daily && osGetTime() < rg.newsUntil ? (int)((unsigned)(rg.newsSeq % 1000 + 1) * 31 | 1) : 0;   // the daily: only the news
++    bool news = overlayNews(), chat = overlayChat();
++    unsigned said = chat ? (unsigned)(rg.sayAt % 100000) + 1 : 0;
++    if (!rg.on) return daily && (news || chat) ? (int)(((unsigned)(news ? rg.newsSeq % 1000 + 1 : 0) * 31 + said) | 1) : 0;   // the daily: only the news and chat
 +    int64_t go = raceGoIn();
 +    int count = go > 0 ? (int)((go + 999) / 1000) : go > -1000 && rg.room.state == RACE_RUNNING ? 0 : -1;
 +    if (count != rg.lastCount) {
 +        if (rg.lastCount != -2 && count >= 0 && count <= 3) { if (count) sfxPlay(SFX_TICK); else uiCueSound(UI_CUE_CONFIRM); }
 +        rg.lastCount = count;
 +    }
-+    bool news = osGetTime() < rg.newsUntil, waiting = rg.back && rg.room.state == RACE_PAUSED, asking = raceAsking(), goal = raceGoalUp(go);
-+    if (!rg.card && count < 0 && !news && !waiting && !asking && !goal) return 0;
++    bool waiting = rg.back && rg.room.state == RACE_PAUSED, asking = raceAsking(), goal = raceGoalUp(go);
++    if (!rg.card && count < 0 && !news && !chat && !waiting && !asking && !goal) return 0;
 +    int back, in;
 +    raceBackCount(&back, &in);
 +    unsigned h = 1u + (unsigned)(count + 1);
 +    h = h * 31 + (news ? rg.newsSeq % 1000 + 1 : 0);
++    h = h * 31 + (rg.card ? 0 : said);
++    if (rg.card)   // the standings on the card
++        for (int i = 0; i < rg.room.n; i++) h = h * 31 + (unsigned)(rg.room.p[i].place * 1000 + rg.room.p[i].progress * 2 + rg.room.p[i].left) + (unsigned)rg.room.p[i].time_ms;
 +    h = h * 31 + (rg.card ? 1 : 0) + (rg.ladder ? 2 : 0) + (rg.paused ? 4 : 0) + (raceVoteOpen() ? 8 : 0) + (raceCanWithdraw() ? 16 : 0);
 +    h = h * 31 + (waiting ? back * 16 + in + 1 : 0);
 +    h = h * 31 + (asking ? (rg.pick ? rg.pickI + 2 : 1) : 0);
@@ -8301,7 +8461,7 @@ index 0000000..e1082b8
 +// The news in the top right corner of the game: a rival's (or in the daily, a player's finish) for a few seconds.
 +static void drawNews()
 +{
-+    if (osGetTime() >= rg.newsUntil) return;
++    if (!overlayNews()) return;
 +    char cut[96];
 +    ui3dsEllipsize(rg.news, cut, sizeof cut, cvW * 6 / 10);
 +    int w = ui3dsGetStringWidth(cut);
@@ -8310,35 +8470,56 @@ index 0000000..e1082b8
 +    cvText(cvW - 12, 9, 13, 0xE8ECF2, 255, cut, 2);
 +}
 +
++// A new chat line at the bottom left of the game, as long as the strip over the tracker shows it.
++static void drawChatOver()
++{
++    if (!overlayChat()) return;
++    char cut[112];
++    ui3dsEllipsize(rg.say, cut, sizeof cut, cvW * 7 / 10);
++    int w = ui3dsGetStringWidth(cut);
++    cvRect(6, CV_H - 30, w + 22, CV_H - 10, 0x080B11, 215);
++    cvText(14, CV_H - 27, 13, 0xE8ECF2, 255, cut);
++}
++
 +// The game screen's layer in a race: the countdown, the rivals' news in the top right corner, the pause boxes, the card.
 +// In the daily, only the news.
 +static void raceRender()
 +{
 +    cvW = settings3DS.GameScreenWidth < CV_W ? settings3DS.GameScreenWidth : CV_W;
 +    memset(cv, 0, sizeof cv);
-+    if (!rg.on) { drawNews(); return; }
++    if (!rg.on) { drawNews(); drawChatOver(); return; }
 +    float mx = cvW / 2.0f;
-+    if (rg.card) {
-+        const SmzRacePlayer *me = smz_race_me(&rg.room);
-+        int color = raceCardColor();
++    if (rg.card) {   // the title, the format, every player with their time or how far they got, and the ways on
++        const SmzRace *r = &rg.room;
++        const SmzRacePlayer *me = smz_race_me(r);
++        int color = raceCardColor(), order[RACE_MAX], rows = rg.paused ? 0 : raceOrder(order);
++        int h = 100 + rows * 15 + (rows ? 4 : 0) + (rg.ladder ? 16 : 0), top = (CV_H - h) / 2;
 +        cvRect(0, 0, cvW, CV_H, 0x000000, 185);
-+        cvRect(mx - 150, 70, mx + 150, 170, 0x10161F, 245);
-+        cvRect(mx - 150, 70, mx + 150, 71, color, 255);
-+        cvText(mx, 80, rg.paused ? 24 : 32, color, 255, raceCardTitle(), 1);
++        cvRect(mx - 150, top, mx + 150, top + h, 0x10161F, 245);
++        cvRect(mx - 150, top, mx + 150, top + 1, color, 255);
++        cvText(mx, top + 10, rg.paused ? 24 : 32, color, 255, raceCardTitle(), 1);
 +        char line[80], t[32];
-+        if (rg.paused) raceCardLine(line, sizeof line);
-+        else if (me && me->time_ms >= 0) { fmtTime(me->time_ms, t, sizeof t); if (me->place) snprintf(line, sizeof line, "Place %d  -  %s", me->place, t); else snprintf(line, sizeof line, "%s", t); }
-+        else snprintf(line, sizeof line, "%s", smz_race_format_name(rg.room.format));
-+        cvText(mx, 120, 13, 0xE8ECF2, 255, line, 1);
-+        if (rg.paused) cvButton(mx - (18 + ui3dsGetStringWidth("Back to the runs")) / 2.0f, 146, "A", "Back to the runs", 255);
-+        else {
-+            const char *al = raceCardALabel();
-+            int y = rg.ladder ? 150 : 146;
-+            if (rg.ladder) cvText(mx, 136, 13, 0x4FC3F7, 255, "Saved to the ladder", 1);
-+            int w1 = 18 + ui3dsGetStringWidth(al), w2 = 18 + ui3dsGetStringWidth("Back to the runs"), bx = (int)(mx - (w1 + 24 + w2) / 2.0f);
-+            cvButton(bx, y, "A", al, 255);
-+            cvButton(bx + w1 + 24, y, "B", "Back to the runs", 255);
++        raceCardLine(line, sizeof line);
++        cvText(mx, top + 48, 13, 0x8793A6, 255, line, 1);
++        int y = top + 70;
++        for (int k = 0; k < rows; k++, y += 15) {
++            const SmzRacePlayer *p = &r->p[order[k]];
++            int c = p == me ? 0xF2A33A : p->left ? 0x8793A6 : 0xE8ECF2;
++            char pos[8], name[40];
++            snprintf(pos, sizeof pos, p->place ? "%d" : "", p->place);
++            ui3dsEllipsize(p->name, name, sizeof name, 170);
++            raceResult(p, t, sizeof t);
++            cvText(mx - 128, y, 13, c, 255, pos);
++            cvText(mx - 108, y, 13, c, 255, name);
++            cvText(mx + 128, y, 13, c, 255, t, 2);
 +        }
++        if (rows) y += 4;
++        if (rg.paused) { cvButton(mx - (18 + ui3dsGetStringWidth("Back to the runs")) / 2.0f, y, "A", "Back to the runs", 255); return; }
++        if (rg.ladder) { cvText(mx, y, 13, 0x4FC3F7, 255, "Saved to the ladder", 1); y += 16; }
++        const char *al = raceCardALabel();
++        int w1 = 18 + ui3dsGetStringWidth(al), w2 = 18 + ui3dsGetStringWidth("Back to the runs"), bx = (int)(mx - (w1 + 24 + w2) / 2.0f);
++        cvButton(bx, y, "A", al, 255);
++        cvButton(bx + w1 + 24, y, "B", "Back to the runs", 255);
 +        return;
 +    }
 +    int64_t go = raceGoIn();
@@ -8358,13 +8539,15 @@ index 0000000..e1082b8
 +        cvRect(mx - 150, 92, mx + 150, 148, 0x10161F, 235);
 +        cvRect(mx - 150, 92, mx + 150, 93, 0xF2A33A, 255);
 +        if (rg.pick) {
-+            int h = PAUSE_HOURS[rg.pickI];
-+            raceWhen(raceNow() + h * 3600000LL, when, sizeof when);
-+            if (h < 24) snprintf(m, sizeof m, "Pause until:  <  in %d hour%s, %s  >", h, h > 1 ? "s" : "", when);
-+            else snprintf(m, sizeof m, "Pause until:  <  in %d day%s, %s  >", h / 24, h > 24 ? "s" : "", when);
-+            cvText(mx, 100, 13, 0xE8ECF2, 255, m, 1);
++            char len[24], pm[96];
++            pauseLength(rg.pickI, len, sizeof len);
++            raceWhen(raceNow() + pauseMinutes(rg.pickI) * 60000LL, when, sizeof when);
++            snprintf(pm, sizeof pm, "Pause until:  <  in %s, %s  >", len, when);
++            cvText(mx, 100, 13, 0xE8ECF2, 255, pm, 1);
 +            cvButton(mx - 100, 122, "A", "Ask the others", 255);
 +            cvButton(mx + 30, 122, "B", "Cancel", 255);
++            cvRect(mx - 150, 148, mx + 150, 164, 0x10161F, 235);
++            cvText(mx, 148, 13, 0x8793A6, 255, "Up Down: minutes, hours or days", 1);
 +        } else if (raceVoteOpen()) {
 +            const char *who = "A rival";
 +            for (int i = 0; i < rg.room.n; i++) if (!strcmp(rg.room.p[i].pid, rg.room.vote_by)) who = rg.room.p[i].name;
@@ -8394,6 +8577,7 @@ index 0000000..e1082b8
 +        cvText(mx, 162, 15, 0xE8ECF2, 255, m, 1);
 +    }
 +    drawNews();
++    drawChatOver();
 +}
 +
 +static bool cardTexReady, cardTexFailed;
@@ -8823,6 +9007,7 @@ index 0000000..e1082b8
 +                if (t.py >= ASK_Y && t.py < ASK_Y + SC_ROW_H && t.px >= 62 && t.px < 258) answerStateAsk(t.px < 160);
 +                return true;
 +            }
++            if (raceCanPause() && t.px >= STRIP_PAUSE_X && t.py < STRIP_H) { touching = false; raceOpenPick(); return true; }
 +            int ty = topOfTabs();
 +            if (t.px >= 320 - PAUSE_W && t.py >= ty && t.py < ty + TAB_H) return false;   // the pause button: the emulator's menu
 +            touching = !tabTouch(t.px, t.py);
@@ -9175,7 +9360,8 @@ index 0000000..e1082b8
 +    }
 +    if (raceAsking()) {   // the pause: its time picked with left and right, or the vote
 +        if (rg.pick) {
-+            if (keysDown & (KEY_LEFT | KEY_RIGHT)) { rg.pickI = (rg.pickI + (keysDown & KEY_LEFT ? PAUSE_CHOICES - 1 : 1)) % PAUSE_CHOICES; uiCueSound(UI_CUE_MOVE); dirty = true; }
++            if (keysDown & (KEY_LEFT | KEY_RIGHT)) racePickStep(keysDown & KEY_LEFT ? -1 : 1);
++            else if (keysDown & (KEY_UP | KEY_DOWN)) { int u = pauseUnit(rg.pickI) + (keysDown & KEY_UP ? 1 : -1); if (u >= 0 && u <= 2) racePickUnit(u); }
 +            else if (keysDown & KEY_A) raceAskPause();
 +            else if (keysDown & KEY_B) { rg.pick = false; uiCueSound(UI_CUE_BACK); dirty = true; }
 +        } else if (raceVoteOpen() && (keysDown & (KEY_A | KEY_B))) raceVote(keysDown & KEY_A);
@@ -9243,6 +9429,7 @@ index 0000000..e1082b8
 +    previewFrame();
 +    if (rg.on) raceInGame();
 +    raceHold(raceFrozen() || raceWaiting() || askState >= 0 || (rg.on && rg.card && !rg.paused));   // also while a state question or the race's card takes A and B
++    raceLiveSave(false);
 +    if (tick || curSlot != gPlaySlot) { trackerUpdate(); debugTouches(); dirty = true; }
 +    static unsigned frames;
 +    if (++frames % 6 == 0 && curSlot >= 0 && curSlot == gPlaySlot && !goalsPending && !rwOpen && !pvOpen)   // ~100 ms: an enemy's death is short
@@ -9480,7 +9667,7 @@ index 0000000..e1082b8
 +// ---- the game menu while a run is played: what the Thor's game menu offers, drawn like the run menu (wallpaper, cut-corner
 +// rows, the amber cursor, the button legend) on the top screen. The bottom screen keeps the tracker and passes touches up.
 +
-+enum { PM_RESUME, PM_SAVE, PM_LOAD, PM_PAUSE, PM_RUNS, PM_RESTART, PM_MUTE, PM_SCREEN, PM_COLOURS, PM_ROW0, PM_ROW1, PM_BAR, PM_CONFIRM, PM_BUTTONS, PM_BTN, PM_ACT };
++enum { PM_RESUME, PM_SAVE, PM_LOAD, PM_PAUSE, PM_OVERLAY, PM_RUNS, PM_RESTART, PM_MUTE, PM_SCREEN, PM_COLOURS, PM_ROW0, PM_ROW1, PM_BAR, PM_CONFIRM, PM_BUTTONS, PM_BTN, PM_ACT };
 +struct PauseRow { int id, arg; };
 +
 +#define PM_ROWS_SHOWN 7
@@ -9502,6 +9689,7 @@ index 0000000..e1082b8
 +    rows[n++] = {PM_ROW1, 0};
 +    rows[n++] = {PM_BAR, 0};
 +    rows[n++] = {PM_CONFIRM, 0};
++    if (rg.on || daily) rows[n++] = {PM_OVERLAY, 0};
 +    if (settings3DS.isNew3DS) rows[n++] = {PM_BUTTONS, 0};   // ZL, ZR and the C-stick: an Old 3DS has none of them
 +    rows[n++] = {PM_RUNS, 0};   // last, as on the other systems' CONFIG tab
 +    return n;
@@ -9529,6 +9717,7 @@ index 0000000..e1082b8
 +    case PM_ROW1: snprintf(label, cap, "Weapon row"); snprintf(value, cap, "%s", smz3ShortcutRowShown(1) ? "Shown" : "Hidden"); break;
 +    case PM_BAR: snprintf(label, cap, "Save bar"); snprintf(value, cap, "%s", inBar ? "Shown" : "Hidden"); break;
 +    case PM_CONFIRM: snprintf(label, cap, "Confirm save/load"); snprintf(value, cap, "%s", inConfirm ? "On" : "Off"); break;
++    case PM_OVERLAY: snprintf(label, cap, "News and chat on game"); snprintf(value, cap, "%s", overlayShown() ? "Shown" : "Hidden"); break;
 +    case PM_BUTTONS: snprintf(label, cap, "Buttons"); break;
 +    case PM_BTN:
 +        snprintf(label, cap, "%s", BTN_NAMES[r.arg]);
@@ -9556,6 +9745,7 @@ index 0000000..e1082b8
 +    case PM_ROW1: return "Missiles, Super Missiles and Power Bombs under the beams.";
 +    case PM_BAR: return "SAVE, LOAD and fast forward under the shortcuts. The 3D slider up is fast forward too.";
 +    case PM_CONFIRM: return "SAVE and LOAD from the bar or a button ask first.";
++    case PM_OVERLAY: return "The rivals' news and the chat over the game. The strip and the CHAT tab keep them.";
 +    case PM_BUTTONS: return "What ZL, ZR and the C-stick do in a run. A bound one no longer reaches the game.";
 +    case PM_BTN: return "A bound button no longer reaches the game.";
 +    default: return "";
@@ -9795,6 +9985,7 @@ index 0000000..e1082b8
 +    char note[64] = "";
 +    int result = SMZ3_PAUSE_CLOSING;
 +    inLoad();
++    raceLiveSave(true);   // the game stands still under the menu: a good moment for the race's state
 +    topBegin();
 +    input3dsWaitForRelease();
 +    while (aptMainLoop()) {
@@ -9855,7 +10046,7 @@ index 0000000..e1082b8
 +                break;
 +            case PM_RESUME: if (act == 1) { uiCueSound(UI_CUE_CONFIRM); result = SMZ3_PAUSE_RESUME; goto done; } break;
 +            case PM_PAUSE:
-+                if (act == 1) { uiCueSound(UI_CUE_CONFIRM); rg.pick = true; rg.pickI = 1; dirty = true; result = SMZ3_PAUSE_RESUME; goto done; }   // the time is picked over the game
++                if (act == 1) { raceOpenPick(); result = SMZ3_PAUSE_RESUME; goto done; }   // the time is picked over the game
 +                break;
 +            case PM_RUNS:
 +                if (act == 1 && (raceRunning() ? pauseDialog(rows, n, cursor, scroll, slot, "Leave the race", "Your rivals see you leave, and the race can't be joined again. Leave it?", true)
@@ -9886,6 +10077,7 @@ index 0000000..e1082b8
 +            case PM_ROW0: case PM_ROW1: smz3SetShortcutRowShown(row.id == PM_ROW1, !smz3ShortcutRowShown(row.id == PM_ROW1)); uiCueSound(UI_CUE_SELECT); break;
 +            case PM_BAR: inBar = !inBar; inSave(); dirty = true; uiCueSound(UI_CUE_SELECT); break;
 +            case PM_CONFIRM: inConfirm = !inConfirm; inSave(); uiCueSound(UI_CUE_SELECT); break;
++            case PM_OVERLAY: overlaySet(!overlayShown()); dirty = true; uiCueSound(UI_CUE_SELECT); break;
 +            case PM_BUTTONS: if (act == 1) { uiCueSound(UI_CUE_CONFIRM); buttonsMenu(slot); } break;
 +            }
 +        }
