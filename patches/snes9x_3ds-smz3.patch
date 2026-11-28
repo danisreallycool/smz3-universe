@@ -1211,10 +1211,10 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..3b4b45d
+index 0000000..7a8b88d
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1786 @@
+@@ -0,0 +1,1794 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
@@ -2678,6 +2678,7 @@ index 0000000..3b4b45d
 +struct MrSink { u8 *buf; size_t n, cap; char info[512]; };
 +static volatile s64 gMrGot, gMrTotal;
 +static volatile int gMrPhase;   // 0 idle, 1 waiting while the server builds the seed, 2 downloading, 3 building it here
++static volatile u64 gMrT0, gMrLoaded;   // while building here: when it started, and when the data was loaded (0 before)
 +
 +static size_t mrWrite(char *data, size_t size, size_t count, void *arg)
 +{
@@ -2878,18 +2879,21 @@ index 0000000..3b4b45d
 +static int mrBuild(const char *settings, uint64_t seed, const uint8_t *sm, size_t smLen, uint8_t *out, size_t cap, char *info, size_t infoCap)
 +{
 +    char err[300];
-+    u64 t0 = osGetTime();
 +    struct mallinfo mi = mallinfo();
 +    size_t heap = (__ctru_heap_size - mi.arena) + mi.fordblks, lin = __wrap_linearSpaceFree();
 +    gMrPeak = gMrLive = 0;
++    gMrLoaded = 0;
++    gMrT0 = osGetTime();
 +    gMrPhase = 3;
-+    int r = smz_mr_init(MR_DATA, err, sizeof err) ? mrFail(info, infoCap, err)
-+        : smz_mr_generate(settings, seed, 0, sm, smLen, out, cap, info, infoCap);
++    int r = smz_mr_init(MR_DATA, err, sizeof err);
++    gMrLoaded = osGetTime();
++    r = r ? mrFail(info, infoCap, err) : smz_mr_generate(settings, seed, 0, sm, smLen, out, cap, info, infoCap);
 +    smz_mr_free();
 +    gMrPhase = 0;
 +    if (FILE *lf = fopen(SMZ_DIR "/gen.log", "a")) {
-+        fprintf(lf, "maprando built here: rc %d, %llu ms, peak %u KB, free before: heap %u KB, linear %u KB\n", r,
-+                (unsigned long long)(osGetTime() - t0), (unsigned)(gMrPeak / 1024), (unsigned)(heap / 1024), (unsigned)(lin / 1024));
++        fprintf(lf, "maprando built here: rc %d, %llu ms (data %llu ms), %u tries, peak %u KB, free before: heap %u KB, linear %u KB\n", r,
++                (unsigned long long)(osGetTime() - gMrT0), (unsigned long long)(gMrLoaded - gMrT0), (unsigned)smz_mr_attempts(),
++                (unsigned)(gMrPeak / 1024), (unsigned)(heap / 1024), (unsigned)(lin / 1024));
 +        fclose(lf);
 +    }
 +    return r;
@@ -2995,7 +2999,11 @@ index 0000000..3b4b45d
 +    s64 got = gMrGot, total = gMrTotal;
 +    if (phase == 1) snprintf(out, cap, "Downloading the Map Rando seed");
 +#ifdef SMZ_MAPRANDO
-+    else if (phase == 3) snprintf(out, cap, "Building the Map Rando seed (try %u)", (unsigned)smz_mr_attempts() + 1);
++    else if (phase == 3) {   // seeds took 1 to 3 minutes in Azahar's New 3DS
++        unsigned s = (unsigned)((osGetTime() - gMrT0) / 1000);
++        if (!gMrLoaded) snprintf(out, cap, "Loading Map Rando, %u:%02u (seeds take 1-3 min)", s / 60, s % 60);
++        else snprintf(out, cap, "Map Rando seed: try %u, %u:%02u (usually 1-3 min)", (unsigned)smz_mr_attempts() + 1, s / 60, s % 60);
++    }
 +#endif
 +    else if (phase == 2 && total > 0) snprintf(out, cap, "Downloading the Map Rando seed %d%%", (int)(got * 100 / total));
 +    else if (phase == 2) snprintf(out, cap, "Downloading the Map Rando seed %lld KB", (long long)(got / 1024));
@@ -3157,10 +3165,10 @@ index 0000000..9c19c4a
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..c0f889c
+index 0000000..1cabdaf
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6397 @@
+@@ -0,0 +1,6399 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3614,7 +3622,9 @@ index 0000000..c0f889c
 +        if (dh < 1) dh = 1;
 +    } else if (strcmp(c->text, "logo")) {   /* a sprite grows by whole steps to fill its box, as on the other frontends; the logo is no pixel art */
 +        int k = c->w / dw < c->h / dh ? c->w / dw : c->h / dh;
-+        if (k > 1) { dw *= k; dh *= k; }
++        int fw = dw * c->h > dh * c->w ? c->w : dw * c->h / dh;   /* the width that fills the box */
++        if (k * dw * 4 < fw * 3) { dh = dh * fw / dw; dw = fw; }   /* whole steps would leave it under 3/4 (Samus on a game card stayed at 1x) */
++        else if (k > 1) { dw *= k; dh *= k; }
 +    }
 +    int ox = c->x + (c->w - dw) / 2, oy = c->y + (c->h - dh) / 2;
 +    for (int y = 0; y < dh; y++) {
@@ -5719,8 +5729,8 @@ index 0000000..c0f889c
 +}
 +
 +// ---- the 3DS's own controls in a run, the same for every run (IN_FILE): the save bar on the RUN tab, whether its SAVE and
-+// LOAD ask first, and on a New 3DS what ZL, ZR and the C-stick do. Fast forward comes from the 3D slider held up, the bar's
-+// toggle or a held bound button, never in a daily challenge.
++// LOAD ask first, and on a New 3DS what ZL, ZR and the C-stick do (ZL rewinds and ZR holds fast forward until changed).
++// Fast forward comes from the 3D slider held up, the bar's toggle or a held bound button, never in a daily challenge.
 +
 +#define IN_FILE SMZ_DIR "/3ds_input.txt"
 +#define BTN_COUNT 6
@@ -5731,7 +5741,7 @@ index 0000000..c0f889c
 +enum { BIND_NONE, BIND_FAST, BIND_SAVE, BIND_LOAD, BIND_MENU, BIND_REWIND, BIND_SHORTCUT = 10 };
 +static const u32 BTN_KEYS[BTN_COUNT] = {KEY_ZL, KEY_ZR, KEY_CSTICK_UP, KEY_CSTICK_DOWN, KEY_CSTICK_LEFT, KEY_CSTICK_RIGHT};
 +static const char *const BTN_NAMES[BTN_COUNT] = {"ZL", "ZR", "C Up", "C Down", "C Left", "C Right"};
-+static int inBar = 1, inConfirm = 0, inBtn[BTN_COUNT];
++static int inBar = 1, inConfirm = 0, inBtn[BTN_COUNT] = {BIND_REWIND, BIND_FAST};
 +static bool ffToggle, ffSlider, ffOn;   // the bar's toggle, the slider up, the speed in effect
 +static int askState = -1;   // a SAVE (1) or LOAD (0) waiting for A or B
 +static int barY = -1;   // where the save bar was drawn, -1 hidden
