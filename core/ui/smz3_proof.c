@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "smz3_proof.h"
+#include "smz3_json.h"
 #include "smz3_runlogic.h"
 #include "smz3_itemnames.h"
 #include "smz3_state.h"
@@ -61,7 +62,8 @@ void smz_proof_check(const char *settings_json, const SmzProof *p, int64_t time_
     v->checks = p->n;
     int sm = smz_settings_mode(settings_json) == SMZ_MODE_SM, z3 = smz_settings_mode(settings_json) == SMZ_MODE_Z3;
     /* Only a goal set by the server (daily, Draft) may need few checks; a Championship's "challenge" flag alone does not lower it. */
-    int goal = strstr(settings_json, "\"goal\":\"") != NULL, championship = !goal && strstr(settings_json, "\"challenge\":true") != NULL;
+    const char *gv = sj_get(settings_json, "goal");   /* not Super Metroid's own "sm":{"goal":...} */
+    int goal = gv && *gv == '"', championship = !goal && strstr(settings_json, "\"challenge\":true") != NULL;
     if (p->n < (goal ? 1 : sm ? SMZ_PROOF_MIN_SM : SMZ_PROOF_MIN)) return reject(v, "too few checks");
     uint8_t used[SMZ_PROOF_MAX] = {0};
     int64_t last = 0;

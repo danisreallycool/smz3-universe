@@ -252,9 +252,10 @@ int smz_race_mark_settings(char *json, size_t cap, const char *room)
     str(room ? get(room, "goal") : NULL, goal, sizeof goal);
     str(room ? get(room, "start") : NULL, start, sizeof start);
     int an = 0;
-    if (!strstr(json, "\"challenge\":")) an += snprintf(add + an, sizeof add - an, "\"challenge\":true,");   /* no states, fast forward or rewind */
-    if (goal[0] && !strstr(json, "\"goal\":")) an += snprintf(add + an, sizeof add - an, "\"goal\":\"%s\",", goal);
-    if (start[0] && !strstr(json, "\"start\":")) an += snprintf(add + an, sizeof add - an, "\"start\":\"%s\",", start);
+    if (!get(json, "challenge")) an += snprintf(add + an, sizeof add - an, "\"challenge\":true,");   /* no states, fast forward or rewind */
+    /* top level keys only: Super Metroid's settings hold "sm":{"goal":"defeatmb"} */
+    if (goal[0] && !get(json, "goal")) an += snprintf(add + an, sizeof add - an, "\"goal\":\"%s\",", goal);
+    if (start[0] && !get(json, "start")) an += snprintf(add + an, sizeof add - an, "\"start\":\"%s\",", start);
     size_t n = strlen(json);
     if (json[0] != '{' || n + (size_t)an + 1 > cap) return -1;
     memmove(json + 1 + an, json + 1, n);   /* the terminator moves too */

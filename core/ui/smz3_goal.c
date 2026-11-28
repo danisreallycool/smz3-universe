@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "smz3_goal.h"
+#include "smz3_json.h"
 #include "smz3_state.h"
 #include "smz3_tracker.h"
 
@@ -30,13 +31,9 @@ int smz_goal_parse(const char *text, SmzGoal *g)
 int smz_goal_from_settings(const char *json, SmzGoal *g)
 {
     g->kind = GOAL_NONE; g->value = 0;
-    const char *p = json ? strstr(json, "\"goal\":\"") : NULL;
-    if (!p) return -1;
-    p += 8;
-    const char *q = strchr(p, '"');
-    if (!q || q - p > 31) return -1;
+    const char *v = json ? sj_get(json, "goal") : NULL;   /* the top level's: Super Metroid's "sm":{"goal":"defeatmb"} is its generator's */
     char text[32];
-    snprintf(text, sizeof text, "%.*s", (int)(q - p), p);
+    if (!v || sj_str(v, text, sizeof text) < 0) return -1;
     return smz_goal_parse(text, g);
 }
 
