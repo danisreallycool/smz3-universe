@@ -65,7 +65,7 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/z3_ips_data.c
 if("$ENV{GITHUB_REF_NAME}" MATCHES "^v")
     set(SMZ3_VERSION "$ENV{GITHUB_REF_NAME}")
 else()
-    execute_process(COMMAND git describe --tags --abbrev=0 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    execute_process(COMMAND git -c safe.directory=* describe --tags --abbrev=0 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
         OUTPUT_VARIABLE SMZ3_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     if(NOT SMZ3_VERSION)
         set(SMZ3_VERSION dev)

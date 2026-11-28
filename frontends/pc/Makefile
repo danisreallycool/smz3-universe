@@ -34,7 +34,7 @@ endif
 EXE :=
 endif
 # the release tag shown in the run menu: the tag CI builds, else the newest tag here
-SMZ3_VERSION ?= $(or $(filter v%,$(GITHUB_REF_NAME)),$(shell git -C $(ROOT) describe --tags --abbrev=0 2>/dev/null),dev)
+SMZ3_VERSION ?= $(or $(filter v%,$(GITHUB_REF_NAME)),$(shell git -c 'safe.directory=*' -C $(ROOT) describe --tags --abbrev=0 2>/dev/null),dev)
 CFLAGS += -DSMZ3_VERSION='"$(SMZ3_VERSION)"'
 CFLAGS += -ffile-prefix-map=$(HOME)=~   # no build carries the builder's home folder (__FILE__ in asserts)
 

@@ -1,5 +1,5 @@
 diff --git a/lemuroid-app/build.gradle.kts b/lemuroid-app/build.gradle.kts
-index 741cef4..5911b46 100644
+index 741cef4..b61b73a 100644
 --- a/lemuroid-app/build.gradle.kts
 +++ b/lemuroid-app/build.gradle.kts
 @@ -9,10 +9,26 @@ plugins {
@@ -21,7 +21,7 @@ index 741cef4..5911b46 100644
 +        // the SMZ3 release tag, the same one the second screen shows (frontends/android/CMakeLists.txt)
 +        versionName = (System.getenv("GITHUB_REF_NAME")?.takeIf { it.startsWith("v") }
 +            ?: providers.exec {
-+                commandLine("git", "describe", "--tags", "--abbrev=0")
++                commandLine("git", "-c", "safe.directory=*", "describe", "--tags", "--abbrev=0")
 +                workingDir = file("../../..")
 +                isIgnoreExitValue = true
 +            }.standardOutput.asText.get().trim()).removePrefix("v").ifEmpty { "dev" }
@@ -13655,7 +13655,7 @@ index 0000000..fd87356
 +        if (code < 0) { if (!keeps(r.what) && r.what != "poll") answer(ERROR, "No connection"); return false }
 +        if (code != 200) {
 +            val err = runCatching { JSONObject(text).optString("error") }.getOrDefault("")
-+            answer(ERROR, if (err == "version") "Update the app to join this room" else err.ifEmpty { "The server said no" })
++            answer(ERROR, if (err == "version") "Other version: update the app" else err.ifEmpty { "The server said no" })
 +            return true
 +        }
 +        if (r.what == "open") { answer(ROOMS, text); return true }

@@ -560,7 +560,7 @@ void ui_race_fail(SmzUi *u, const char *msg)
         snprintf(u->notice, sizeof u->notice, "%s", kicked ? "You were removed from the room" : "The room closed");
         return;
     }
-    snprintf(u->notice, sizeof u->notice, "%.31s", msg);
+    snprintf(u->notice, sizeof u->notice, "%s", msg);
     u->race.getting_ready = 0;
     if (u->screen == UI_BUSY || u->screen == UI_RACE_PUBLIC || u->screen == UI_RACE_LIST) { u->screen = UI_RACE_WAY; u->race.cursor = 0; }
 }
@@ -2444,7 +2444,8 @@ static void race_draw(SmzUi *u)
         legend(u, "A Make it  B Back");
         break;
     case UI_RACE_LIST:
-        title(u, "Find a race");
+        snprintf(buf, sizeof buf, "Find a race - %s", GAME_NAMES[u->game_mode]);
+        title(u, buf);
         if (!u->race.room_count)
             text(u, UI_W / 2, 100, C_DIM, 1, u->race.rooms_loaded == 0 ? "Looking..." : u->race.rooms_loaded < 0 ? "No connection" : "No open rooms right now");
         for (int k = 0, first = u->race.cursor < 6 ? 0 : u->race.cursor - 5; k < 6 && first + k < u->race.room_count; k++) {   /* 6 rows that follow the cursor */
@@ -2457,7 +2458,8 @@ static void race_draw(SmzUi *u)
         break;
     case UI_RACE_ROOM: {
         int creator = !strcmp(r->you, r->creator);
-        title(u, "Room");
+        snprintf(buf, sizeof buf, "Room - %s", GAME_NAMES[u->game_mode]);   /* the server refuses a join from another game */
+        title(u, buf);
         if (!strcmp(r->format, "draft")) snprintf(buf, sizeof buf, "Online draft");
         else snprintf(buf, sizeof buf, "Championship, %s", smz_race_format_name(r->format));
         text(u, 10, 34, C_DIM, 0, buf);
@@ -2504,8 +2506,9 @@ static void race_draw(SmzUi *u)
         rect(u, x, 104, w, 28, u->race.cursor == 2 && !done ? C_SEL : C_PANEL);
         hit(u, H_RACE, 2, x, 104, w, 28);
         text(u, x + w / 2, 113, done ? C_GREEN : u->race.getting_ready ? C_DIM : C_ACCENT, 1, done ? "Ready" : u->race.getting_ready ? "Getting ready..." : "I'm ready");
-        text(u, x, 140, C_DIM, 0, "No save states, fast");
-        text(u, x, 152, C_DIM, 0, "forward or rewind.");
+        text(u, x, 140, C_ACCENT, 0, GAME_NAMES[u->game_mode]);
+        text(u, x, 154, C_DIM, 0, "No save states, fast");
+        text(u, x, 166, C_DIM, 0, "forward or rewind.");
         legend(u, done ? "B Leave" : "A Choose  B Leave");
         break;
     }

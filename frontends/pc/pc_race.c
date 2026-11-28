@@ -88,7 +88,7 @@ static int request(const char *what, const char *fields, int with_token, int fin
     if (code != 200) {
         char err[64];
         smz_race_error(buf, err, sizeof err);
-        answer(RACE_ANS_ERROR, !strcmp(err, "version") ? "Update the app to join this room" : err[0] ? err : "The server said no");
+        answer(RACE_ANS_ERROR, !strcmp(err, "version") ? "Other version: update the app" : err[0] ? err : "The server said no");
         return 0;
     }
     if (find) { answer(RACE_ANS_ROOMS, buf); return 0; }
