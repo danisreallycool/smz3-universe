@@ -315,7 +315,8 @@ int ui_update_load_json(SmzUi *u, const char *json, const char *mine, int can_in
  * ui_race_fail. */
 #define RACE_DRAFT 3   /* race.format of Online draft */
 void ui_race_enable(SmzUi *u, int on);
-/* A paused race this device keeps: Championship shows it first, and choosing it is ACT_RACE_RESUME. Code "" when none. */
+/* A paused race this device keeps: Championship shows it first, and choosing it is ACT_RACE_RESUME. Code "" when none.
+ * resume_at -1: a race the app closed in while it ran (a crash, a force stop): the row is "Back to the race". */
 void ui_race_set_paused(SmzUi *u, const char *code, int64_t resume_at);
 void ui_race_update(SmzUi *u, const char *json, int64_t local_now);
 void ui_race_rooms(SmzUi *u, const char *json);

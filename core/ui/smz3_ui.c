@@ -537,7 +537,7 @@ void ui_race_enable(SmzUi *u, int on) { u->race.on = on; }
 const char *ui_race_format_key(const SmzUi *u) { return u->race.format == RACE_DRAFT ? "draft" : u->race.format == 1 ? "sprint" : u->race.format == 2 ? "half" : "full"; }
 
 /* The paused race row: Championship only, since a Draft never pauses. */
-static int paused_row(const SmzUi *u) { return u->race.paused_code[0] && u->race.format != RACE_DRAFT; }
+static int paused_row(const SmzUi *u) { return u->race.paused_code[0] && (u->race.format != RACE_DRAFT || u->race.paused_resume < 0); }   /* a Draft never pauses, but one left running comes back */
 
 static void race_reset(SmzUi *u) { memset(&u->race.room, 0, sizeof u->race.room); u->race.getting_ready = u->race.started = 0; }
 
@@ -2445,9 +2445,14 @@ static void race_draw(SmzUi *u)
         int p = paused_row(u);
         if (p) {
             char when[24];
-            smz_race_when(u->race.paused_resume, when, sizeof when);
-            snprintf(buf, sizeof buf, "Paused race %s", u->race.paused_code);
-            snprintf(note, sizeof note, "goes on %s", when);
+            if (u->race.paused_resume < 0) {
+                snprintf(buf, sizeof buf, "Back to the race %s", u->race.paused_code);
+                snprintf(note, sizeof note, "it is still running");
+            } else {
+                smz_race_when(u->race.paused_resume, when, sizeof when);
+                snprintf(buf, sizeof buf, "Paused race %s", u->race.paused_code);
+                snprintf(note, sizeof note, "goes on %s", when);
+            }
             race_row(u, 0, 52, buf, note, C_GOLD);
         }
         race_row(u, p, 52 + 34 * p, "New race", "2 to 8 players", C_TEXT);
