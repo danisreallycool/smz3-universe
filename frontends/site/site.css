@@ -29,7 +29,10 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(rgba(11, 17, 24, 0.55), rgba(11, 17, 24, 0.85)), url(/bg.webp) center / cover fixed, var(--bg);
+  /* The art keeps its own size (wider only on screens past 1920px) and starts 436px down, so every width shows the same
+     slice; it is 1242px tall, so below 806px the shade turns into the page color instead of a hard edge */
+  background: linear-gradient(rgba(11, 17, 24, 0.55), rgba(11, 17, 24, 0.85) 640px, var(--bg) 806px) fixed,
+    url(/bg.webp) center -436px / max(1920px, 100vw) auto no-repeat fixed, var(--bg);
   color: var(--text);
   font-family: var(--body);
   font-size: 16px;
