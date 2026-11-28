@@ -3160,7 +3160,7 @@ new file mode 100644
 index 0000000..c0f889c
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6396 @@
+@@ -0,0 +1,6397 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -4266,6 +4266,7 @@ index 0000000..c0f889c
 +// Builds the race's game in its slot from the room's settings with the Link and Samus picked; the skins go into the ROM.
 +static bool raceBuild(SmzUi *u, char *message, size_t cap)
 +{
++    if (u->race.room.settings[0] != '{') { snprintf(message, cap, "The race's settings did not arrive whole"); u->screen = UI_RACE_READY; return false; }
 +    ui_busy(u, "Building the race's game ...");
 +    drawUi(u);
 +    static SmzUi gu;

@@ -3112,6 +3112,7 @@ static int load_bases(uint8_t **sm, uint8_t **z3, char *err, size_t cap)
 static int race_build(char *err, size_t cap)
 {
     uint8_t *sm, *z3;
+    if (ui.race.room.settings[0] != '{') { snprintf(err, cap, "the race's settings did not arrive whole"); return -1; }
     if (load_bases(&sm, &z3, err, cap)) return -1;
     static SmzUi gu;
     static GenJob j;

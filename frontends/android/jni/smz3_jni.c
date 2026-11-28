@@ -1158,6 +1158,7 @@ JNIEXPORT jstring JNICALL NATIVE(raceSettingsJson)(JNIEnv *env, jclass cls)
 {
     static SmzUi u;
     char buf[4096];
+    if (g_ui.race.room.settings[0] != '{') return (*env)->NewStringUTF(env, "");
     u = g_ui;
     ui_preset(&u, 1);
     ui_apply_run_settings(&u, g_ui.race.room.settings);

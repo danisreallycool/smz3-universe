@@ -39,7 +39,7 @@ typedef struct {
     int64_t offset;              /* server time minus this device's time, from the quickest poll so far */
     int synced;                  /* offset holds at least one poll */
     int64_t rtt, rtt_at;         /* the round trip of the poll the offset came from, and when it came back */
-    char seed[16], settings[512];   /* once the room is closed */
+    char seed[16], settings[4096];  /* once the room is closed; "" when they did not fit */
     int64_t since;               /* the last log line read */
     SmzRaceLine line[RACE_LINES];   /* the newest lines, oldest first */
     int lines, fresh;            /* lines kept / lines that came with the last answer */

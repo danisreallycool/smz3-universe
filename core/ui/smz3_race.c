@@ -53,12 +53,13 @@ static const char *get(const char *obj, const char *key)
     }
 }
 
-static void str(const char *v, char *out, size_t cap)
+/* Returns -1 when the string did not fit in cap and was cut. */
+static int str(const char *v, char *out, size_t cap)
 {
     size_t n = 0;
     out[0] = 0;
     v = ws(v);
-    if (!v || *v != '"') return;
+    if (!v || *v != '"') return 0;
     for (v++; *v && *v != '"' && n + 1 < cap; v++) {
         char c = *v;
         if (c == '\\' && v[1]) {
@@ -69,6 +70,7 @@ static void str(const char *v, char *out, size_t cap)
         out[n++] = c;
     }
     out[n] = 0;
+    return *v && *v != '"' ? -1 : 0;
 }
 
 static int64_t num(const char *v, int64_t def)
@@ -113,7 +115,7 @@ static void room(SmzRace *r, const char *o)
     r->vote_n = 0;
     for (const char *e = first(v ? get(v, "yes") : NULL); e && r->vote_n < RACE_MAX; e = next(e)) str(e, r->vote_yes[r->vote_n++], sizeof r->vote_yes[0]);
     if (get(o, "seed")) str(get(o, "seed"), r->seed, sizeof r->seed);
-    if (get(o, "settings")) str(get(o, "settings"), r->settings, sizeof r->settings);
+    if (get(o, "settings") && str(get(o, "settings"), r->settings, sizeof r->settings)) r->settings[0] = 0;   /* cut settings build another seed: none, so the start refuses */
     r->n = 0;
     for (const char *e = first(get(o, "players")); e && r->n < RACE_MAX; e = next(e)) {
         SmzRacePlayer *p = &r->p[r->n++];
