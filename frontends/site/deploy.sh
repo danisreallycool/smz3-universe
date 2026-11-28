@@ -7,7 +7,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
 HOST="${SMZ3_SITE_HOST:?set SMZ3_SITE_HOST to the server (user@host)}"
 SITE=/srv/smz3-site
-FILES=(index.html site.css site.js logo.png favicon.png)
+FILES=(index.html site.css site.js logo.png favicon.png bg.webp)
 for f in "${FILES[@]}"; do [ -f "$SRC/$f" ] || { echo "missing $SRC/$f" >&2; exit 1; }; done
 ls "$SRC"/icons/*.png >/dev/null || { echo "missing $SRC/icons (tools/gen_site_icons.py)" >&2; exit 1; }
 STAGE="$(mktemp -d)"

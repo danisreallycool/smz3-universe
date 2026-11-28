@@ -27,7 +27,7 @@ html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--bg);
+  background: linear-gradient(rgba(11, 17, 24, 0.55), rgba(11, 17, 24, 0.85)), url(/bg.webp) center / cover fixed, var(--bg);
   color: var(--text);
   font-family: var(--body);
   font-size: 16px;
@@ -305,3 +305,10 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .faq details > :not(summary) { margin: 0 0 12px 26px; color: var(--soft); font-size: 15px; }
 .faq ul, .faq ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .faq code { font-size: 13px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+
+.art-credit {
+  position: fixed; right: 10px; bottom: 8px; z-index: 5;
+  font-size: 11px; color: var(--soft); text-decoration: none; opacity: 0.75;
+  background: rgba(11, 17, 24, 0.7); padding: 2px 8px; border-radius: 4px;
+}
+.art-credit:hover { opacity: 1; color: var(--text); }
