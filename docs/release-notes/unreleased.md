@@ -150,6 +150,10 @@ Changes on main since v0.15.0, for the next release's notes. Not built or tested
 
 ### Races
 
+- Race buttons on Android and 3DS follow the common map (docs/BUTTONS.md): Select + Start opens the leave box (the
+  3DS game menu, also while the race waits or a vote is open), Y in it asks to pause, the vote opens with nothing
+  picked (A yes, B no), the pause picker changes unit with Up / Down, and on Android L3 no longer acts on a pad with
+  two sticks (R3 is the tracker button).
 - Races on Android and 3DS: the rivals' news and chat show over the game on every layout, two screens included.
   Android turns them off in the tracker's CONFIG > ONLINE RACES, the 3DS in the game menu's "News and chat on game".
 - Races: a pause is asked from a button too (the CHAT tab on Android, the race strip on the 3DS bottom screen), and
