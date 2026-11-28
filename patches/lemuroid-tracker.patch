@@ -13309,10 +13309,10 @@ index c3c69c7..13cb599 100644
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
 new file mode 100644
-index 0000000..387684b
+index 0000000..fd87356
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,214 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -13341,6 +13341,7 @@ index 0000000..387684b
 +    private val answers = ArrayDeque<Pair<Int, String>>()
 +    private val events = ArrayList<String>()
 +    private val chats = ArrayList<String>()
++    private val chatSent = LongArray(12)   // when the last 12 lines were queued (elapsedRealtime), for the server's limit
 +    private var token = ""
 +    private var since = 0L
 +    private var progress = 0
@@ -13427,8 +13428,19 @@ index 0000000..387684b
 +    fun setSince(s: Long) = synchronized(lock) { since = s }
 +    fun setProgress(p: Int) = synchronized(lock) { progress = p.coerceIn(0, 100) }
 +    fun event(text: String) = synchronized(lock) { if (events.size < 8) events += text }
-+    /** False when three lines already wait for the next poll. */
-+    fun chat(text: String): Boolean = synchronized(lock) { (chats.size < 3).also { if (it) chats += text } }
++    /** 1 once queued, 0 when three lines already wait for the next poll, -1 past the server's 12 lines a minute (race.js
++     * CHAT_PER_MIN drops the rest without a word), as smz_race_chat_fits on PC. */
++    fun chat(text: String): Int = synchronized(lock) {
++        if (chats.size >= 3) return@synchronized 0
++        val now = SystemClock.elapsedRealtime()
++        var oldest = 0
++        for (i in 1 until chatSent.size) if (chatSent[i] < chatSent[oldest]) oldest = i
++        // 65 s, not 60: the server counts arrivals, and a poll can bring an older line late
++        if (chatSent[oldest] != 0L && now - chatSent[oldest] < 65_000) return@synchronized -1
++        chatSent[oldest] = now
++        chats += text
++        1
++    }
 +
 +    private fun saveToken() { runCatching { if (token.isEmpty()) tokenFile?.delete() else tokenFile?.writeText(token) } }
 +
@@ -13517,10 +13529,10 @@ index 0000000..387684b
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
 new file mode 100644
-index 0000000..55fbcb6
+index 0000000..7ae8a2f
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
-@@ -0,0 +1,618 @@
+@@ -0,0 +1,621 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -13586,7 +13598,10 @@ index 0000000..55fbcb6
 +        val t = text.trim().filter { it.code in 0x20..0x7E }.take(80)
 +        if (t.isEmpty()) return if (text.isBlank()) "Type something first" else "Only plain letters, numbers and signs can be sent"
 +        if (daily) dailySay?.invoke(t) ?: return "Not sent"
-+        else if (!RaceClient.chat(t)) return "Too fast: wait a moment"
++        else when (RaceClient.chat(t)) {
++            0 -> return "Too fast: wait a moment"
++            -1 -> return "Chat limit: 12 lines a minute"
++        }
 +        Smz3Finish.cue(6)
 +        return null
 +    }
