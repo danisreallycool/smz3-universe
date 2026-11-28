@@ -29,14 +29,19 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  /* The art keeps its own size (wider only on screens past 1920px) and starts 436px down, so every width shows the same
-     slice; it is 1242px tall, so below 806px the shade turns into the page color instead of a hard edge */
-  background: linear-gradient(rgba(11, 17, 24, 0.55), rgba(11, 17, 24, 0.85) 640px, var(--bg) 806px) fixed,
-    url(/bg.webp) center -436px / max(1920px, 100vw) auto no-repeat fixed, var(--bg);
+  background: var(--bg);
   color: var(--text);
   font-family: var(--body);
   font-size: 16px;
   line-height: 1.5;
+}
+/* The wallpaper is its own fixed layer (iOS ignores background-attachment: fixed), so it stays put while the page scrolls.
+   The art keeps its own size (wider only on screens past 1920px) and starts 436px down, so every width shows the same
+   slice; it is 1242px tall, so below 806px the shade turns into the page color instead of a hard edge. */
+body::before {
+  content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(rgba(11, 17, 24, 0.55), rgba(11, 17, 24, 0.85) 640px, var(--bg) 806px),
+    url(/bg.webp) center -436px / max(1920px, 100vw) auto no-repeat, var(--bg);
 }
 
 a { color: var(--accent); }
