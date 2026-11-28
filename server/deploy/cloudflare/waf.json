@@ -1,5 +1,7 @@
 [
-  {"description": "Only the methods the server uses", "expression": "not http.request.method in {\"GET\" \"POST\" \"HEAD\" \"OPTIONS\"}", "action": "block"},
-  {"description": "No admin over HTTP: admin is a CLI over SSH", "expression": "starts_with(http.request.uri.path, \"/api/admin\")", "action": "block"},
-  {"description": "Scanner paths", "expression": "starts_with(http.request.uri.path, \"/.\") or starts_with(http.request.uri.path, \"/wp-\") or ends_with(http.request.uri.path, \".php\")", "action": "block"}
+ {"description":"Only the methods the server uses","expression":"not http.request.method in {\"GET\" \"POST\" \"HEAD\" \"OPTIONS\"}","action":"block"},
+ {"description":"Admin and scanner paths","expression":"starts_with(lower(http.request.uri.path), \"/api/admin\") or starts_with(http.request.uri.path, \"/.\") or http.request.uri.path contains \"/wp-\" or starts_with(http.request.uri.path, \"/cgi-bin\") or lower(http.request.uri.path) contains \"phpmyadmin\" or ends_with(http.request.uri.path, \".php\") or ends_with(http.request.uri.path, \".asp\") or ends_with(http.request.uri.path, \".aspx\") or ends_with(http.request.uri.path, \".jsp\") or ends_with(http.request.uri.path, \".cgi\")","action":"block"},
+ {"description":"api.smz3.com serves only the API","expression":"(http.host eq \"api.smz3.com\") and not (starts_with(http.request.uri.path, \"/api/\") or http.request.uri.path in {\"/\" \"/download\"})","action":"block"},
+ {"description":"POST only to the API","expression":"http.request.method eq \"POST\" and not starts_with(http.request.uri.path, \"/api/\")","action":"block"},
+ {"description":"EMERGENCY (off): challenge the website, browsers only","expression":"(http.host in {\"smz3.com\" \"www.smz3.com\"}) and not starts_with(http.request.uri.path, \"/api/\")","action":"managed_challenge","enabled":false}
 ]

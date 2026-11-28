@@ -20,6 +20,7 @@ case "${1:-}" in
     $CF setting $Z security_level medium
     $CF bot $Z off
     $CF rules $Z waf "$D/waf.json"
+    $CF rules $Z http_request_firewall_managed "$D/managed.json"   # the Free Managed Ruleset
     $CF rules $Z ratelimit "$D/ratelimit.json"
     $CF rules $Z config "$D/config.json"
     $CF rules $Z cache "$D/cache.json"
