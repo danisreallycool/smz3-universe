@@ -150,6 +150,15 @@ Changes on main since v0.15.0, for the next release's notes. Not built or tested
 
 ### Races
 
+- Races on Android and 3DS: the rivals' news and chat show over the game on every layout, two screens included.
+  Android turns them off in the tracker's CONFIG > ONLINE RACES, the 3DS in the game menu's "News and chat on game".
+- Races: a pause is asked from a button too (the CHAT tab on Android, the race strip on the 3DS bottom screen), and
+  its length is picked in minutes, hours or days, from 1 minute to 7 days.
+- Races: if the app or the console closes mid-race, Championship shows "Back to the race" and the run goes on from an
+  automatic save under a minute old (not a save state: races still have none). The seat is kept for 2 minutes.
+- Races: the end cards list every player with their time, % or "Left", and say how many pauses there were.
+- Android: the tracker's race clock is the server's race time, also after a pause (it was up to 2 minutes behind);
+  the CHAT tab and the pause wait text use the menus' look; before a game loads the tracker uses the app's theme.
 - Races: B in the room or the ready room asks "Leave this room?" first, with No picked; on Android the in-race
   leave boxes start on Stay too.
 - Races: a player who left the ready room before the start can join it again, with its code or from Find a race,
