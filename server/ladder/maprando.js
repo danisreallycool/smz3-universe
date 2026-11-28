@@ -5,31 +5,52 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const { net } = require('./limits');
 
 const KEYS = ['preset', 'skill', 'items', 'qol', 'objectives'];
 const NAME = /^[A-Za-z0-9 +.-]{1,40}$/;
-const PER_HOUR = 20;
+const PER_HOUR = 20;       // seeds one address block may have built in an hour
+// Seeds built in an hour in all: at 15-30 s each, one of the VM's two cores busy a quarter to a half of the time at most.
+const ALL_PER_HOUR = 60;
 const MAX_QUEUE = 4;
+// Cloudflare drops a request it waited 100 s for: a build expected to take longer is answered 503 with Retry-After.
+const MAX_WAIT_MS = 85000;
 const KEEP = 300;   // patches and check caches kept on disk, the oldest go first
 
 module.exports = function ({ DIR, send, limited }) {
   const { MAPRANDO_BIN: BIN, MAPRANDO_DATA: DATA, MAPRANDO_ROM: ROM } = process.env;
   const CACHE = path.join(DIR, 'maprando');
   const queue = [];
-  let busy = false;
+  let current = null, startedAt = 0;
+  const took = { seed: 30000, check: 5000 };   // how long each kind of job has been taking, for the wait a request is told
+  const built = [];   // when each seed of the last hour was queued
 
   // A job runs BIN with args (and input on stdin); done(err, last line of its output), as upstream also prints progress.
   function next() {
-    if (busy || !queue.length) return;
-    busy = true;
-    const job = queue.shift();
+    if (current || !queue.length) return;
+    const job = current = queue.shift(), at = startedAt = Date.now();
     const child = execFile(BIN, job.args, { timeout: 180000, maxBuffer: 1 << 20 }, (err, out) => {
-      busy = false;
+      if (!err) took[job.kind] = Math.round(took[job.kind] * 0.7 + (Date.now() - at) * 0.3);
+      current = null;
       job.done(err, err ? '' : out.trim().split('\n').pop());
       next();
     });
     child.stdin.on('error', () => {});
     child.stdin.end(job.input || '');
+  }
+
+  // The ms until job (one in the queue or running, or a new seed when null) is done.
+  function eta(job) {
+    let ms = current ? Math.max(1000, took[current.kind] - (Date.now() - startedAt)) : 0;
+    if (job === current) return ms;
+    for (const j of queue) { ms += took[j.kind]; if (j === job) return ms; }
+    return ms + took.seed;
+  }
+  const jobs = () => (current ? [current] : []).concat(queue);
+  const retryIn = ms => String(Math.min(900, Math.max(5, Math.ceil(ms / 1000))));
+  function busy(res, ms, code = 503, why = 'busy, try again in a minute') {
+    res.setHeader('Retry-After', retryIn(ms));
+    send(res, code, { error: why });
   }
 
   function prune() {
@@ -63,23 +84,32 @@ module.exports = function ({ DIR, send, limited }) {
     fs.mkdirSync(CACHE, { recursive: true });
     const file = cacheName(settings, seed) + '.bps';
     if (fs.existsSync(file)) { fs.utimes(file, new Date(), new Date(), () => {}); return reply(res, file), true; }
-    if (limited('m', ip, PER_HOUR)) return send(res, 429, { error: 'slow down' }), true;
-    const waiting = queue.find(j => j.file === file);
-    if (!waiting && queue.length >= MAX_QUEUE) return send(res, 503, { error: 'busy, try again in a minute' }), true;
     const done = err => err ? send(res, 422, { error: 'no seed' }) : reply(res, file);
-    if (waiting) waiting.others.push(done);
-    else {
-      const tmp = file + '.part';
-      const job = { file, args: [DATA, ROM, settings, seed, tmp, '--bps'], others: [] };
-      job.done = (err, last) => {
-        if (err) fs.rm(tmp, { force: true }, () => {});
-        else { fs.renameSync(tmp, file); fs.writeFileSync(file + '.json', last); prune(); }
-        done(err);
-        job.others.forEach(f => f(err));
-      };
-      queue.push(job);
-      next();
+    const waiting = jobs().find(j => j.file === file);
+    if (waiting) {   // already being built: wait for it if that ends in time, else come back for the cached patch
+      const ms = eta(waiting);
+      if (ms > MAX_WAIT_MS) return busy(res, ms), true;
+      return waiting.others.push(done), true;
     }
+    const block = net(ip), mine = jobs().find(j => j.net === block);
+    if (mine) return busy(res, eta(mine)), true;   // one seed at a time per address block
+    if (queue.length >= MAX_QUEUE) return busy(res, eta(queue[0])), true;
+    while (built.length && Date.now() - built[0] > 3600000) built.shift();
+    if (built.length >= ALL_PER_HOUR) return busy(res, built[0] + 3600000 - Date.now(), 429, 'slow down'), true;
+    if (limited('m', block, PER_HOUR)) return send(res, 429, { error: 'slow down' }), true;
+    const tmp = file + '.part';
+    const job = { kind: 'seed', file, net: block, args: [DATA, ROM, settings, seed, tmp, '--bps'], others: [] };
+    job.done = (err, last) => {
+      if (err) fs.rm(tmp, { force: true }, () => {});
+      else { fs.renameSync(tmp, file); fs.writeFileSync(file + '.json', last); prune(); }
+      job.others.forEach(f => f(err));
+    };
+    built.push(Date.now());
+    queue.push(job);
+    const ms = eta(job);
+    if (ms > MAX_WAIT_MS) busy(res, ms);   // built all the same: the request made after Retry-After finds it cached
+    else job.others.push(done);
+    next();
     return true;
   }
 
@@ -94,7 +124,8 @@ module.exports = function ({ DIR, send, limited }) {
     const settings = crateSettings(s.sm);
     fs.mkdirSync(CACHE, { recursive: true });
     const file = cacheName(settings, seed) + '.check.json';
-    queue.push({ args: ['--check', DATA, ROM, settings, seed, file], input: bits, done: (err, last) => {
+    if (queue.length >= MAX_QUEUE) return done(Object.assign(new Error('Map Rando queue full'), { busy: true }));
+    queue.push({ kind: 'check', args: ['--check', DATA, ROM, settings, seed, file], input: bits, done: (err, last) => {
       if (err) return done(err);
       let v;
       try { v = JSON.parse(last); } catch (e) { return done(e); }
