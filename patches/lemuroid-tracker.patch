@@ -1437,10 +1437,10 @@ index 0000000..5004db1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
 new file mode 100644
-index 0000000..ef7299e
+index 0000000..1b6f397
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
-@@ -0,0 +1,1232 @@
+@@ -0,0 +1,1278 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.graphics.Paint
@@ -1601,6 +1601,13 @@ index 0000000..ef7299e
 +
 +private val plandoDir = File("/sdcard/SMZ3/plando")
 +
++/** Championship's first row: a race paused here, or one a crash left running ("Back to the race", resume time -1). */
++private fun racePausedRow(context: Context) {
++    val p = RaceClient.paused(context)
++    val live = if (p == null) RaceClient.live(context) else null
++    Smz3Native.uiRaceSetPaused(p?.code ?: live?.code ?: "", p?.resumeAt ?: if (live != null) -1L else 0L)
++}
++
 +private fun plandoNames(): Array<String> =
 +    plandoDir.listFiles { f -> f.extension.equals("yml", true) || f.extension.equals("yaml", true) }?.map { it.name }?.sorted()?.toTypedArray() ?: emptyArray()
 +
@@ -1660,8 +1667,11 @@ index 0000000..ef7299e
 +        }
 +    }
 +    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
++    val rejoining = remember { booleanArrayOf(false) }   // "Back to the race" after a crash: the join's answer decides
 +    val startRace = {   // the game's process takes the room over; a race is played once
 +        RunStore.load(context, RaceClient.SLOT)?.let {
++            rejoining[0] = false
++            if (RaceClient.live(context)?.code != Smz3Native.uiRaceInfo()[4]) RaceClient.forgetLive(context)   // another race's autosave
 +            RaceClient.handOver()
 +            play(it, false)
 +            Smz3Native.uiRaceEnd()
@@ -1765,7 +1775,8 @@ index 0000000..ef7299e
 +                    waitingApk[0] = null
 +                    if (AppUpdate.canInstall(context)) installUpdate(apk) else { Smz3Native.uiUpdateEnd("Installs not allowed"); version++ }
 +                }
-+                RaceClient.paused(context).let { Smz3Native.uiRaceSetPaused(it?.code ?: "", it?.resumeAt ?: 0L) }   // a race paused in the game just closed
++                racePausedRow(context)   // a race paused in the game just closed
++                scope.launch { kotlinx.coroutines.delay(2000); racePausedRow(context); version++ }   // the game's process may still be closing it
 +            }
 +        }
 +        lifecycleOwner.lifecycle.addObserver(observer)
@@ -1791,7 +1802,7 @@ index 0000000..ef7299e
 +        Smz3Native.uiDailyEnable(true)
 +        Smz3Native.uiRaceEnable(true)
 +        RaceClient.init(context)
-+        RaceClient.paused(context).let { Smz3Native.uiRaceSetPaused(it?.code ?: "", it?.resumeAt ?: 0L) }
++        racePausedRow(context)
 +        Smz3Native.uiHomeEnable(UI_OPT_BUTTONS or UI_OPT_SOUND or UI_OPT_SEED or UI_OPT_QUIT)
 +        Smz3Native.uiMenuMusic(Smz3MenuMusic.enabled(context))
 +        Smz3Native.uiSeedCode(com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3SeedCode.shown(context))
@@ -2193,6 +2204,7 @@ index 0000000..ef7299e
 +                val settings = JSONObject(raw)
 +                if (RunStore.mode == "smz3" && !Smz3Native.raceApplyStart(rom, raw)) error("The Draft's start does not fit")   // Drafts are SMZ3's
 +                RunStore.delete(context, RaceClient.SLOT)
++                RaceClient.forgetLive(context)
 +                RunStore.goalsFile(context, RaceClient.SLOT).delete()   // a Draft's kills and rupees count from zero
 +                val romFile = RunStore.newRomFile(context, usedSeed, raw)
 +                romFile.writeBytes(rom)
@@ -2216,6 +2228,38 @@ index 0000000..ef7299e
 +            }
 +            version++
 +        }
++    }
++
++    fun resumePausedRace(p: RaceClient.Paused, run: Run) {
++        RaceClient.resumePaused(context, p)
++        RaceClient.handOver()
++        play(run, false)
++        Smz3Native.uiRaceEnd()
++    }
++
++    /** The answer to the join of "Back to the race": a running race goes on to the core's start as any joined room, a
++     * paused one waits like a race paused here (from its autosave), and one that is over or refused this player ends the
++     * way back. True when the answer was taken here. */
++    fun rejoined(kind: Int, text: String): Boolean {
++        val room = if (kind == RaceClient.ERROR) null else runCatching { JSONObject(text).optJSONObject("room") }.getOrNull() ?: return false
++        val state = room?.optString("state") ?: ""
++        val refused = kind == RaceClient.ERROR && text in setOf("closed", "no such room", "not in this race", "full")
++        if (kind == RaceClient.ERROR && !refused) { rejoining[0] = false; return false }   // no connection: the row stays for another try
++        if (state == "running" || state == "open" || state == "closed") { rejoining[0] = false; return false }
++        rejoining[0] = false
++        val run = RunStore.load(context, RaceClient.SLOT)
++        if (state == "paused" && run != null) {
++            val code = room!!.optString("code")
++            RaceClient.keepPaused(context, code, room.optLong("resumeAt"), runCatching { RaceClient.autoFile(context).readBytes() }.getOrNull())
++            RaceClient.forgetLive(context)
++            RaceClient.paused(context)?.let { resumePausedRace(it, run) }
++            return true
++        }
++        RaceClient.forgetLive(context)
++        RaceClient.forget()
++        Smz3Native.uiRaceSetPaused("", 0L)
++        Smz3Native.uiRaceFail("That race is over for you")
++        return true
 +    }
 +
 +    fun continueRun(slot: Int) {
@@ -2330,12 +2374,13 @@ index 0000000..ef7299e
 +            Act.RACE_RESUME -> {   // the paused race: its game loads the state kept and tells the server
 +                val p = RaceClient.paused(context)
 +                val run = RunStore.load(context, RaceClient.SLOT)
-+                if (p == null || run == null) Smz3Native.uiRaceSetPaused("", 0L)
-+                else {
-+                    RaceClient.resumePaused(context, p)
-+                    RaceClient.handOver()
-+                    play(run, false)
-+                    Smz3Native.uiRaceEnd()
++                val live = if (p == null) RaceClient.live(context) else null
++                if (run == null || (p == null && live == null)) Smz3Native.uiRaceSetPaused("", 0L)
++                else if (p != null) resumePausedRace(p, run)
++                else {   // left running by a crash: the same device joins again and gets its seat back; the room's state decides
++                    rejoining[0] = true
++                    RaceClient.forget()
++                    RaceClient.send("join", RaceClient.who(context).put("code", live!!.code), false)
 +                }
 +            }
 +            Act.NONE -> {}
@@ -2351,6 +2396,7 @@ index 0000000..ef7299e
 +            while (true) {
 +                val (kind, text) = RaceClient.take() ?: break
 +                any = true
++                if (rejoining[0] && kind != RaceClient.ROOMS && rejoined(kind, text)) continue
 +                when (kind) {
 +                    RaceClient.ROOMS -> Smz3Native.uiRaceRooms(text)
 +                    RaceClient.ERROR -> Smz3Native.uiRaceFail(text)
@@ -5525,10 +5571,10 @@ index 0000000..66012d4
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Finish.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Finish.kt
 new file mode 100644
-index 0000000..f0afc2e
+index 0000000..8893f31
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Finish.kt
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,479 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.annotation.SuppressLint
@@ -5585,10 +5631,13 @@ index 0000000..f0afc2e
 +    const val T_ROWS = 1.0f   // the bottom screen's first row; one more each second
 +    const val ROWS = 4
 +    const val T_BUTTONS = T_ROWS + ROWS
++    /** A race's standings list every player (race.js rooms hold eight). */
++    const val RACE_ROWS = 8
 +
-+    /** The details shown one per second: a race's standings (at most four), or the run's four rows. */
-+    fun rows(c: Card) = c.standings?.size?.coerceIn(1, ROWS) ?: ROWS
-+    fun tButtons(): Float = card?.let { T_ROWS + rows(it) } ?: T_BUTTONS
++    /** The details shown one per second (a race of more than four, two a second): its standings, or the run's four rows. */
++    fun rows(c: Card) = c.standings?.size?.coerceIn(1, RACE_ROWS) ?: ROWS
++    fun rowGap(c: Card) = if (rows(c) > ROWS) 0.5f else 1f
++    fun tButtons(): Float = card?.let { T_ROWS + rows(it) * rowGap(it) } ?: T_BUTTONS
 +
 +    @Volatile var card: Card? = null
 +    @Volatile private var startedAt = 0L
@@ -5792,8 +5841,9 @@ index 0000000..f0afc2e
 +        val dt = (t - last).coerceIn(0f, 0.05f)
 +        last = t
 +        val w = width.toFloat(); val h = height.toFloat(); val u = min(h / 560f, w / 900f); val mx = w / 2
-+        val race = card.standings?.takeIf { !Smz3Tracker.onSecondScreen }   // one screen: the standings go on the card
-+        val cw = 700 * u; val ch = (330 + 34 * (race?.size?.coerceAtMost(4) ?: 0) - if (race != null) 34 else 0) * u
++        val race = card.standings?.take(Smz3Finish.RACE_ROWS)   // on the card on every layout: a win shows the places too
++        val pitch = if ((race?.size ?: 0) > Smz3Finish.ROWS) 26f else 34f
++        val cw = 700 * u; val ch = (330 + pitch * (race?.size ?: 0) - if (race != null) 34 else 0) * u
 +        val pop = Smz3Finish.backOut((t - Smz3Finish.T_CARD) / 0.45f)
 +        val cy0 = (h - ch) / 2; val cy = cy0 + (1 - pop) * 60 * u
 +        val inA = Smz3Finish.clamp01((t - Smz3Finish.T_CARD) / 0.3f)
@@ -5858,11 +5908,12 @@ index 0000000..f0afc2e
 +            val a = (t - Smz3Finish.T_LAND) / 0.4f
 +            val saved = race != null && card.ladder.isNotEmpty()   // a race's time just went to the ladder
 +            text(c, if (saved) card.ladder else card.name, mx, cy + 180 * u, 20 * u, Smz3Finish.alpha(if (saved) Smz3Finish.BLUE else Smz3Finish.DIM, a))
-+            if (race != null) race.take(4).forEachIndexed { i, s ->   // the standings, a line each
-+                val ry = cy + 214 * u + i * 34 * u; val col = Smz3Finish.alpha(if (s.mine) Smz3Finish.GOLD else Smz3Finish.TEXT, a)
-+                text(c, s.place, x + 60 * u, ry, 22 * u, col, Paint.Align.LEFT)
-+                text(c, s.name, x + 110 * u, ry, 22 * u, col, Paint.Align.LEFT)
-+                text(c, s.value, x + bw - 60 * u, ry, 22 * u, col, Paint.Align.RIGHT)
++            if (race != null) race.forEachIndexed { i, s ->   // the standings, a line each
++                val ry = cy + 214 * u + i * pitch * u; val col = Smz3Finish.alpha(if (s.mine) Smz3Finish.GOLD else Smz3Finish.TEXT, a)
++                val px = (pitch - 12) * u
++                text(c, s.place, x + 60 * u, ry, px, col, Paint.Align.LEFT)
++                text(c, s.name, x + 110 * u, ry, px, col, Paint.Align.LEFT)
++                text(c, s.value, x + bw - 60 * u, ry, px, col, Paint.Align.RIGHT)
 +            }
 +            else text(c, card.ladder, mx, cy + 216 * u, 20 * u, Smz3Finish.alpha(if (card.ladderBlue) Smz3Finish.BLUE else Smz3Finish.DIM, a))
 +        }
@@ -5928,19 +5979,22 @@ index 0000000..f0afc2e
 +        text(c, card.title, w / 2, 34 * u, 34 * u, Smz3Finish.alpha(card.accent, t / 0.4f), Paint.Align.CENTER)
 +        if (card.standings != null) text(c, card.ladder.ifEmpty { card.name }, w / 2, 76 * u, 24 * u, Smz3Finish.alpha(if (card.ladder.isEmpty()) Smz3Finish.DIM else Smz3Finish.BLUE, t / 0.4f), Paint.Align.CENTER)
 +        val lx = 120 * u; val rx = w - 120 * u
-+        for (r in 0 until Smz3Finish.rows(card)) {
-+            val rt = t - Smz3Finish.T_ROWS - r
++        val n = Smz3Finish.rows(card)
++        val pitch = (if (n > Smz3Finish.ROWS) 600f / n else 170f) * u   // eight players fit where a run's four rows go
++        for (r in 0 until n) {
++            val rt = t - Smz3Finish.T_ROWS - r * Smz3Finish.rowGap(card)
 +            if (rt < 0) continue
 +            if (r >= rowsSaid) { rowsSaid = r + 1; if (!Smz3Finish.skipped) Smz3Finish.row() }
 +            val rp = Smz3Finish.easeOut(rt / 0.35f); val grow = Smz3Finish.easeOut(rt / 0.7f)
-+            val y = 120 * u + r * 170 * u + (1 - rp) * 24 * u
++            val y = 120 * u + r * pitch + (1 - rp) * 24 * u
 +            val dim = Smz3Finish.alpha(Smz3Finish.DIM, rp)
 +            val s = card.standings?.getOrNull(r)
 +            if (s != null) {   // a race: the place, the name, the time
 +                val col = Smz3Finish.alpha(if (s.mine) Smz3Finish.GOLD else Smz3Finish.TEXT, rp)
-+                text(c, s.place, lx, y - 4 * u, 56 * u, Smz3Finish.alpha(if (s.mine) Smz3Finish.GOLD else Smz3Finish.DIM, rp))
-+                text(c, s.name, lx + 110 * u, y - 4 * u, 56 * u, col)
-+                text(c, s.value, rx, y - 4 * u, 56 * u, col, Paint.Align.RIGHT)
++                val px = minOf(56 * u, pitch * 0.55f)
++                text(c, s.place, lx, y - 4 * u, px, Smz3Finish.alpha(if (s.mine) Smz3Finish.GOLD else Smz3Finish.DIM, rp))
++                text(c, s.name, lx + 110 * u, y - 4 * u, px, col)
++                text(c, s.value, rx, y - 4 * u, px, col, Paint.Align.RIGHT)
 +                continue
 +            }
 +            when (r) {
@@ -8125,10 +8179,10 @@ index 0000000..0574a4b
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
 new file mode 100644
-index 0000000..cb93805
+index 0000000..277f82d
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1416 @@
+@@ -0,0 +1,1450 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -8213,7 +8267,7 @@ index 0000000..cb93805
 +
 +    private enum class Role { TEXT, DIM, ACCENT }
 +
-+    private var theme = Smz3Theme.ZELDA
++    private var theme = Smz3Theme.app(context)
 +    private var selectedTab = 0
 +    private lateinit var root: LinearLayout
 +    private lateinit var finishPanel: Smz3FinishPanel
@@ -8921,7 +8975,8 @@ index 0000000..cb93805
 +    private lateinit var chatScroll: ScrollView
 +    private lateinit var chatInput: android.widget.EditText
 +    private lateinit var chatNote: TextView
-+    private lateinit var chatToggle: Button
++    private lateinit var chatToggle: TextView
++    private lateinit var chatPause: TextView
 +    private lateinit var muteRow: LinearLayout
 +    private lateinit var phraseBox: LinearLayout
 +    private var phrasesShown: List<String>? = null
@@ -8943,21 +8998,50 @@ index 0000000..cb93805
 +            filters = arrayOf(android.text.InputFilter.LengthFilter(80))
 +            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or android.view.inputmethod.EditorInfo.IME_ACTION_SEND
 +            textSize = 14f
-+            setTextColor(Color.WHITE)
-+            setHintTextColor(Color.GRAY)
++            typeface = Smz3Box.face(context)
++            setTextColor(Smz3Box.TEXT)
++            setHintTextColor(Smz3Box.DIM)
++            background = panel(false)
++            setPadding(dp(10), dp(8), dp(10), dp(8))
 +            setOnEditorActionListener { _, _, _ -> sendChat(); true }
 +        }
 +        val input = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-+        input.addView(chatInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-+        input.addView(overlayButton("SEND") { sendChat() })
-+        chatToggle = overlayButton("") { Smz3RaceState.toggleChat(); said(null) }
++        input.addView(chatInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
++        input.addView(chatButton("SEND") { sendChat() })
++        chatToggle = chatButton("") { Smz3RaceState.toggleChat(); said(null) }
 +        input.addView(chatToggle)
 +        column.addView(input)
++        chatPause = chatButton("ASK TO PAUSE") { Smz3RaceState.askPause?.invoke() }.apply { setTextColor(Smz3Box.GOLD); visibility = View.GONE }
++        column.addView(chatPause, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 +        chatNote = label(12f, Role.ACCENT).apply { visibility = View.GONE }
 +        column.addView(chatNote)
 +        muteRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
 +        column.addView(android.widget.HorizontalScrollView(context).apply { addView(muteRow) })
 +        return column
++    }
++
++    /** The shared menus' row: a dark panel with a blue-grey edge, amber when pressed. */
++    private fun panel(pressed: Boolean) = android.graphics.drawable.GradientDrawable().apply {
++        setColor(if (pressed) Color.rgb(0x24, 0x22, 0x1C) else Color.rgb(0x14, 0x1B, 0x27))
++        setStroke(dp(1), if (pressed) Smz3Box.GOLD else Color.rgb(0x25, 0x32, 0x4A))
++        cornerRadius = dp(3).toFloat()
++    }
++
++    /** The CHAT tab's buttons, in the menus' look instead of the system's. */
++    private fun chatButton(text: String, action: () -> Unit) = TextView(context).apply {
++        this.text = text
++        typeface = Smz3Box.face(context)
++        textSize = 13f
++        maxLines = 1
++        gravity = Gravity.CENTER
++        setTextColor(Smz3Box.TEXT)
++        setPadding(dp(12), dp(9), dp(12), dp(9))
++        background = android.graphics.drawable.StateListDrawable().apply {
++            addState(intArrayOf(android.R.attr.state_pressed), panel(true))
++            addState(intArrayOf(), panel(false))
++        }
++        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) }
++        setOnClickListener { action() }
 +    }
 +
 +    /** A line typed keeps its text when it could not go, with the reason under it. */
@@ -8982,6 +9066,7 @@ index 0000000..cb93805
 +            if (!race.on && selectedTab == CHAT_TAB) select(0)
 +        }
 +        standings.visibility = if (race.on && !race.daily && Smz3Tracker.onSecondScreen) View.VISIBLE else View.GONE
++        chatPause.visibility = if (race.on && !race.daily && race.canPause) View.VISIBLE else View.GONE
 +        if (Smz3Tracker.onSecondScreen) raceTrack.update() else raceTrack.visibility = View.GONE
 +        if (!race.on || race.version == raceVersion) return
 +        raceVersion = race.version
@@ -8990,7 +9075,7 @@ index 0000000..cb93805
 +            phraseBox.removeAllViews()
 +            for (row in race.phrases.chunked(4)) {
 +                val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-+                for (p in row) line.addView(overlayButton(p) { said(Smz3RaceState.say(p)) }.apply { isAllCaps = false; textSize = 12f }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++                for (p in row) line.addView(chatButton(p) { said(Smz3RaceState.say(p)) }.apply { textSize = 12f }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
 +                phraseBox.addView(line)
 +            }
 +        }
@@ -9005,7 +9090,7 @@ index 0000000..cb93805
 +        mutePlayers = key
 +        muteRow.removeAllViews()
 +        for ((pid, name) in others) {
-+            muteRow.addView(overlayButton((if (pid in race.muted) "UNMUTE " else "MUTE ") + name) { race.toggleMute(pid) }.apply { isAllCaps = false; textSize = 12f })
++            muteRow.addView(chatButton((if (pid in race.muted) "UNMUTE " else "MUTE ") + name) { race.toggleMute(pid) }.apply { textSize = 12f })
 +        }
 +    }
 +
@@ -9125,6 +9210,9 @@ index 0000000..cb93805
 +        spinRow("Shortcut row", { if (Smz3Shortcuts.rowShown(context)) "Shown" else "Hidden" }) { Smz3Shortcuts.setRowShown(context, !Smz3Shortcuts.rowShown(context)); shortcutShown = "" }
 +        spinRow("Weapon row", { if (Smz3Shortcuts.weaponRowShown(context)) "Shown" else "Hidden" }) { Smz3Shortcuts.setWeaponRowShown(context, !Smz3Shortcuts.weaponRowShown(context)); shortcutShown = "" }
 +        column.addView(label(12f, Role.DIM).apply { text = "Tap a slot to equip its item on Y, a beam to turn it on or off, or a weapon to pick it (again: back to the beam). Hold one to change it or bind a pad button to it."; setPadding(0, dp(6), 0, 0) })
++        column.addView(label(13f, Role.DIM).apply { text = "ONLINE RACES"; setPadding(0, dp(18), 0, 0) })
++        spinRow("News and chat over the game", { if (Smz3RaceNews.shown(context)) "Shown" else "Hidden" }) { Smz3RaceNews.set(context, !Smz3RaceNews.shown(context)) }
++        column.addView(label(12f, Role.DIM).apply { text = "The rivals' bosses, crystals and chat lines for a few seconds, on every screen layout. The CHAT tab keeps them all."; setPadding(0, dp(6), 0, 0) })
 +        column.addView(label(13f, Role.DIM).apply { text = "DAILY CHALLENGE  (the strip over the tabs)"; setPadding(0, dp(18), 0, 0) })
 +        val daily = com.swordfish.lemuroid.app.mobile.feature.runs.DailyChallenge
 +        daily.SHOW_TITLES.forEachIndexed { i, title ->
@@ -10246,16 +10334,17 @@ index 0000000..bb1becb
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Theme.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Theme.kt
 new file mode 100644
-index 0000000..378f91a
+index 0000000..f2da9c3
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Theme.kt
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,73 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.graphics.Color
 +import android.graphics.Typeface
 +
-+/** Look of the bottom screen. It follows the game being played: Zelda parchment-and-gold, Super Metroid visor. */
++/** Look of the bottom screen. It follows the game being played: Zelda parchment-and-gold, Super Metroid visor; the menus'
++ * look until a game is loaded. */
 +internal class Smz3Theme(
 +    val background: Int,
 +    val panel: Int,
@@ -10298,6 +10387,23 @@ index 0000000..378f91a
 +            title = "ZEBES",
 +        )
 +
++        private var app: Smz3Theme? = null
++
++        /** Before a game is loaded (a race's countdown, a file not yet picked): the menus' own look and font. */
++        fun app(context: android.content.Context): Smz3Theme = app ?: Smz3Theme(
++            background = Color.parseColor("#0A0E15"),
++            panel = Color.parseColor("#141B27"),
++            accent = Smz3Box.GOLD,
++            text = Smz3Box.TEXT,
++            dim = Smz3Box.DIM,
++            bar = Smz3Box.GOLD,
++            tabSelected = Color.parseColor("#1C2536"),
++            pending = Smz3Box.GOLD,
++            done = Color.parseColor("#7FD88F"),
++            typeface = Smz3Box.face(context),
++            title = "SMZ3",
++        ).also { app = it }
++
 +        fun forGame(game: Int, fallback: Smz3Theme) = when (game) {
 +            1 -> ZELDA
 +            2 -> METROID
@@ -10307,10 +10413,10 @@ index 0000000..378f91a
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
 new file mode 100644
-index 0000000..e846e80
+index 0000000..525eb68
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,502 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -10671,7 +10777,8 @@ index 0000000..e846e80
 +                    recentItems = recentItems.toList(),
 +                    bossMask = if (started) Smz3Bosses.metroidMask(wram, sram, s[0]) else 0,
 +                    crystalMask = if (started) Smz3Bosses.crystalMask(wram, sram, s[0]) else 0,
-+                    elapsedMs = if (started) baseMs + pendingPlayTime else 0,
++                    // a race shows the server's race time: the play time stops while a vote or the start holds the game
++                    elapsedMs = if (started) Smz3RaceState.raceMs() ?: (baseMs + pendingPlayTime) else 0,
 +                    cleared = cleared,
 +                    inventory = inventoryCache.copyOf(),
 +                    inLogic = if (help.mode == "all" && help.reachable) inLogic else null,   // which checks are in logic is a help too
@@ -13499,10 +13606,10 @@ index c3c69c7..13cb599 100644
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
 new file mode 100644
-index 0000000..1021374
+index 0000000..a8c4787
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,242 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -13572,6 +13679,26 @@ index 0000000..1021374
 +    }
 +
 +    fun forgetPaused(context: Context) { File(File(context.filesDir, "runs"), "race.paused").delete(); stateFile(context).delete() }
++
++    /** A race running in the game on this device, kept until the game closes on purpose: after a crash or a force stop
++     * the menu offers it again ("Back to the race"), with the race's own autosave beside it (never a state slot). */
++    class Live(val code: String)
++
++    private fun liveFile(context: Context) = File(File(context.filesDir, "runs"), "race.live")
++    fun autoFile(context: Context) = File(File(context.filesDir, "runs"), "slot$SLOT.raceauto")
++
++    fun live(context: Context): Live? = runCatching { val l = liveFile(context).readLines(); Live(l[0]) }.getOrNull()?.takeIf { it.code.isNotEmpty() }
++
++    fun keepLive(context: Context, code: String) {
++        runCatching { File(File(context.filesDir, "runs").apply { mkdirs() }, "race.live").writeText("$code\n") }
++    }
++
++    /** The autosave, written beside and moved in place so a crash while writing keeps the last one whole. */
++    fun keepAuto(context: Context, state: ByteArray) {
++        runCatching { val f = autoFile(context); val tmp = File(f.path + ".tmp"); tmp.writeBytes(state); if (!tmp.renameTo(f)) tmp.delete() }
++    }
++
++    fun forgetLive(context: Context) { liveFile(context).delete(); autoFile(context).delete() }
 +
 +    /** The menu picks the paused race again: its token goes to the game's process like a joined room's. */
 +    fun resumePaused(context: Context, p: Paused) {
@@ -13727,10 +13854,10 @@ index 0000000..1021374
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
 new file mode 100644
-index 0000000..808201b
+index 0000000..e1926ed
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
-@@ -0,0 +1,624 @@
+@@ -0,0 +1,735 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -13819,6 +13946,32 @@ index 0000000..808201b
 +    fun toggleMute(pid: String) { if (!muted.remove(pid)) muted += pid; version++ }
 +
 +    fun toggleChat() { chatOff = !chatOff; version++ }
++
++    /** A pause can be asked now (the CHAT tab shows its button); [askPause] opens the picker over the game. */
++    @Volatile var canPause = false
++    var askPause: (() -> Unit)? = null
++
++    // The race clock as the server counts it: from the start without the pauses, frozen in a pause's 20 s lead.
++    @Volatile var clockOn = false
++    @Volatile var clockFrom = 0L
++    @Volatile var clockGo = 0L
++    @Volatile var clockOffset = 0L
++    @Volatile var clockStop = -1L
++
++    /** The race time (ms), or null when this device cannot tell it (the tracker shows the play time then). */
++    fun raceMs(): Long? {
++        if (!clockOn) return null
++        if (clockStop >= 0) return clockStop
++        return maxOf(0L, maxOf(System.currentTimeMillis() + clockOffset, clockGo) - clockFrom)
++    }
++}
++
++/** Options (the tracker's CONFIG tab): the rivals' news and chat over the game in a race; on by default. */
++object Smz3RaceNews {
++    private var on: Boolean? = null
++    private fun prefs(context: android.content.Context) = context.getSharedPreferences("smz3_race_news", android.content.Context.MODE_PRIVATE)
++    fun shown(context: android.content.Context): Boolean = on ?: prefs(context).getBoolean("on", true).also { on = it }
++    fun set(context: android.content.Context, value: Boolean) { on = value; prefs(context).edit().putBoolean("on", value).apply() }
 +}
 +
 +/**
@@ -13831,7 +13984,12 @@ index 0000000..808201b
 + */
 +class Smz3RaceOverlay(private val activity: Activity, private val onLeave: () -> Unit) {
 +    companion object {
-+        private val PAUSE_HOURS = intArrayOf(1, 3, 8, 24, 48, 72, 168)
++        /** The pause lengths the picker steps through, per unit: minutes, hours, days (race.js takes 1 minute to 7 days). */
++        private val PAUSE_UNITS = listOf(
++            Triple("minute", 60_000L, intArrayOf(1, 2, 3, 5, 10, 15, 20, 30, 45)),
++            Triple("hour", 3_600_000L, intArrayOf(1, 2, 3, 4, 5, 6, 8, 10, 12, 18)),
++            Triple("day", 86_400_000L, intArrayOf(1, 2, 3, 4, 5, 6, 7)),
++        )
 +        /** This process already kept the paused game: a remade activity (a turn of the screen) only shows the card again. */
 +        private var keptHere = false
 +
@@ -13854,6 +14012,7 @@ index 0000000..808201b
 +    private var endAt = 0L
 +    private var resumeAt = 0L
 +    private var pauses = 0
++    private var pausedMs = -1L     // the pauses' time so far; -1 from a server that does not send it
 +    private var voteBy = ""
 +    private var voteAt = 0L
 +    private var voteYes = JSONArray()
@@ -13896,6 +14055,13 @@ index 0000000..808201b
 +    private var quietSince = 0L                 // when the wait for the server's first answer (re)started
 +    private var noSent = 0L                     // the vote this player took back or changed to no
 +    private var waitShown = ""                  // what the wait box shows, so it is made again when that changes
++    // Back after a crash: the race's own autosave (never a state slot) loads once the core runs, the game held till then.
++    private var rejoin: RaceClient.Live? = null
++    private var autoPending = false
++    @Volatile private var autoLoading = false
++    private var nextAuto = 0L
++    private var liveKept = false
++    private var wasVoting = false
 +    private val tick = object : Runnable {
 +        override fun run() {   // each count and the start on their own moment, not the next 200 ms step: every system shows them together
 +            update()
@@ -13917,6 +14083,11 @@ index 0000000..808201b
 +        kept = keptHere && paused != null
 +        back = paused != null && !kept
 +        if (kept) { resumeAt = paused!!.resumeAt; main.post { showPausedCard() } }
++        rejoin = if (paused == null) RaceClient.live(activity) else null
++        autoPending = rejoin != null && RaceClient.autoFile(activity).exists()
++        Smz3RaceState.clockOn = false; Smz3RaceState.clockStop = -1L
++        Smz3RaceState.canPause = false
++        Smz3RaceState.askPause = { main.post { if (on && canPause() && !kept && box?.isShowing != true) { if (!Smz3Tracker.onSecondScreen) Smz3ScreenMode.trackerOpen.value = false; showPicker() } } }
 +        RunStore.load(activity, RaceClient.SLOT)?.settings?.let { s ->
 +            val j = runCatching { JSONObject(s) }.getOrDefault(JSONObject())
 +            val z3 = j.optJSONObject("z3")
@@ -13938,10 +14109,18 @@ index 0000000..808201b
 +        say = label(Gravity.BOTTOM or Gravity.END, Color.rgb(0xE8, 0xEC, 0xF2), pad * 12)
 +        endsIn = label(Gravity.TOP or Gravity.CENTER_HORIZONTAL, Color.rgb(0xF2, 0xA3, 0x3A), pad)
 +        goalLine = label(Gravity.TOP or Gravity.START, Color.rgb(0xE8, 0xEC, 0xF2), pad).apply { textSize = 12f }
-+        // until the start the game gets no input: the countdown covers it and takes every button and touch
-+        holdText = TextView(activity).apply { gravity = Gravity.CENTER; typeface = face; setTextColor(Smz3Box.TEXT); textSize = 28f; text = if (back) "Back in the race ..." else "Waiting for the race ..." }
++        // until the start the game gets no input: the countdown covers it and takes every button and touch; its text sits
++        // on a panel like the other race boxes, as the game's first frame shows behind it
++        holdText = TextView(activity).apply {
++            gravity = Gravity.CENTER; typeface = face; setTextColor(Smz3Box.TEXT); textSize = 28f; text = if (back || rejoin != null) "Back in the race ..." else "Waiting for the race ..."
++            setPadding(pad * 4, pad * 2, pad * 4, pad * 2)
++            background = android.graphics.drawable.GradientDrawable().apply { setColor(Color.argb(235, 10, 14, 21)); setStroke(pad / 4, Color.rgb(0x25, 0x32, 0x4A)); cornerRadius = pad / 2f }
++        }
++        val holdRoot = FrameLayout(activity).apply {
++            addView(holdText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { setMargins(pad * 2, pad * 2, pad * 2, pad * 2) })
++        }
 +        hold = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen).apply {
-+            setContentView(holdText!!)
++            setContentView(holdRoot)
 +            setCancelable(false)
 +            setOnKeyListener { _, k, e ->   // every key stops here; B or back asks to leave
 +                val out = k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_BUTTON_B || k == KeyEvent.KEYCODE_ESCAPE
@@ -13962,6 +14141,10 @@ index 0000000..808201b
 +        if (!on || !closing) return
 +        on = false
 +        Smz3RaceState.on = false
++        Smz3RaceState.clockOn = false
++        Smz3RaceState.canPause = false
++        Smz3RaceState.askPause = null
++        RaceClient.forgetLive(activity)   // closed on purpose: no way back to it from the menu
 +        setHeld(false)
 +        // back from a pause and gone again counts as abandoning; a game paused here only closes
 +        val leaving = (state == "running" && myTime() < 0 && !kept) || (state == "paused" && back)
@@ -14057,6 +14240,7 @@ index 0000000..808201b
 +        startAt = room.optLong("startAt", 0L)
 +        goAt = room.optLong("goAt", startAt); endAt = room.optLong("endAt", 0L)
 +        resumeAt = room.optLong("resumeAt", 0L); pauses = room.optInt("pauses")
++        pausedMs = if (room.has("pausedMs")) room.optLong("pausedMs") else -1L
 +        val vote = room.optJSONObject("vote")
 +        voteBy = vote?.optString("by") ?: ""; voteAt = vote?.optLong("resumeAt") ?: 0L; voteYes = vote?.optJSONArray("yes") ?: JSONArray()
 +        players = room.optJSONArray("players") ?: players
@@ -14088,11 +14272,11 @@ index 0000000..808201b
 +            if (!primed) continue
 +            val mine = you.isNotEmpty() && line.pid == you
 +            when (line.kind) {
-+                "chat" -> if (!mine && Smz3RaceState.shown(line) && !Smz3Tracker.onSecondScreen) {   // two screens: it goes to the CHAT tab
++                "chat" -> if (!mine && Smz3RaceState.shown(line) && Smz3RaceNews.shown(activity)) {
 +                    say?.text = "${line.name}: ${line.text}"; say?.alpha = 1f; say?.visibility = View.VISIBLE; sayAt = System.currentTimeMillis()
 +                }
-+                "event" -> if (!mine) showNews("${line.name} ${line.text}")
-+                else -> if (!mine) showNews(line.text)
++                "event" -> if (!mine && Smz3RaceNews.shown(activity)) showNews("${line.name} ${line.text}")
++                else -> if (!mine && Smz3RaceNews.shown(activity)) showNews(line.text)
 +            }
 +        }
 +    }
@@ -14130,6 +14314,40 @@ index 0000000..808201b
 +            }.start()
 +        }
 +        if (back && (state == "finished" || state == "cancelled" || (state == "running" && goIn <= 0))) { back = false; RaceClient.forgetPaused(activity) }
++        // back after a crash: the autosave of this race loads once, before the game moves
++        if (autoPending && primed && Smz3Rewind.view != null && Smz3Tracker.latest.value != null) {
++            autoPending = false
++            val view = Smz3Rewind.view!!
++            if (state == "running" && code == rejoin?.code && myTime() < 0) {
++                autoLoading = true
++                setHeld(true)
++                val bytes = runCatching { RaceClient.autoFile(activity).readBytes() }.getOrNull()
++                Thread {
++                    if (bytes != null && view.unserializeState(bytes)) Smz3Tracker.stateLoaded = 3
++                    autoLoading = false
++                }.start()
++            }
++        }
++        // while it runs here, the menu can bring this race back after a crash, from its autosave (every 45 s, and at a vote)
++        if (state == "running" && myTime() < 0 && !kept && !back) {
++            if (!liveKept && code.isNotEmpty()) { liveKept = true; RaceClient.keepLive(activity, code) }
++            val voteNow = voteBy.isNotEmpty()
++            if (voteNow && !wasVoting) nextAuto = 0L
++            wasVoting = voteNow
++            val view = Smz3Rewind.view
++            if (goIn <= 0 && now >= nextAuto && !autoPending && !autoLoading && view != null && !Smz3Rewind.isOpen && Smz3Tracker.latest.value?.started == true) {
++                nextAuto = now + 45_000
++                Thread { runCatching { view.serializeState() }.getOrNull()?.let { RaceClient.keepAuto(activity, it) } }.start()
++            }
++        } else if (liveKept && (myTime() >= 0 || state == "finished" || state == "cancelled")) { liveKept = false; RaceClient.forgetLive(activity) }
++        // the race clock the tracker shows; only the server's pause total makes it right after a pause
++        val race = Smz3RaceState
++        if (state == "running" && startAt > 0 && (pausedMs >= 0 || pauses == 0)) {
++            race.clockFrom = startAt + maxOf(0L, pausedMs); race.clockGo = goAt; race.clockOffset = offset
++            race.clockStop = myTime(); race.clockOn = true
++        } else if (race.clockOn && race.clockStop < 0 && state.isNotEmpty() && state != "running") race.clockStop = myTime().takeIf { it >= 0 } ?: race.raceMs() ?: 0L
++        val askable = canPause() && !kept && !back && card?.isShowing != true
++        if (askable != race.canPause) { race.canPause = askable; race.version++ }
 +        // the room was paused while playing here: keep the game's state, then the card sends this player to the menu
 +        if (state == "paused" && !back && !kept) {
 +            kept = true
@@ -14175,7 +14393,7 @@ index 0000000..808201b
 +        }
 +        // until the first poll says where the countdown is, the core stands still too (Smz3Rewind.attach held it at once)
 +        val unknown = !primed && !Smz3RaceState.started
-+        setHeld(on && (unknown || back || kept || voting || waiting))
++        setHeld(on && (unknown || back || kept || voting || waiting || autoPending || autoLoading))
 +        if (voteOpen() && card?.isShowing != true && boxKind != "vote") showVote()
 +        else if (voting && !voteOpen() && boxKind != "pick" && (boxKind != "wait" || waitShown != waitKey())) showWait()
 +        else if (!voting && (boxKind == "vote" || boxKind == "wait")) { box?.dismiss(); boxKind = "" }
@@ -14225,36 +14443,56 @@ index 0000000..808201b
 +
 +    private fun place(p: JSONObject) = p.optInt("place").takeIf { it > 0 }?.toString() ?: ""
 +
++    /** A finisher's time; for the rest what became of them, with how far they got. */
 +    private fun timeOf(p: JSONObject): String {
-+        if (p.isNull("timeMs") || !p.has("timeMs")) return if (p.optBoolean("left")) "Left" else if (p.optInt("place") == 1) "Won" else if (state == "running") "racing" else "-"
++        if (p.isNull("timeMs") || !p.has("timeMs")) {
++            val pc = p.optInt("progress").takeIf { it > 0 }?.let { "$it%" }
++            return if (p.optBoolean("left")) "Left" + (pc?.let { " $it" } ?: "") else if (p.optInt("place") == 1) "Won" else pc ?: if (state == "running") "racing" else "-"
++        }
 +        return clock(p.optLong("timeMs"))
 +    }
 +
 +    private fun ordinal(n: Int) = n.toString() + if (n % 100 / 10 == 1) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
 +
-+    private fun sorted() = (0 until players.length()).map { players.getJSONObject(it) }.sortedBy { if (it.optInt("place") > 0) it.optInt("place") else 99 }
++    private fun sorted() = (0 until players.length()).map { players.getJSONObject(it) }
++        .sortedWith(compareBy<JSONObject> { if (it.optInt("place") > 0) it.optInt("place") else 99 }.thenBy { it.optBoolean("left") }.thenByDescending { it.optInt("progress") })
 +
 +    private fun table(): String = sorted().joinToString("\n") { p -> listOf(place(p), p.optString("name"), timeOf(p)).filter { it.isNotEmpty() }.joinToString("   ") }
 +
-+    /** The resume time, from an hour to a week from now; the others vote on it. Left and Right (or the row) change it. */
++    /** The resume time, from a minute to a week from now; the others vote on it. Left and Right (or the rows) change the
++     * length, the unit row goes through minutes, hours and days. */
 +    private fun showPicker() {
-+        var i = 1
-+        fun line() = PAUSE_HOURS[i].let { h -> "In " + (if (h < 24) "$h hour${if (h > 1) "s" else ""}" else "${h / 24} day${if (h > 24) "s" else ""}") + ", ${whenAt(serverNow() + h * 3_600_000L)}" }
++        var unit = 1
++        var i = 2
++        fun length() = PAUSE_UNITS[unit].let { (name, ms, steps) -> Pair("${steps[i]} $name${if (steps[i] > 1) "s" else ""}", steps[i] * ms) }
++        // a few seconds over: race.js wants at least a minute from its own clock when the ask arrives
++        fun resumeAt() = serverNow() + minOf(length().second + 5_000L, 7 * 86_400_000L - 60_000L)
++        fun line() = "In ${length().first}, ${whenAt(resumeAt())}"
 +        val cancel = { boxKind = "" }
 +        boxKind = "pick"
 +        val b = Smz3Box(activity)
-+        fun move(d: Int) { i = (i + d + PAUSE_HOURS.size) % PAUSE_HOURS.size; b.message = line() }
++        fun move(d: Int) { i = (i + d).coerceIn(0, PAUSE_UNITS[unit].third.size - 1); b.message = line() }
++        fun nextUnit() {
++            unit = (unit + 1) % PAUSE_UNITS.size
++            i = if (unit == 0) 5 else 0   // 15 minutes, 1 hour, 1 day
++            b.options = pickRows(PAUSE_UNITS[unit].first + "s", ::move, ::nextUnit, cancel, ::resumeAt)
++            b.message = line()
++        }
 +        box = b.apply {
 +            title = "Pause until"; message = line()
-+            options = listOf(
-+                Smz3Box.Option("Ask the others") { RaceClient.send("pause", JSONObject().put("resumeAt", serverNow() + PAUSE_HOURS[i] * 3_600_000L), true); Smz3Finish.cue(6); boxKind = "" },
-+                Smz3Box.Option("Later", keep = true) { move(1) },
-+                Smz3Box.Option("Cancel") { cancel() },
-+            )
++            options = pickRows(PAUSE_UNITS[unit].first + "s", ::move, ::nextUnit, cancel, ::resumeAt)
 +            step = { move(it) }
 +            back = cancel; backLabel = "Cancel"
 +        }.show()
 +    }
++
++    private fun pickRows(unit: String, move: (Int) -> Unit, nextUnit: () -> Unit, cancel: () -> Unit, resumeAt: () -> Long) = listOf(
++        Smz3Box.Option("Ask the others") { RaceClient.send("pause", JSONObject().put("resumeAt", resumeAt()), true); Smz3Finish.cue(6); boxKind = "" },
++        Smz3Box.Option("Longer", keep = true) { move(1) },
++        Smz3Box.Option("Shorter", keep = true) { move(-1) },
++        Smz3Box.Option("Minutes, hours or days", unit, keep = true) { nextUnit() },
++        Smz3Box.Option("Cancel") { cancel() },
++    )
 +
 +    private fun showVote() {
 +        box?.dismiss()
@@ -14321,7 +14559,7 @@ index 0000000..808201b
 +        val title = if (cancelled) "RACE CANCELLED" else if (first()) "VICTORY" else if (draw) "DRAW" else mine?.optInt("place")?.takeIf { it > 0 }?.let { "${ordinal(it).uppercase()} PLACE" } ?: "DEFEAT"
 +        val win = title == "VICTORY"
 +        val head = if (cancelled && endWhy.isNotEmpty()) endWhy else when (format) { "sprint" -> "Sprint"; "half" -> "Half"; "draft" -> "Online draft"; else -> "Full game" } +
-+            if (running) ": the race goes on" else if (pauses > 0) ", paused" else ""
++            if (running) ": the race goes on" else if (pauses > 0) ", $pauses pause${if (pauses > 1) "s" else ""}" else ""
 +        val winner = sorted().firstOrNull { it.optInt("place") == 1 }
 +        val big = when {
 +            myTime() >= 0 -> null
