@@ -19,8 +19,6 @@ const path = require('path');
 const crypto = require('crypto');
 
 const CODE_MS = 10 * 60 * 1000;
-// A wrong link code cannot say which code it was aimed at, so it counts against every live one.
-const CODE_TRIES = 5;
 // Wrong link (or recovery) codes the whole server takes in a clock hour; past it every redemption gets 429 until the hour ends.
 const FAILS_PER_HOUR = 200;
 const HASHES_PER_RUN = 64;
@@ -47,7 +45,7 @@ module.exports = function players(ctx) {
   const { DIR, send, readJson, onlyKeys, limited, validInstall } = ctx;
   const clock = ctx.now || Date.now;
   const FILE = path.join(DIR, 'players.json');
-  // of[install] = player; codes[code] = {player, exp, tries}; hashes[player][run][hash] = {at, playMs?, proof?}
+  // of[install] = player; codes[code] = {player, exp}; hashes[player][run][hash] = {at, playMs?, proof?}
   // holds[player][run] = {install, at}; recovery[player] = code; recovered[code] = player
   let db = { of: {}, codes: {}, hashes: {}, holds: {}, recovery: {}, recovered: {} };
   try { db = Object.assign(db, JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch (e) {}
@@ -88,10 +86,9 @@ module.exports = function players(ctx) {
     for (const [c, v] of Object.entries(db.codes)) if (sameCode(c, code) && v.exp >= now) found = [c, v];
     return found;
   }
+  // A wrong code can't be pinned on one code, so guessing is held back by the global cap, the per-block limit and the expiry.
   function wrongLink() {
     fails.link.n++;
-    for (const [c, v] of Object.entries(db.codes)) if ((v.tries = (v.tries || 0) + 1) >= CODE_TRIES) delete db.codes[c];
-    save();
   }
   // Every install in player goes to player; the player's own first install, when it leaves, starts a new player of its own.
   function join(install, player) {
@@ -114,7 +111,7 @@ module.exports = function players(ctx) {
         if (!onlyKeys(b, ['install']) || !validInstall(b.install)) return send(res, 400, { error: 'bad request' });
         let code;
         do code = String(crypto.randomInt(0, 1e6)).padStart(6, '0'); while (Object.hasOwn(db.codes, code));
-        db.codes[code] = { player: of(b.install), exp: now + CODE_MS, tries: 0 };
+        db.codes[code] = { player: of(b.install), exp: now + CODE_MS };
         save();
         send(res, 200, { code, expiresAt: now + CODE_MS });
       });

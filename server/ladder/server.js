@@ -115,13 +115,7 @@ function onlyKeys(b, keys) {
 }
 
 // Who a limit counts: an IPv4 address, or an IPv6 /64 (one home or one host gets a whole /64 to pick from).
-function clientKey(ip) {
-  const a = String(ip || '').replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '').split('%')[0];
-  if (!a.includes(':')) return a;
-  const [head, tail] = a.split('::'), h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
-  const groups = tail === undefined ? h : h.concat(Array(Math.max(0, 8 - h.length - t.length)).fill('0'), t);
-  return groups.slice(0, 4).map(g => (parseInt(g, 16) || 0).toString(16)).join(':');
-}
+const clientKey = limits.net;
 
 const hits = new Map();
 function limited(bucket, ip, max) {
