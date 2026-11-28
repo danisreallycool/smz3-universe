@@ -333,7 +333,7 @@ new file mode 100644
 index 0000000..a773caa
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt
-@@ -0,0 +1,526 @@
+@@ -0,0 +1,533 @@
 +package com.swordfish.lemuroid.app.mobile.feature.game
 +
 +import android.content.Context
@@ -696,11 +696,18 @@ index 0000000..a773caa
 +@Composable
 +private fun SidePanelRight(s: Smz3Snapshot, modifier: Modifier) {
 +    Column(modifier.background(PANEL).padding(12.dp)) {
-+        Text("Crystals", color = DIM, fontSize = 12.sp)
-+        Marks((1..7).map { "$it" }, s.crystalMask)
-+        Spacer(Modifier.height(8.dp))
-+        Text("Bosses", color = DIM, fontSize = 12.sp)
-+        Marks(listOf("K", "P", "D", "R"), s.bossMask)   // bit 0 Kraid, 1 Phantoon, 2 Draygon, 3 Ridley
++        if (!Smz3Tracker.smAlone) {
++            Text("Crystals", color = DIM, fontSize = 12.sp)
++            Marks((1..7).map { "$it" }, s.crystalMask)
++            Spacer(Modifier.height(8.dp))
++        }
++        if (Smz3Tracker.z3Alone) {   // A Link to the Past alone: the boss mask holds the pendants, bit 0 green, 1 blue, 2 red
++            Text("Pendants", color = DIM, fontSize = 12.sp)
++            Marks(listOf("G", "B", "R"), s.bossMask)
++        } else {
++            Text("Bosses", color = DIM, fontSize = 12.sp)
++            Marks(listOf("K", "P", "D", "R"), s.bossMask)   // bit 0 Kraid, 1 Phantoon, 2 Draygon, 3 Ridley
++        }
 +        if (s.recentItems.isNotEmpty()) {
 +            Spacer(Modifier.height(10.dp))
 +            Text("Last items", color = DIM, fontSize = 12.sp)
