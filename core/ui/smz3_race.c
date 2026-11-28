@@ -1,6 +1,7 @@
 #include "smz3_race.h"
 #include "smz3_state.h"
 #include "smz3_rom.h"
+#include "smz3_utf8.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,7 +71,9 @@ static int str(const char *v, char *out, size_t cap)
         out[n++] = c;
     }
     out[n] = 0;
-    return *v && *v != '"' ? -1 : 0;
+    int cut = *v && *v != '"';
+    smz_utf8_trim(out);
+    return cut ? -1 : 0;
 }
 
 static int64_t num(const char *v, int64_t def)

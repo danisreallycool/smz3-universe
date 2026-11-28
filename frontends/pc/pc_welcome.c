@@ -7,6 +7,7 @@
 #include "pc_welcome.h"
 #include "smz3_md5.h"
 #include "smz3_romsetup.h"
+#include "smz3_utf8.h"
 
 enum { EMPTY, VALID, WRONG };
 typedef struct { int state; char name[128], md5[33], msg[96]; Uint32 since; } Card;
@@ -296,8 +297,8 @@ void welcome_draw(float k, float ox, float oy)
                 for (int p = 0; p < 9; p++) rect(k, ox, oy, cx - 0.5f * s + p * 1.3f * s, cy + 5 * s - p * 1.3f * s, 2.6f * s, 2.6f * s, c);
             } else text(k, ox, oy, cx, cy - 7 * s, 15 * s, rgba(0xE0, 0x5A, 0x4F, pop), 1, "!");
             rect(k, ox, oy, x + 8, yy + h - 28, w - 16, 1, rgba(accent.r, accent.g, accent.b, pop * 0.4f));
-            char nm[40];
-            snprintf(nm, sizeof nm, "%.26s", card[i].name);
+            char nm[108];
+            snprintf(nm, sizeof nm, "%.*s", (int)smz_utf8_prefix(card[i].name, 26), card[i].name);
             text(k, ox, oy, x + 8, yy + h - 25, 8, rgba(0xE8, 0xEC, 0xF2, pop), 0, nm);
             text(k, ox, oy, x + 8, yy + h - 14, 7, rgba(accent.r, accent.g, accent.b, pop), 0, s_ == VALID ? "Checksum matches, saved" : card[i].msg);
         }

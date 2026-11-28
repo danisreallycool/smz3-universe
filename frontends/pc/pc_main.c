@@ -77,6 +77,7 @@ static int web_poll_event(SDL_Event *e)
 #include "smz3_text.h"
 #include "smz3_tracker.h"
 #include "smz3_ui_gen.h"
+#include "smz3_utf8.h"
 
 static SmzUi ui;
 static SDL_Window *win;
@@ -1686,7 +1687,7 @@ static int race_chat_key(SDL_Keycode k)
     int np;
     const char *const *ph = chat_phrases(&np);
     if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { race_say(n ? rg.typed : ph[rg.phrase % np]); rg.typed[0] = 0; }
-    else if (k == SDLK_BACKSPACE) { if (n) rg.typed[n - 1] = 0; }
+    else if (k == SDLK_BACKSPACE) { if (n) rg.typed[smz_utf8_back(rg.typed, n - 1)] = 0; }
     else if (k == SDLK_F2) chat_mute_picked();
     else if (k == SDLK_F3) { rg.chat_off = !rg.chat_off; sfx_play(SFX_SELECT); }
     else if (k == SDLK_UP || k == SDLK_DOWN) chat_pick(k == SDLK_UP);
@@ -1710,7 +1711,15 @@ static int race_chat_pad(int b)
 static void race_typed(const char *text)
 {
     size_t n = strlen(rg.typed);
-    for (; *text && n + 1 < sizeof rg.typed - 4; text++) if ((unsigned char)*text >= 0x20 && (unsigned char)*text < 0x7F) rg.typed[n++] = *text;   /* the font has ASCII */
+    while (*text) {
+        const char *at = text;
+        unsigned cp = smz_utf8_next(&text);
+        size_t k = (size_t)(text - at);
+        if (!((cp >= 0x20 && cp < 0x7F) || (cp >= 0xA1 && cp <= 0xFF))) continue;   /* what the font has: ASCII and Latin-1 */
+        if (n + k + 1 >= sizeof rg.typed - 4) break;
+        memcpy(rg.typed + n, at, k);
+        n += k;
+    }
     rg.typed[n] = 0;
 }
 
@@ -1925,11 +1934,12 @@ static void race_box(float gx, float gw, int wh, const char *title, const char *
 static float fit_text(char *out, size_t cap, const char *s, float px, float maxw)
 {
     snprintf(out, cap, "%s", s);
+    smz_utf8_trim(out);
     float tw = gfx_text_width(px, out);
     if (tw <= maxw || maxw <= 0) return px;
     px = fmaxf(px * 0.7f, px * maxw / tw);
     for (size_t n = strlen(out); n > 0 && gfx_text_width(px, out) > maxw; ) {
-        n--;
+        n = smz_utf8_back(s, n - 1);
         if (n + 4 <= cap) memcpy(out + n, "...", 4); else out[n] = 0;
     }
     return px;
@@ -3668,11 +3678,15 @@ static void window_main(int start_slot)
             while (*p && nl < 6) {
                 int len = 0, cut = 0;
                 char buf[100];
-                while (p[len] && len < 99) {
-                    snprintf(buf, sizeof buf, "%.*s", len + 1, p);
+                while (p[len]) {
+                    const char *q = p + len;
+                    smz_utf8_next(&q);
+                    int next = (int)(q - p);
+                    if (next > 99) break;
+                    snprintf(buf, sizeof buf, "%.*s", next, p);
                     if (gfx_text_width(px, buf) > bw - 20 * k) break;
                     if (p[len] == ' ') cut = len;
-                    len++;
+                    len = next;
                 }
                 if (p[len] && cut) len = cut;
                 snprintf(lines[nl++], sizeof lines[0], "%.*s", len, p);

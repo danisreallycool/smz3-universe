@@ -8,6 +8,7 @@
 #include "smz3_goal.h"
 #include "smz3_run.h"
 #include "smz3_sm.h"
+#include "smz3_utf8.h"
 
 #define ROW_H 20
 #define LIST_Y 44
@@ -24,6 +25,7 @@ static void put(SmzUi *u, int kind, int x, int y, int w, int h, int color, int a
     UiCmd *c = &u->cmd[u->cmd_count++];
     c->kind = kind; c->x = x; c->y = y; c->w = w; c->h = h; c->color = color; c->align = align;
     snprintf(c->text, sizeof c->text, "%s", text ? text : "");
+    smz_utf8_trim(c->text);
 }
 static void hit(SmzUi *u, int kind, int idx, int x, int y, int w, int h)
 {
@@ -1030,6 +1032,7 @@ void ui_ladder_add(SmzUi *u, int tab, const char *name, const char *country, int
     if (tab < 0 || tab > 2 || u->ladder[tab].n >= UI_LADDER_ROWS) return;
     int i = u->ladder[tab].n++;
     snprintf(u->ladder[tab].row[i].name, sizeof u->ladder[tab].row[i].name, "%s", name ? name : "");
+    smz_utf8_trim(u->ladder[tab].row[i].name);
     snprintf(u->ladder[tab].row[i].cc, sizeof u->ladder[tab].row[i].cc, "%s", country ? country : "");
     u->ladder[tab].row[i].ms = ms;
 }
@@ -1044,6 +1047,7 @@ static int json_text(const char *from, const char *to, const char *key, char *ou
     size_t n = 0;
     while (*p && *p != '"' && n + 1 < cap) { if (*p == '\\' && p[1]) p++; out[n++] = *p++; }
     out[n] = 0;
+    smz_utf8_trim(out);
     return 1;
 }
 
@@ -1103,6 +1107,7 @@ static void world_prev_load(SmzUi *u, const char *prev)
             if (bar1 && bar2) {
                 *bar1 = *bar2 = 0;
                 snprintf(g->top[g->nt].name, sizeof g->top[0].name, "%s", e);
+                smz_utf8_trim(g->top[g->nt].name);
                 snprintf(g->top[g->nt].cc, sizeof g->top[0].cc, "%s", bar1 + 1);
                 g->top[g->nt++].n = atoll(bar2 + 1);
             }
@@ -2092,9 +2097,10 @@ static void slot_rich(SmzUi *u, int i, int y, int w)
         }
     }
     if (t->online) {
-        char who[24];
+        char who[52];
         int wc = t->online == 2 ? C_ACCENT : t->online == 3 ? C_GREEN : C_CYAN, fx = 8 + w - 8 - (u->flags ? 12 : 14);
-        snprintf(who, sizeof who, "%.12s", u->player[0] ? u->player : "Online");
+        const char *pl = u->player[0] ? u->player : "Online";
+        snprintf(who, sizeof who, "%.*s", (int)smz_utf8_prefix(pl, 12), pl);
         flag(u, fx, y + 15, wc, u->country);
         text(u, u->country[0] ? fx - 4 : 8 + w - 8, y + 14, wc, 2, who);
     }
@@ -2142,9 +2148,9 @@ static int wrap(SmzUi *u, int x, int y, int color, int n, int line_h, int max_li
     if (n > 63) n = 63;
     for (int l = 0; *t && l < max_lines; l++, y += line_h) {
         int len = (int)strlen(t);
-        if (len > n) { len = n; while (len > 0 && t[len] != ' ') len--; if (!len) len = n; }
+        if (len > n) { len = n; while (len > 0 && t[len] != ' ') len--; if (!len) len = (int)smz_utf8_back(t, (size_t)n); }
         snprintf(line, sizeof line, "%.*s", len, t);
-        if (l == max_lines - 1 && (int)strlen(t) > len && len > 3) memcpy(line + len - 3, "...", 4);
+        if (l == max_lines - 1 && (int)strlen(t) > len && len > 3) memcpy(line + smz_utf8_back(line, (size_t)len - 3), "...", 4);
         text(u, x, y, color, 0, line);
         t += len;
         while (*t == ' ') t++;
@@ -2471,8 +2477,8 @@ static void race_draw(SmzUi *u)
         title(u, buf);
         for (int i = 0; i < r->n; i++) {
             int y = 34 + i * 16;
-            char nm[16];
-            snprintf(nm, sizeof nm, "%.12s", r->p[i].name);   /* clear of "waiting" */
+            char nm[52];
+            snprintf(nm, sizeof nm, "%.*s", (int)smz_utf8_prefix(r->p[i].name, 12), r->p[i].name);   /* clear of "waiting" */
             text(u, 12, y, !strcmp(r->p[i].pid, r->you) ? C_ACCENT : C_TEXT, 0, nm);
             text(u, 150, y, r->p[i].ready ? C_GREEN : C_DIM, 2, r->p[i].ready ? "READY" : "waiting");
         }

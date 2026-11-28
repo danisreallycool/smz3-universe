@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "smz3_daily.h"
+#include "smz3_utf8.h"
 
 /* ---- a small reader for the server's JSON: values are looked up by key inside [p, end) */
 
@@ -69,6 +70,7 @@ static int str(Span v, char *out, size_t cap)
         out[n++] = c;
     }
     out[n] = 0;
+    smz_utf8_trim(out);
     return 1;
 }
 

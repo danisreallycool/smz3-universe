@@ -6,6 +6,7 @@
 #include "pc_gfx.h"
 #include "pc_help.h"
 #include "smz3_preview.h"
+#include "smz3_utf8.h"
 
 static SDL_Renderer *R;
 /* Each window has its own renderer and SDL textures belong to one renderer: every cache below has one copy per window. */
@@ -64,13 +65,23 @@ void gfx_use(SDL_Renderer *r)
 
 int gfx_slot(void) { return S; }
 
+/* The atlas cell of a code point, in tools/gen_pc_font.py's order; typographic quotes and dashes fall back to ASCII. */
+static int glyph(unsigned cp)
+{
+    if (cp == 0xA0) cp = ' ';
+    else if (cp == 0x2018 || cp == 0x2019) cp = '\'';
+    else if (cp == 0x201C || cp == 0x201D) cp = '"';
+    else if (cp == 0x2013 || cp == 0x2014) cp = '-';
+    return cp >= 32 && cp <= 126 ? (int)cp - 32 : cp >= 0xA0 && cp <= 0xFF ? 95 + (int)(cp - 0xA0) : '?' - 32;
+}
+
 /* Glyphs have their own advances; large text uses the large atlas so it is never stretched much. */
-static float glyph_adv(int ch, float px) { return (ch < 32 || ch > 126 ? atlas[0].adv['?' - 32] : atlas[0].adv[ch - 32]) * 0.001f * px; }
+static float glyph_adv(int i, float px) { return atlas[0].adv[i] * 0.001f * px; }
 
 float gfx_text_width(float px, const char *s)
 {
     float w = 0;
-    for (; *s; s++) w += glyph_adv((unsigned char)*s, px);
+    while (*s) w += glyph_adv(glyph(smz_utf8_next(&s)), px);
     return w;
 }
 
@@ -86,14 +97,14 @@ void gfx_text(float x, float y, float px, SDL_Color c, int align, const char *s)
     y -= 0.17f * px;
     SDL_SetTextureColorMod(a->tex, c.r, c.g, c.b);
     SDL_SetTextureAlphaMod(a->tex, faded(c.a));
-    for (; *s; s++) {
-        int ch = (unsigned char)*s;
-        if (ch < 33 || ch > 126) { if (ch == 32) { x += glyph_adv(32, px); continue; } ch = '?'; }
-        int i = ch - 32;
-        SDL_Rect src = {(i % a->cols) * a->cw, (i / a->cols) * a->ch, a->cw, a->ch};
-        SDL_FRect dst = {x - m, y - m, a->cw * f, a->ch * f};
-        SDL_RenderCopyF(R, a->tex, &src, &dst);
-        x += glyph_adv(ch, px);
+    while (*s) {
+        int i = glyph(smz_utf8_next(&s));
+        if (i) {
+            SDL_Rect src = {(i % a->cols) * a->cw, (i / a->cols) * a->ch, a->cw, a->ch};
+            SDL_FRect dst = {x - m, y - m, a->cw * f, a->ch * f};
+            SDL_RenderCopyF(R, a->tex, &src, &dst);
+        }
+        x += glyph_adv(i, px);
     }
 }
 

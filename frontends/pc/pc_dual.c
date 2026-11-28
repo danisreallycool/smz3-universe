@@ -14,6 +14,7 @@
 #include "pc_shortcuts.h"
 #include "smz3_shortcuts.h"
 #include "smz3_text.h"
+#include "smz3_utf8.h"
 
 #define RUN_MAP_X 0.46f   /* where the run tab's map starts, as a part of the screen's width */
 #define MAX_HITS 256
@@ -129,10 +130,11 @@ static const char *cut_text(const char *s, float w, float px)
     if (gfx_text_width(px, s) <= w) return s;
     int n = snprintf(b, sizeof b - 2, "%s", s);
     if (n > (int)sizeof b - 3) n = (int)sizeof b - 3;
+    n = (int)smz_utf8_back(s, (size_t)n);
     while (n > 0) {
         strcpy(b + n, "..");
         if (gfx_text_width(px, b) <= w) break;
-        n--;
+        n = (int)smz_utf8_back(s, (size_t)n - 1);
     }
     return b;
 }
