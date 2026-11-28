@@ -213,7 +213,7 @@
       chips(start, cur.start);
     } else if (daily.next && daily.next.opensAt) {
       left.textContent = now < daily.next.opensAt ? 'opens in ' + span(daily.next.opensAt - now) : 'opening';
-      goal.textContent = 'The next window opens soon';
+      goal.textContent = 'The next window opens soon.';
       fillSlot($('daily-icon'), 'daily');
       meta.append(el('span', '', 'Three 4-hour windows a day: 06:00, 14:00 and 22:00 UTC'));
     } else {
