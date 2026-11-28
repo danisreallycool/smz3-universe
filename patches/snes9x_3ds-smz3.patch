@@ -3287,7 +3287,7 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..7dbc57e
+index 0000000..e1082b8
 --- /dev/null
 +++ b/source/smz3run.cpp
 @@ -0,0 +1,6604 @@
@@ -4035,7 +4035,7 @@ index 0000000..7dbc57e
 +    for (int i = 0; i < n; i++) {
 +        int tw = ui3dsGetStringWidth(labels[i]), bw = drawHintButton(0, cy, pads[i], false);
 +        hintTaps[hintTapN].x0 = x - gap / 2; hintTaps[hintTapN].x1 = x + bw + 4 + tw + gap / 2;
-+        snprintf(hintTaps[hintTapN++].pad, sizeof hintTaps[0].pad, "%s", pads[i]);
++        snprintf(hintTaps[hintTapN++].pad, sizeof hintTaps[0].pad, "%.7s", pads[i]);
 +        x += drawHintButton(x, cy, pads[i], true) + 4;
 +        ui3dsDrawStringWithNoWrapping(settings3DS.SecondScreen, x, cy - 7, x + tw + 2, cy + 7, 0xB8C2D4, HALIGN_LEFT, labels[i]);
 +        x += tw + gap;
