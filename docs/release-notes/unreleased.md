@@ -154,6 +154,10 @@ Changes on main since v0.15.0, for the next release's notes. Not built or tested
   leave boxes start on Stay too.
 - Races: a player who left the ready room before the start can join it again, with its code or from Find a race,
   where it shows first ("you left: join again").
+- Races: the room and the ready room no longer list players who are gone. A leave lost to the rate limit or the
+  network is sent again, and before the start the server takes out a device that has not asked for 90 seconds.
+- The button hints at the bottom of every menu are buttons: a tap or a click on one does what pressing it does (PC,
+  web, Android, and the 3DS when the menu is on the bottom screen).
 - Races: a request turned away by Cloudflare's rate limit says "Too many requests: wait 10 s" (any other answer that
   is not the server's gives its status), and a server error on the room screen goes away with the next good answer.
 - Races and Drafts tell the rivals each major item picked up ("got the Hookshot", "got the Titan's Mitt"), as the

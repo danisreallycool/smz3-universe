@@ -185,6 +185,11 @@ static float item_w(float h, const HelpItem *it)
 
 static int shown(const HelpItem *it) { return using_pad ? it->pad != NULL : it->kb != NULL; }
 
+/* Where the shared menus' hint bar drew each button, in the menu's 320 x 240 units, for help_hint_tap. */
+static struct { float x0, x1; const char *pad; } taps[16];
+static int ntaps = -1, tapped;   /* ntaps -1: help_bar is not drawing the hint bar; tapped: the last bar's items */
+static float tap_k = 1, tap_ox, tap_oy;
+
 void help_bar(float x, float y, float w, float h, const HelpItem *all, int count)
 {
     HelpItem items[16];
@@ -199,6 +204,11 @@ void help_bar(float x, float y, float w, float h, const HelpItem *all, int count
     for (int i = 0; i < n; i++) {
         float iw = help_icon(px, cy, ih, items[i].pad, items[i].kb);
         gfx_text(px + iw + ih * 0.3f, cy - ih * 0.34f, ih * 0.58f, rgb(0xB8, 0xC2, 0xD4, 1), 0, items[i].label);
+        if (ntaps >= 0 && ntaps < 16) {   /* the gap around each item is its own too, so a tap between two still lands */
+            taps[ntaps].x0 = (px - gap / 2 - tap_ox) / tap_k;
+            taps[ntaps].x1 = (px + item_w(ih, &items[i]) + gap / 2 - tap_ox) / tap_k;
+            taps[ntaps++].pad = items[i].pad;
+        }
         px += item_w(ih, &items[i]) + gap;
     }
 }
@@ -271,7 +281,30 @@ void help_bar_hint(float k, float ox, float oy, const char *hint)
         n++;
         i = j;
     }
+    ntaps = 0; tap_k = k; tap_ox = ox; tap_oy = oy;
     help_bar(ox, oy + (240 - 16) * k, UI_W * k, 16 * k, items, n);
+    help_hint_end();
+}
+
+void help_hint_none(void) { ntaps = 0; }
+void help_hint_end(void) { if (ntaps >= 0) { tapped = ntaps; ntaps = -1; } }
+
+int help_hint_tap(int x, int y)
+{
+    if (y < UI_H - 16 || y >= UI_H) return -1;
+    for (int i = 0; i < tapped; i++) {
+        if (x < taps[i].x0 || x >= taps[i].x1) continue;
+        const char *p = taps[i].pad;
+        int second = x >= (taps[i].x0 + taps[i].x1) / 2;   /* a pair: its left half is the first button */
+        if (!strcmp(p, "LR")) return second ? BTN_RIGHT : BTN_LEFT;
+        if (!strcmp(p, "UD")) return second ? BTN_DOWN : BTN_UP;
+        if (!strcmp(p, "LR2")) return second ? BTN_R : BTN_L;
+        static const struct { const char *pad; int b; } B[] = {{"A", BTN_A}, {"B", BTN_B}, {"L", BTN_L}, {"R", BTN_R}, {"SELECT", BTN_SELECT}, {"START", BTN_START},
+            {"UP", BTN_UP}, {"DOWN", BTN_DOWN}, {"LEFT", BTN_LEFT}, {"RIGHT", BTN_RIGHT}};
+        for (unsigned k = 0; k < sizeof B / sizeof B[0]; k++) if (!strcmp(p, B[k].pad)) return B[k].b;
+        return -1;
+    }
+    return -1;
 }
 
 float help_list(float x, float y, float row_h, const HelpItem *items, int n, int draw)

@@ -75,7 +75,11 @@ static int request(const char *what, const char *fields, int with_token, int fin
         smz_race_quote(token, tok, sizeof tok);
         pthread_mutex_unlock(&mu);
         snprintf(body, ANS_CAP, "{%s%s%s%s}", with_token ? "\"token\":" : "", with_token ? tok : "", with_token && fields[0] ? "," : "", fields);
-        code = online_http("POST", path, body, buf, ANS_CAP);
+        for (int t = 0; ; t++) {   /* a leave lost to the rate limit or the network would keep this player in the room */
+            code = online_http("POST", path, body, buf, ANS_CAP);
+            if (strcmp(what, "leave") || t == 3 || (code > 0 && code != 429 && code < 500)) break;
+            nap(2000);
+        }
         free(body);
     }
     if (!strcmp(what, "leave")) { pthread_mutex_lock(&mu); token[0] = 0; since = 0; pthread_mutex_unlock(&mu); return 0; }   /* gone either way */

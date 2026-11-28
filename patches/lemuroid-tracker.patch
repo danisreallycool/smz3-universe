@@ -1437,10 +1437,10 @@ index 0000000..5004db1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
 new file mode 100644
-index 0000000..dbd4ab3
+index 0000000..ef7299e
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
-@@ -0,0 +1,1212 @@
+@@ -0,0 +1,1232 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.graphics.Paint
@@ -2409,7 +2409,9 @@ index 0000000..dbd4ab3
 +                    detectTapGestures { p ->
 +                        if (launching || (wipe.isRunning && wipe.value < 0.6f)) return@detectTapGestures
 +                        val scale = size.width / W
-+                        Smz3Finish.cue(Smz3Native.uiTouch((p.x / scale).toInt(), (p.y / scale).toInt())); pollActions(); version++; publishSelection()
++                        val hb = hintTap(p.x / scale, p.y / scale)   // a hint in the bottom bar is its button
++                        if (hb >= 0) press(hb)
++                        else { Smz3Finish.cue(Smz3Native.uiTouch((p.x / scale).toInt(), (p.y / scale).toInt())); pollActions(); version++; publishSelection() }
 +                    }
 +                },
 +        ) {
@@ -2483,7 +2485,7 @@ index 0000000..dbd4ab3
 +                        canvas.nativeCanvas.drawText(f[7], x, y + 10f * scale, paint)
 +                    }
 +                }
-+                if (hints.isNotEmpty()) drawHintBar(canvas.nativeCanvas, paint, scale, hints.joinToString("  "))
++                if (hints.isNotEmpty()) drawHintBar(canvas.nativeCanvas, paint, scale, hints.joinToString("  ")) else hintTaps.clear()
 +            }
 +            }
 +            drawCommands(commands)
@@ -2585,6 +2587,22 @@ index 0000000..dbd4ab3
 +
 +private fun isHint(text: String): Boolean = text.substringBefore(' ').trimEnd(':') in HINT_WORDS
 +
++// Where the last hint bar drew each button (from, to in menu units, the button), so a tap on it presses it.
++private val hintTaps = ArrayList<Triple<Float, Float, String>>()
++
++/** The core's button (as press takes it) of the hint bar item under x, y in menu units, or -1. A pair's left half is
++ * its first button. */
++private fun hintTap(x: Float, y: Float): Int {
++    if (y < H - 16f || y >= H) return -1
++    val (x0, x1, b) = hintTaps.firstOrNull { x >= it.first && x < it.second } ?: return -1
++    val second = x >= (x0 + x1) / 2
++    return when (b) {
++        "Up" -> 0; "Down" -> 1; "Left" -> 2; "Right" -> 3; "A" -> 4; "B" -> 5; "L" -> 6; "R" -> 7; "Select" -> 8; "Start" -> 9
++        "Left+Right" -> if (second) 3 else 2; "Up+Down" -> if (second) 1 else 0; "L+R", "L/R" -> if (second) 7 else 6
++        else -> -1
++    }
++}
++
 +private fun drawHintBar(c: android.graphics.Canvas, paint: Paint, scale: Float, hint: String) {
 +    val words = hint.split(' ', ',').filter { it.isNotEmpty() }.map { it.trimEnd(':') }
 +    val items = ArrayList<Pair<String, String>>()   // button, label
@@ -2615,7 +2633,9 @@ index 0000000..dbd4ab3
 +    var total = 0f
 +    for ((k, it) in items.withIndex()) total += glyphW(it.first) + ih * 0.3f + text.measureText(it.second) + if (k > 0) gap else 0f
 +    var x = maxOf(4f * scale, w - total - h * 0.8f)
++    hintTaps.clear()
 +    for ((b, label) in items) {
++        hintTaps.add(Triple((x - gap / 2) / scale, (x + glyphW(b) + ih * 0.3f + text.measureText(label) + gap / 2) / scale, b))
 +        val gw = glyphW(b)
 +        fill.color = 0xFFC7D0DE.toInt()
 +        when (b) {
@@ -13479,10 +13499,10 @@ index c3c69c7..13cb599 100644
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
 new file mode 100644
-index 0000000..db2280c
+index 0000000..1021374
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,222 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -13646,7 +13666,14 @@ index 0000000..db2280c
 +        val (code0, text) = if (r.what == "open") http("GET", "/api/race/open" + RunStore.gameQuery(r.fields?.optString("game") ?: "smz3", true), null) else {
 +            val body = JSONObject(r.fields?.toString() ?: "{}")
 +            if (r.withToken) body.put("token", synchronized(lock) { token })
-+            http("POST", "/api/race/${r.what}", body.toString())
++            // a leave lost to the rate limit or the network would keep this player in the room
++            var got = http("POST", "/api/race/${r.what}", body.toString())
++            for (t in 1..3) {
++                if (r.what != "leave" || (got.first > 0 && got.first != 429 && got.first < 500)) break
++                Thread.sleep(2000)
++                got = http("POST", "/api/race/${r.what}", body.toString())
++            }
++            got
 +        }
 +        if (r.what == "leave") { synchronized(lock) { token = ""; since = 0; saveToken() }; return true }   // gone either way
 +        // The proxy's own page while the server restarts: a short outage, not a no.

@@ -330,5 +330,6 @@ float gfx_ui(const SmzUi *u, int win_w, int win_h, float *ox, float *oy)
         }
     }
     if (hint[0]) help_bar_hint(k, *ox, *oy, hint);
+    else help_hint_none();
     return k;
 }

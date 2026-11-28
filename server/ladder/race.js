@@ -50,7 +50,8 @@ const IDLE_ROOM_MS = 3 * 60 * 1000; // ... and once nobody in a room that has no
 const LIVE_S = 6 * 3600;            // a running race's key, renewed on every change and poll
 const DONE_S = 3600;                // a finished race stays readable for its results
 const RETURN_MS = 2 * 60 * 1000;    // a dropped player can come back for this long; then out, and the last one left wins
-const AWAY_MS = 15 * 1000;          // no poll for this long: shown as away
+const AWAY_MS = 15 * 1000;
+const QUIET_MS = 90 * 1000;         // before the start, a device that stopped polling (its leave lost, the app closed) is out of the room          // no poll for this long: shown as away
 const SOLO_GRACE_MS = 30 * 1000;    // after goAt: a device still loading its game may not have polled in the countdown
 const OUTAGE_MS = 5 * 60 * 1000;    // a server back after longer cancels the races it was running
 const PAUSE_KEEP_MS = 7 * 24 * 3600 * 1000;   // a paused race is cancelled this long after its first pause
@@ -170,10 +171,25 @@ module.exports = function race(ctx) {
   const duel = room => room.duel != null ? room.duel : room.size === 2;
 
   // Ends the race when its rules say so; returns true when something changed.
+  // Out of a room before its start; one that leaves the ready room may join it again (join's back).
+  function dropPlayer(room, p) {
+    const creator = p.pid === room.creator;
+    room.players = room.players.filter(q => q !== p);
+    if (room.state === 'closed') room.gone = (room.gone || []).filter(i => i !== p.install).concat([p.install]).slice(-16);
+    if (!room.players.length) { room.state = 'cancelled'; room.endedAt = clock(); room.endWhy = 'empty'; }
+    else if (creator) room.creator = room.players[0].pid;   // the one who has been in longest
+    if (room.state === 'closed' && room.players.length < 2) { room.state = 'open'; for (const q of room.players) q.ready = false; }
+  }
+
   function settle(room) {
     if (room.state === 'paused') return settlePaused(room);
     if ((room.state === 'open' || room.state === 'closed') && room.players.every(p => clock() - p.lastSeen > IDLE_ROOM_MS)) {
       room.state = 'cancelled'; room.endedAt = clock(); room.endWhy = 'nobody in the room'; return true;
+    }
+    if (room.state === 'open' || room.state === 'closed') {
+      const quiet = room.players.filter(p => clock() - p.lastSeen > QUIET_MS);
+      for (const p of quiet) { dropPlayer(room, p); note(room, 'system', p.pid, p.name + ' is gone'); }
+      return quiet.length > 0;
     }
     if (room.state !== 'running') return false;
     const now = clock(), left = inRace(room), done = room.players.filter(p => p.timeMs != null);
@@ -451,13 +467,8 @@ module.exports = function race(ctx) {
           return { room: view(room) };
         case 'leave':
           if (me.left) return { room: view(room) };
-          if (room.state === 'open' || room.state === 'closed') {
-            room.players = room.players.filter(q => q !== me);
-            if (room.state === 'closed') room.gone = (room.gone || []).filter(i => i !== me.install).concat([me.install]).slice(-16);
-            if (!room.players.length) { room.state = 'cancelled'; room.endedAt = now; room.endWhy = 'empty'; }
-            else if (creator) room.creator = room.players[0].pid;   // the one who has been in longest
-            if (room.state === 'closed' && room.players.length < 2) { room.state = 'open'; for (const q of room.players) q.ready = false; }
-          } else if (room.state === 'running' || room.state === 'paused') {
+          if (room.state === 'open' || room.state === 'closed') dropPlayer(room, me);
+          else if (room.state === 'running' || room.state === 'paused') {
             me.left = true;
             if (room.vote) room.vote = null;
             note(room, 'system', me.pid, me.name + ' left the race');

@@ -21,6 +21,10 @@ void help_bar(float x, float y, float w, float h, const HelpItem *items, int n);
 void help_bar_hint(float k, float ox, float oy, const char *hint);
 /* True when the text starts with a button name, so it is a hint line ("A choose  B back"). */
 int help_is_hint(const char *text);
+/* The UiButton of the hint bar's item under x, y (320 x 240 units), or -1; help_hint_none when a frame draws no bar. */
+int help_hint_tap(int x, int y);
+void help_hint_none(void);
+void help_hint_end(void);
 /* A prompt line with inline buttons: "<A> leave and save   <B> stay". */
 void help_prompt(float cx, float y, float h, const HelpItem *items, int n);
 

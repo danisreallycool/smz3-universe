@@ -1318,10 +1318,10 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..6ed3043
+index 0000000..d0bd7d7
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1803 @@
+@@ -0,0 +1,1807 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
@@ -2365,7 +2365,11 @@ index 0000000..6ed3043
 +        char *body = (char *)malloc(RACE_ANS_CAP);
 +        if (!body) { raceAnswer(SMZ_RACE_ERROR, "Out of memory"); return 0; }
 +        snprintf(body, RACE_ANS_CAP, "{%s%s%s%s}", withToken ? "\"token\":" : "", withToken ? tok : "", withToken && fields[0] ? "," : "", fields);
-+        code = httpRequest("POST", path, body, buf, RACE_ANS_CAP, &got);
++        for (int t = 0; ; t++) {   // a leave lost to the rate limit or the network would keep this player in the room
++            code = httpRequest("POST", path, body, buf, RACE_ANS_CAP, &got);
++            if (strcmp(what, "leave") || t == 3 || (code > 0 && code != 429 && code < 500)) break;
++            svcSleepThread(2000 * 1000 * 1000LL);
++        }
 +        free(body);
 +    }
 +    if (!strcmp(what, "leave")) { raceLock(); gRaceToken[0] = 0; gRaceSince = 0; raceUnlock(); return 0; }   // gone either way
@@ -3283,10 +3287,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..93f8ac9
+index 0000000..7dbc57e
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6577 @@
+@@ -0,0 +1,6604 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3969,6 +3973,28 @@ index 0000000..93f8ac9
 +    return w;
 +}
 +
++// Where the menu's last hint bar drew each button (x from, x to, its pad name), so a touch on it presses it.
++static struct { int x0, x1; char pad[8]; } hintTaps[10];
++static int hintTapN;
++
++// The menu button of the hint under a touch (menu units), or -1; a pair's left half is its first button.
++static int hintTap(int x, int y)
++{
++    if (y < UI_H - 16 || y >= UI_H) return -1;
++    for (int i = 0; i < hintTapN; i++) {
++        if (x < hintTaps[i].x0 || x >= hintTaps[i].x1) continue;
++        const char *p = hintTaps[i].pad;
++        bool second = x >= (hintTaps[i].x0 + hintTaps[i].x1) / 2;
++        if (!strcmp(p, "LR")) return second ? BTN_RIGHT : BTN_LEFT;
++        if (!strcmp(p, "UD")) return second ? BTN_DOWN : BTN_UP;
++        if (!strcmp(p, "LR2")) return second ? BTN_R : BTN_L;
++        static const UiButton KEY[] = {BTN_A, BTN_B, (UiButton)-1, (UiButton)-1, BTN_L, BTN_R, BTN_SELECT, BTN_START, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT};
++        int k = hintKey(p);
++        return k >= 0 ? (int)KEY[k] : -1;
++    }
++    return -1;
++}
++
 +static void drawHintBar(const char *hint)
 +{
 +    char words[24][16], labels[10][40], pads[10][8];
@@ -4005,9 +4031,12 @@ index 0000000..93f8ac9
 +    for (int i = 0; i < n; i++) total += drawHintButton(0, cy, pads[i], false) + 4 + ui3dsGetStringWidth(labels[i]) + (i ? gap : 0);
 +    int x = UI_W - 8 - total;
 +    if (x < 4) x = 4;
++    hintTapN = 0;
 +    for (int i = 0; i < n; i++) {
++        int tw = ui3dsGetStringWidth(labels[i]), bw = drawHintButton(0, cy, pads[i], false);
++        hintTaps[hintTapN].x0 = x - gap / 2; hintTaps[hintTapN].x1 = x + bw + 4 + tw + gap / 2;
++        snprintf(hintTaps[hintTapN++].pad, sizeof hintTaps[0].pad, "%s", pads[i]);
 +        x += drawHintButton(x, cy, pads[i], true) + 4;
-+        int tw = ui3dsGetStringWidth(labels[i]);
 +        ui3dsDrawStringWithNoWrapping(settings3DS.SecondScreen, x, cy - 7, x + tw + 2, cy + 7, 0xB8C2D4, HALIGN_LEFT, labels[i]);
 +        x += tw + gap;
 +    }
@@ -4110,6 +4139,7 @@ index 0000000..93f8ac9
 +    }
 +    if (u->screen == UI_BUSY) drawMrWait();
 +    if (hint[0]) drawHintBar(hint);
++    else hintTapN = 0;
 +    u16 *fb = (u16 *)gfxGetFramebuffer(settings3DS.SecondScreen, GFX_LEFT, NULL, NULL);
 +    memcpy(shown, fb, UI_W * 240 * 2);
 +    drawWipe(((float)(now - wipeStart) - WIPE_HOLD) / WIPE_OPEN);
@@ -4702,8 +4732,9 @@ index 0000000..93f8ac9
 +            touchPosition t;
 +            hidTouchRead(&t);
 +            before = ui;
-+            ui_touch(&ui, t.px * UI_W / SCREEN_BOTTOM_WIDTH, t.py);
-+            uiCueSound(ui_cue(&before, &ui, -1));
++            int hb = hintTap(t.px * UI_W / SCREEN_BOTTOM_WIDTH, t.py);   // a hint in the bottom bar is its button
++            if (hb >= 0) { ui_input(&ui, (UiButton)hb); uiCueSound(ui_cue(&before, &ui, hb)); }
++            else { ui_touch(&ui, t.px * UI_W / SCREEN_BOTTOM_WIDTH, t.py); uiCueSound(ui_cue(&before, &ui, -1)); }
 +        }
 +        storeSavedCustoms(&ui);
 +        storeMenuMemory(&ui);

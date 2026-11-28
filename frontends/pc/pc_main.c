@@ -3549,7 +3549,8 @@ static void window_main(int start_slot)
                 SDL_GetRendererOutputSize(ren, &ww, &wh);
                 float k = (float)ww / UI_W < (float)wh / UI_H ? (float)ww / UI_W : (float)wh / UI_H;
                 int lx = (int)((e.button.x - (ww - UI_W * k) / 2) / k), ly = (int)((e.button.y - (wh - UI_H * k) / 2) / k);
-                if (fx_busy()) {} else if (welcome_active()) welcome_click(lx, ly); else { ui_before = ui; ui_touch(&ui, lx, ly); menu_cue(ui_cue(&ui_before, &ui, -1)); }
+                int hb = help_hint_tap(lx, ly);   /* a hint in the bottom bar is its button */
+                if (fx_busy()) {} else if (welcome_active()) welcome_click(lx, ly); else if (hb >= 0) menu_button((UiButton)hb); else { ui_before = ui; ui_touch(&ui, lx, ly); menu_cue(ui_cue(&ui_before, &ui, -1)); }
             } else if (e.type == SDL_DROPFILE) {
                 note(accept_rom(e.drop.file));
                 g_base_checked = 0;
