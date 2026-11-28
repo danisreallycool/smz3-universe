@@ -149,7 +149,9 @@ fn game_data_from_pack() -> Option<GameData> {
     f.read_exact(&mut got).ok()?;
     let json = Path::new("../sm-json-data").is_dir();
     let at = key.len() + if json { 0 } else { 8 };
-    if got[..key.len()] != key[..] || got[at..at + 8] != data_fingerprint(json).to_le_bytes() {
+    // The 3DS's data is in the app's own romfs, built with the pack: walking its 400 files took 16 s of each seed there.
+    let same_data = cfg!(target_os = "horizon") || got[at..at + 8] == data_fingerprint(json).to_le_bytes();
+    if got[..key.len()] != key[..] || !same_data {
         return None;
     }
     let reqs: Vec<maprando_game::Requirement> = bincode::deserialize_from(&mut f).ok()?;
