@@ -35,6 +35,15 @@ Check: `systemctl status smz3-backup.service` (exited 0), `ls -l /var/backups/sm
 `tar --zstd -tf /var/backups/smz3/smz3-*.tar.zst | head`. Then the `smz3pull` user and the home side: `backup/PULL.md`.
 Rollback: `sudo systemctl disable --now smz3-backup.timer`, remove the two units and the script.
 
+Redis (before the backup's first run is fine: the script reads `/var/lib/redis/dump.rdb` and never asks CONFIG):
+```sh
+sudo install -m 0640 -o redis -g redis $D/redis/smz3.conf /etc/redis/
+echo 'include /etc/redis/smz3.conf' | sudo tee -a /etc/redis/redis.conf
+sudo systemctl restart redis-server
+```
+Check: `redis-cli INFO memory | grep maxmemory`, `redis-cli FLUSHALL` answers "unknown command".
+Rollback: remove the include line and the file, restart redis-server.
+
 ## 4. sshd
 
 ```sh

@@ -21,9 +21,8 @@ for _ in $(seq 300); do
 done
 [ "$(redis-cli LASTSAVE)" != "$before" ] || { echo "redis BGSAVE did not finish" >&2; exit 1; }
 redis-cli INFO persistence | grep -q '^rdb_last_bgsave_status:ok' || { echo "redis BGSAVE failed" >&2; exit 1; }
-rdir="$(redis-cli --raw CONFIG GET dir | sed -n 2p)"
-rfile="$(redis-cli --raw CONFIG GET dbfilename | sed -n 2p)"
-cp "${rdir:-/var/lib/redis}/${rfile:-dump.rdb}" "$WORK/dump.rdb"
+# Redis's own dir and dbfilename: CONFIG is renamed away (/etc/redis/smz3.conf), so they are not asked for.
+cp /var/lib/redis/dump.rdb "$WORK/dump.rdb"
 
 # data/maprando is a cache of generated patches the server rebuilds on demand.
 tar --zstd -cf "$OUT.part" --exclude=data/maprando -C "$APP" data -C "$WORK" dump.rdb
@@ -32,3 +31,6 @@ chmod 0640 "$OUT.part"
 mv "$OUT.part" "$OUT"
 
 ls -1 "$DEST"/smz3-*.tar.zst | sort -r | tail -n +$((KEEP + 1)) | xargs -r rm -f --
+
+# For the home machine's probe, which pulls this folder: the VM's disk use, in percent.
+df --output=pcent / | tail -1 | tr -dc 0-9 > "$DEST/disk.part" && chgrp smz3backup "$DEST/disk.part" && chmod 0640 "$DEST/disk.part" && mv "$DEST/disk.part" "$DEST/disk-percent"

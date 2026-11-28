@@ -34,10 +34,13 @@ Pull (paths are relative to `/var/backups/smz3` because of rrsync):
 rsync -a --delete -e "ssh -i ~/.ssh/smz3_pull -o IdentitiesOnly=yes" smz3pull@<VM>:/ <LOCAL_DIR>/
 ```
 
-`--delete` mirrors the VM's 14-day window; drop it to keep every archive at home. Run it daily after 04:00 UTC (cron or
+`--delete` mirrors the VM's 14-day window; drop it to keep every archive at home. Run it daily after 04:30 local VM time (the backup starts at 03:30) (cron or
 a systemd user timer). Check the first run with `ssh -i ~/.ssh/smz3_pull smz3pull@<VM>`: it must refuse a shell.
 
 The archives hold the server's HMAC `secret` and every player record: keep `<LOCAL_DIR>` private.
+
+Each backup also writes `disk-percent` (the VM's disk use) next to the archives, so a probe on the home machine can warn
+when that disk passes a limit or when no new archive arrived, with no access to the VM beyond this pull.
 
 ## Restore
 

@@ -1,9 +1,9 @@
 # /etc/systemd/system/smz3-backup.timer
 [Unit]
-Description=SMZ3 Universe nightly backup at 03:30 UTC
+Description=SMZ3 Universe nightly backup at 03:30 local time (the VM is on Europe/Madrid), before the 05:30 reboot
 
 [Timer]
-OnCalendar=*-*-* 03:30:00 UTC
+OnCalendar=*-*-* 03:30:00
 Persistent=true
 
 [Install]
