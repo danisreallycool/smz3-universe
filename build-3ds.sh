@@ -62,12 +62,18 @@ if [ -d "$ROOT/build/maprando-data/rust" ] && command -v cargo > /dev/null; then
     if [ ! -x "$dka/bin/arm-none-eabi-gcc" ]; then
         id=$(docker create devkitpro/devkitarm:latest) && docker cp "$id:/opt/devkitpro/devkitARM" "$dka" && docker rm "$id" > /dev/null
     fi
+    # no build carries the builder's folders: the home, cargo's registry, rustup's toolchains and the repo, in the
+    # paths Rust keeps for panics and in zstd's __FILE__
+    cargo_home="${CARGO_HOME:-$HOME/.cargo}" rustup_home="${RUSTUP_HOME:-$HOME/.rustup}" rf="" cf=""
+    for m in "$HOME=~" "$cargo_home=/cargo" "$rustup_home=/rustup" "$ROOT=/smz3"; do
+        rf="$rf --remap-path-prefix=$m"; cf="$cf -ffile-prefix-map=$m"
+    done
     # zstd's legacy decoders want uint32_t to be unsigned int, which newlib's ARM headers make unsigned long
     cc="$ROOT/build/cc-3ds"
-    printf '#!/bin/sh\nexec "%s/bin/arm-none-eabi-gcc" "$@" -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -std=gnu11 -Wno-incompatible-pointer-types -U__UINT32_TYPE__ "-D__UINT32_TYPE__=unsigned int" -U__INT32_TYPE__ -D__INT32_TYPE__=int\n' "$dka" > "$cc"
+    printf '#!/bin/sh\nexec "%s/bin/arm-none-eabi-gcc" "$@" -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -std=gnu11 -Wno-incompatible-pointer-types -U__UINT32_TYPE__ "-D__UINT32_TYPE__=unsigned int" -U__INT32_TYPE__ -D__INT32_TYPE__=int%s\n' "$dka" "$cf" > "$cc"
     chmod +x "$cc"
     (cd "$ROOT/core/maprando" && rustup component add rust-src > /dev/null 2>&1
-     CC_armv6k_nintendo_3ds="$cc" AR_armv6k_nintendo_3ds="$dka/bin/arm-none-eabi-ar" RUSTC_BOOTSTRAP=1 \
+     CC_armv6k_nintendo_3ds="$cc" AR_armv6k_nintendo_3ds="$dka/bin/arm-none-eabi-ar" RUSTC_BOOTSTRAP=1 RUSTFLAGS="${RUSTFLAGS:-}$rf" \
          cargo build --release --lib -Z build-std=std,panic_abort --target armv6k-nintendo-3ds --target-dir "$ROOT/build/maprando-3ds")
     mkdir -p smz3mr/lib && cp "$ROOT/build/maprando-3ds/armv6k-nintendo-3ds/release/libsmz3_maprando.a" smz3mr/lib/
     cp "$ROOT/core/maprando/smz3_maprando.h" source/
