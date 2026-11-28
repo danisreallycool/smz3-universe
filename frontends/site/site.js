@@ -38,6 +38,7 @@
 
   // ---------- icons (icons/<key>.png, made by tools/gen_site_icons.py from SMZ3 Cas' Sprites) ----------
   // A goal's sprite key ("boss/kraid") or a line of text ("Defeat Kholdstare", "Start with Titan's Mitt") -> an icon key.
+  const IMG_Q = '';   // deploy.sh writes "?v=<hash of the icons and the logo>" here, so new pictures show at once
   const SPRITE_ICONS = {
     'boss/goldentorizo': 'goldentorizo', 'metroid/etank': 'energy-tank', 'metroid/missile': 'missile', 'zelda/rupee': 'rupee',
     'zelda/heart': 'heart', 'shared/items': 'chest', 'shared/portal': 'portal', 'shared/daily': 'daily', 'metroid/metroid': 'metroid',
@@ -81,7 +82,7 @@
   function icon(key, cls) {
     if (!key) return null;
     const img = el('img', 'icon' + (cls ? ' ' + cls : ''));
-    img.src = '/icons/' + key + '.png';
+    img.src = '/icons/' + key + '.png' + IMG_Q;
     img.alt = '';
     img.loading = 'lazy';
     img.decoding = 'async';
@@ -92,9 +93,9 @@
 
   // ---------- games ----------
   const GAMES = [
-    { id: 'smz3', name: 'SMZ3', short: 'SMZ3', img: '/logo.png' },
-    { id: 'z3', name: 'A Link to the Past', short: 'ALttP', img: '/icons/link.png' },
-    { id: 'sm', name: 'Super Metroid', short: 'Super Metroid', img: '/icons/metroid.png' },
+    { id: 'smz3', name: 'SMZ3', short: 'SMZ3', img: '/logo.png' + IMG_Q },
+    { id: 'z3', name: 'A Link to the Past', short: 'ALttP', img: '/icons/link.png' + IMG_Q },
+    { id: 'sm', name: 'Super Metroid', short: 'Super Metroid', img: '/icons/metroid.png' + IMG_Q },
   ];
   const gameOf = id => GAMES.find(g => g.id === id);
   let served = null;   // /api/games: {games, presets}, or null until it answers

@@ -14,6 +14,21 @@ STAGE="$(mktemp -d)"
 trap 'rm -r "$STAGE"' EXIT
 for f in "${FILES[@]}"; do cp "$SRC/$f" "$STAGE/"; done
 mkdir "$STAGE/icons" && cp "$SRC"/icons/*.png "$STAGE/icons/"
+# Every asset URL gets ?v=<its content hash> (site.css and site.js after their own URLs are versioned), so a changed file is fetched at once while the rest stay cached (Caddyfile).
+python3 -I - "$STAGE" <<'PY'
+import hashlib, re, sys
+from pathlib import Path
+st = Path(sys.argv[1])
+h = lambda *ps: hashlib.sha256(b"".join(p.read_bytes() for p in ps)).hexdigest()[:10]
+css = st / "site.css"
+css.write_text(css.read_text().replace("url(/bg.webp)", f"url(/bg.webp?v={h(st / 'bg.webp')})"))
+js = st / "site.js"
+q = h(*sorted((st / "icons").glob("*.png")), st / "logo.png")
+js.write_text(js.read_text().replace("const IMG_Q = '';", f"const IMG_Q = '?v={q}';", 1))
+idx = st / "index.html"
+idx.write_text(re.sub(r'((?:src|href)="/((?:site\.css|site\.js|favicon\.png|logo\.png|icons/[\w-]+\.png)))"',
+                      lambda m: f'{m.group(1)}?v={h(st / m.group(2))}"', idx.read_text()))
+PY
 rsync -a --delete "$STAGE"/ "$HOST:smz3-site.new/"
 ssh "$HOST" "sudo install -d -m 0755 -o root -g root $SITE $SITE/icons && sudo install -m 0644 -o root -g root ~/smz3-site.new/*.* $SITE/ &&
     sudo install -m 0644 -o root -g root ~/smz3-site.new/icons/* $SITE/icons/ && rm -r ~/smz3-site.new"
