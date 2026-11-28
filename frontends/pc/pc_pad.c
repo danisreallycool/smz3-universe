@@ -117,7 +117,7 @@ int pad_virtual_handheld(void)
     known = 0;
     if (access("/sys/firmware/devicetree/base/model", F_OK)) return known;
     for (int i = 0; i < 64; i++) {
-        char path[96], vendor[8] = "", real[512];
+        char path[96], vendor[8] = "", real[PATH_MAX];   /* glibc's fortified realpath aborts on less */
         snprintf(path, sizeof path, "/sys/class/input/event%d/device/id/vendor", i);
         FILE *f = fopen(path, "r");
         if (!f) continue;
