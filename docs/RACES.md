@@ -76,7 +76,7 @@ When no seed fits the kind, the Draft counts enemies. `race.js` keeps a pool of 
 | Ready room | No fixed time. The creator removes whoever doesn't confirm, and the 1 hour limit still applies. |
 | Room setup | The creator picks mode and format. With 2 or more players they close the room, and everyone goes on to skins and the ready room. |
 | Ranking | Ladders by time, one table per Championship length, with no player rating and no rupeergies for races. Draft has no ladder: its goals differ and never repeat, so a table of times would rank the luck of the draw. |
-| Rival notes | Only major items, bosses and crystals, and the goal's progress in a Draft. Notes and chime can each be turned off in Options; the standings on two screens stay. |
+| Rival notes | Only major items, bosses and crystals, and the goal's progress in a Draft. Notes and chime can each be turned off in Options; the standings on two screens stay. On PC one setting, Race alerts and chat (on by default), hides the notes, their chime and the chat lines over the game. |
 | Daily challenge | Stays in the run list, under Start/Load game. |
 | Moving servers | Before the races, between two daily windows, with a short outage. Only the address's target changes. |
 | Creator leaves | The room passes to whoever has been in it longest, with the same code. |
@@ -241,7 +241,8 @@ last contact. After 5 minutes of failed polls the client tells its player the ra
 7. **Multi race,** positions, abandon rules, Partial lengths, pause by agreement, ladder.
    Built on the server and PC, tried live against the server with a scripted second player. In a multi race the card
    shows the places so far when you finish, and the first finish can go to the ladder at once, since nobody can beat it.
-   A pause is asked from the abandon prompt with a resume time from 1 hour to 7 days, and the game stops for everyone
+   A pause is asked from the abandon prompt or the CHAT tab, for a number of minutes, hours or days from 1 minute to
+   7 days, and the game stops for everyone
    until the vote is settled. Once paused, each PC keeps its state and the room's token, and Championship shows the paused
    race first; choosing it loads the state once and waits for the others. A finish sent while the server was down
    carries its own moment, which counts only inside an outage the server recorded. Requests that can't be lost (finish,

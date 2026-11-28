@@ -1168,9 +1168,9 @@ static void panel_left(const SmzTracker *t, const SmzRun *r, float x, float w, f
     minimap_at_bottom(t, mm, x, w, h, y + 30 * u);
 }
 
-/* One window too narrow for the side panels (a 640 x 480 handheld): the % and the clock, and a race's lanes, in the game's top
- * left corner. top: where the first free line is (under a Draft's goal). */
-static void corner_hud(const SmzTracker *t, const SmzRun *r, int64_t clock_ms, const SmzRace *race, float gx, float top, int wh)
+/* One window too narrow for the side panels (a 640 x 480 handheld): the % and the clock in the game's top left corner; a
+ * race's standings go on the tracker's RUN tab. top: where the first free line is (under a Draft's goal). */
+static void corner_hud(const SmzTracker *t, const SmzRun *r, int64_t clock_ms, float gx, float top, int wh)
 {
     float u = wh / 720.0f, pad = 10 * u, px = 22 * u, x = gx + 14 * u, y = top;
     unsigned done = t->zelda_cleared + t->metroid_cleared, total = t->zelda_total + t->metroid_total;
@@ -1180,11 +1180,6 @@ static void corner_hud(const SmzTracker *t, const SmzRun *r, int64_t clock_ms, c
     else snprintf(s, sizeof s, "%u%%", total ? done * 100 / total : 0);
     gfx_rect(x, y, gfx_text_width(px, s) + 2 * pad, px + pad * 1.4f, (SDL_Color){0x08, 0x0B, 0x11, 190});
     gfx_text(x + pad, y + pad * 0.7f, px, C(0xE8, 0xEC, 0xF2), 0, s);
-    if (!race || race->state != RACE_RUNNING) return;
-    y += px + pad * 1.4f + 6 * u;
-    float lw = 300 * u, lu = u * 1.3f;
-    gfx_rect(x, y, lw, race->n * 20 * lu + pad, (SDL_Color){0x08, 0x0B, 0x11, 190});
-    race_lanes(race, x + pad, y + pad / 2, lw - 2 * pad, lu);
 }
 
 static void panel_right(const SmzTracker *t, float x, float w, float h, const MiniMap *mm)
@@ -1371,6 +1366,8 @@ static float daily_hud(const SmzDailyRun *r, int finished, float gx, float gw, i
 }
 
 static void race_chat_tab(float x, float y, float w, float bottom, float u);
+static int race_can_pause(int64_t go_in);
+static int64_t g_go_in;   /* the race's go_in this frame, for the CHAT tab */
 
 /* The CHECKS rows the tracker shows (its layout scales with the height, so the count does not change). */
 static int checks_rows(int win_h) { float u = win_h / 720.0f; return (int)((win_h - 50 * u - 96 * u) / (26 * u)); }
@@ -1437,6 +1434,10 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
             if (icons) map_hash_icons(ren, x0 + gfx_text_width(22 * u, row), y - 4 * u, 30 * u, hash);   /* the file select screen's icons */
         } else snprintf(row, sizeof row, "Time %s    Zelda %u/%u    Metroid %u/%u", s, t->zelda_cleared, t->zelda_total, t->metroid_cleared, t->metroid_total);
         gfx_text(x0, y, 22 * u, C(0x87, 0x93, 0xA6), 0, row); y += 44 * u;
+        if (chat && ui.race.room.n) {   /* the standings live here on one screen, not over the game */
+            gfx_text(x0, y, 22 * u, C(0xE9, 0xA2, 0x3B), 0, "Race"); y += 32 * u;
+            y = race_lanes(&ui.race.room, x0, y, fminf(w, 720 * u), u * 1.4f) + 18 * u;
+        }
         gfx_text(x0, y, 22 * u, C(0xE9, 0xA2, 0x3B), 0, "Last checks"); y += 32 * u;
         for (int i = 0; i < t->n_recent_checks; i++, y += line) {
             const smz3_location *l = &smz3_locations[t->recent_checks[i]];
@@ -1573,7 +1574,8 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
     bar[nb++] = (HelpItem){"LR2", tab == ct ? "<" : "Q W", "Tabs"};
     if (tab == ct) {
         bar[nb++] = (HelpItem){"LR", NULL, "Phrase"}; bar[nb++] = (HelpItem){"A", "Enter", "Send"};
-        bar[nb++] = (HelpItem){"UD", "^", "Player"}; bar[nb++] = (HelpItem){"X", "F2", "Mute"}; bar[nb++] = (HelpItem){"Y", "F3", "Chat on/off"};
+        bar[nb++] = (HelpItem){"UD", "^", "Player"}; bar[nb++] = (HelpItem){"X", "F2", "Mute"}; bar[nb++] = (HelpItem){"SELECT", "F3", "Chat on/off"};
+        if (chat && race_can_pause(g_go_in)) bar[nb++] = (HelpItem){"Y", "F4", "Ask to pause"};
     }
     else if (tab == TAB_CHECKS) { bar[nb++] = (HelpItem){"UD", "^", "Scroll"}; bar[nb++] = (HelpItem){"RT", "PgUp", "Page"}; }
     else if (tab == TAB_ROUTE && route_get()) {
@@ -1619,7 +1621,7 @@ static void snapshot_run(SmzRun *r, SmzTracker *t, int finished)
 /* An online race in play: the rivals' news in a corner, their chat in a fading box, the pause vote, and the result card. */
 static struct {
     int on, finish_sent, card, ladder, ended, bosses, crystals, need, last_count, mine_shown, cheered;
-    int back, skip_old, kept, offline_noted, pick, pick_i;   /* back: a paused race loaded again and waiting to go on */
+    int back, skip_old, kept, offline_noted, pick, pick_n, pick_u;   /* back: a paused race loaded again and waiting to go on */
     int draft;                                            /* a Draft: its goal, shown at the 3, 2, 1, is the finish */
     SmzRaceItems items;                                   /* the major items already told to the rivals */
     SmzGoal goal;
@@ -1631,6 +1633,7 @@ static struct {
     int phrase, who, chat_off, n_muted;
     char muted[RACE_MAX][12];
     char news[96], say[112];
+    int news_alert;                                       /* the news is a rival's, which the Options can hide */
     Uint32 news_until, say_at;
     int daily, primed;                                    /* a daily run: its window's chat takes the race's place on the CHAT tab */
     const SmzDailyRun *dr;
@@ -1639,8 +1642,51 @@ static struct {
 } rg;
 
 enum { CARD_RESULT = 1, CARD_PAUSED };
-static const int PAUSE_HOURS[] = {1, 3, 8, 24, 48, 72, 168};
-#define PAUSE_CHOICES ((int)(sizeof PAUSE_HOURS / sizeof PAUSE_HOURS[0]))
+
+/* The pause picker: a number of minutes, hours or days, from 1 minute up to the 7 days race.js allows (PAUSE_KEEP_MS). */
+static const int64_t PAUSE_UNIT_MS[3] = {60000, 3600000, 86400000};
+static const char *const PAUSE_UNIT[3] = {"minute", "hour", "day"};
+static const int PAUSE_UNIT_MAX[3] = {55, 23, 7};
+#define PAUSE_MAX_MS (7 * 86400000LL - 120000)   /* under 7 days, as the clocks differ a little */
+static int64_t pause_ms(void) { int64_t ms = rg.pick_n * PAUSE_UNIT_MS[rg.pick_u]; return ms > PAUSE_MAX_MS ? PAUSE_MAX_MS : ms; }
+static void pause_open(void) { rg.pick = 1; rg.pick_n = 3; rg.pick_u = 1; sfx_play(SFX_OPEN); }
+
+/* Minutes go 1 to 5, then by fives. */
+static void pause_amount(int dir)
+{
+    int n = rg.pick_n, max = PAUSE_UNIT_MAX[rg.pick_u];
+    n += dir * (rg.pick_u == 0 && (n > 5 || (n == 5 && dir > 0)) ? 5 : 1);
+    rg.pick_n = n < 1 ? max : n > max ? 1 : n;
+    sfx_play(SFX_MOVE);
+}
+
+static void pause_unit(int u)
+{
+    rg.pick_u = (u + 3) % 3;
+    if (rg.pick_n > PAUSE_UNIT_MAX[rg.pick_u]) rg.pick_n = PAUSE_UNIT_MAX[rg.pick_u];
+    if (rg.pick_u == 0 && rg.pick_n > 5) rg.pick_n -= rg.pick_n % 5;
+    sfx_play(SFX_MOVE);
+}
+
+/* Buttons drawn over the game this frame, for the mouse and touch (the CHAT tab's and the pause picker's). */
+enum { GH_ASK_PAUSE = 1, GH_CHAT_OFF, GH_LESS, GH_MORE, GH_UNIT, GH_ASK = GH_UNIT + 3, GH_CANCEL };
+static struct { float x, y, w, h; int id; } g_hit[16];
+static int g_nhit;
+
+static void game_button(float x, float y, float w, float h, const char *label, int on, int id)
+{
+    gfx_chamfer(x, y, w, h, 3, on ? C(0xF2, 0xA3, 0x3A) : C(0x25, 0x32, 0x4A));
+    gfx_chamfer(x + 1, y + 1, w - 2, h - 2, 2, on ? C(0x3A, 0x2C, 0x14) : C(0x14, 0x1B, 0x27));
+    float px = h * 0.5f;
+    gfx_text(x + w / 2, y + (h - px) / 2, px, on ? C(0xF2, 0xA3, 0x3A) : C(0xE8, 0xEC, 0xF2), 1, label);
+    if (g_nhit < (int)(sizeof g_hit / sizeof g_hit[0])) { g_hit[g_nhit].x = x; g_hit[g_nhit].y = y; g_hit[g_nhit].w = w; g_hit[g_nhit].h = h; g_hit[g_nhit++].id = id; }
+}
+
+static int game_hit_at(float x, float y)
+{
+    for (int i = g_nhit - 1; i >= 0; i--) if (x >= g_hit[i].x && x < g_hit[i].x + g_hit[i].w && y >= g_hit[i].y && y < g_hit[i].y + g_hit[i].h) return g_hit[i].id;
+    return 0;
+}
 
 static const char *const PHRASES[] = {"Good luck!", "GG", "Nice!", "Close one!", "brb", "Back", "Ready?", "Wow"};
 #define N_PHRASES ((int)(sizeof PHRASES / sizeof PHRASES[0]))
@@ -1657,7 +1703,14 @@ static void race_mute(const char *pid)
     if (rg.n_muted < RACE_MAX) snprintf(rg.muted[rg.n_muted++], sizeof rg.muted[0], "%s", pid);
 }
 
-static void race_news(const char *text) { snprintf(rg.news, sizeof rg.news, "%s", text); rg.news_until = SDL_GetTicks() + 4000; sfx_play(SFX_OPEN); }
+static void race_news(const char *text) { snprintf(rg.news, sizeof rg.news, "%s", text); rg.news_until = SDL_GetTicks() + 4000; rg.news_alert = 0; sfx_play(SFX_OPEN); }
+/* A rival's news or a finish: hidden, chime too, when the Options turn the alerts off. */
+static void race_alert(const char *text)
+{
+    if (!settings_race_alerts()) return;
+    race_news(text);
+    rg.news_alert = 1;
+}
 
 /* Who the CHAT tab lists to mute: the race's players, or those who spoke in the daily's chat (the newest first). */
 typedef struct { char pid[12], name[25]; int me; } ChatWho;
@@ -1761,7 +1814,7 @@ static int race_chat_pad(int b)
     else if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) { rg.phrase = (rg.phrase + (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? np - 1 : 1)) % np; sfx_play(SFX_MOVE); }
     else if (b == SDL_CONTROLLER_BUTTON_DPAD_UP || b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) chat_pick(b == SDL_CONTROLLER_BUTTON_DPAD_UP);
     else if (b == SDL_CONTROLLER_BUTTON_X) chat_mute_picked();
-    else if (b == SDL_CONTROLLER_BUTTON_Y) { rg.chat_off = !rg.chat_off; sfx_play(SFX_SELECT); }
+    else if (b == SDL_CONTROLLER_BUTTON_BACK) { rg.chat_off = !rg.chat_off; sfx_play(SFX_SELECT); }
     else return 0;
     return 1;
 }
@@ -1792,7 +1845,7 @@ static void daily_chat_in_game(SmzDailyRun *dr)
         if (l->seq <= rg.shown) continue;
         rg.shown = l->seq;
         if (!strcmp(l->name, rg.me)) continue;
-        if (l->kind == RACE_LINE_FINISH) { char m[112]; snprintf(m, sizeof m, "%s %s", l->name, l->text); race_news(m); }
+        if (l->kind == RACE_LINE_FINISH) { char m[112]; snprintf(m, sizeof m, "%s %s", l->name, l->text); race_alert(m); }
         else if (!rg.chat_off && !race_muted(l->pid)) { snprintf(rg.say, sizeof rg.say, "%s: %s", l->name, l->text); rg.say_at = SDL_GetTicks(); }
     }
 }
@@ -1845,10 +1898,22 @@ static int race_vote_back(void)
 static void race_ask_pause(void)
 {
     char f[48];
-    snprintf(f, sizeof f, "\"resumeAt\":%lld", (long long)(race_now() + PAUSE_HOURS[rg.pick_i] * 3600000LL));
+    int64_t at = race_now() + pause_ms();
+    snprintf(f, sizeof f, "\"resumeAt\":%lld", (long long)at);
     race_send("pause", f, 1);
+    fprintf(stderr, "race pause asked: resumeAt=%lld\n", (long long)at);
     rg.pick = 0;
+    race_news("Pause asked: waiting for the others");
     sfx_play(SFX_CONFIRM);
+}
+
+/* The CHAT tab's way to the pause picker (Y, F4, or its button); 1 when the tracker should close for the picker. */
+static int race_pause_from_chat(void)
+{
+    if (!rg.on || rg.daily) return 0;
+    if (!race_can_pause(g_go_in)) { sfx_play(SFX_BACK); snprintf(rg.chat_err, sizeof rg.chat_err, "%s", strcmp(ui.race.room.format, "full") ? "Only the Full game can pause" : "No pause now"); rg.chat_err_until = SDL_GetTicks() + 2500; return 0; }
+    pause_open();
+    return 1;
 }
 
 /* The paused race this computer keeps: its token, code and resume time, and the game's state beside it. */
@@ -1911,8 +1976,8 @@ static void race_in_game(void)
         rg.shown = l->seq;
         int mine = r->you[0] && !strcmp(l->pid, r->you);
         if (l->kind == RACE_LINE_CHAT) { if (!mine && !rg.chat_off && !race_muted(l->pid)) { snprintf(rg.say, sizeof rg.say, "%s: %s", l->name, l->text); rg.say_at = SDL_GetTicks(); } }
-        else if (l->kind == RACE_LINE_EVENT) { if (!mine) { char m[112]; snprintf(m, sizeof m, "%s %s", l->name, l->text); race_news(m); } }
-        else if (!mine) race_news(l->text);
+        else if (l->kind == RACE_LINE_EVENT) { if (!mine) { char m[112]; snprintf(m, sizeof m, "%s %s", l->name, l->text); race_alert(m); } }
+        else if (!mine) race_alert(l->text);
     }
     int64_t off = race_offline_ms();
     if (!off) rg.offline_noted = 0;
@@ -1950,12 +2015,16 @@ static void race_chat_tab(float x, float y, float w, float bottom, float u)
         else snprintf(row, sizeof row, "%s", l->text);
         gfx_text(x, y, 20 * u, l->kind == RACE_LINE_CHAT ? C(0xE8, 0xEC, 0xF2) : C(0x87, 0x93, 0xA6), 0, row);
     }
+    float bw = w - lw - 16 * u, bh = 34 * u, by = top;
+    if (!rg.daily && race_can_pause(g_go_in)) { game_button(px - 8 * u, by, bw, bh, "Ask to pause", 1, GH_ASK_PAUSE); by += bh + 8 * u; }
+    game_button(px - 8 * u, by, bw, bh, rg.chat_off ? "Chat is off" : "Chat is on", 0, GH_CHAT_OFF);
+    by += bh + 12 * u;
     float py = bottom - (n + 1) * line - 60 * u;
-    if (py < top) py = top;
+    if (py < by) py = by;
     gfx_text(px, py, 20 * u, C(0xE9, 0xA2, 0x3B), 0, rg.daily ? "In the chat" : "Players"); py += line + 4 * u;
     for (int i = 0; i < n && py < iy - line; i++, py += line) {
         int sel = i == rg.who % n;
-        if (sel) gfx_rect(px - 8 * u, py - 3 * u, w - lw - 16 * u, line, (SDL_Color){0x3A, 0x2C, 0x14, 255});
+        if (sel) gfx_chamfer(px - 8 * u, py - 3 * u, bw, line, 2, (SDL_Color){0x3A, 0x2C, 0x14, 255});
         char row[48];
         snprintf(row, sizeof row, "%s%s", who[i].name, who[i].me ? " (you)" : race_muted(who[i].pid) ? "  muted" : "");
         gfx_text(px, py, 20 * u, race_muted(who[i].pid) ? C(0x87, 0x93, 0xA6) : C(0xE8, 0xEC, 0xF2), 0, row);
@@ -1971,7 +2040,8 @@ static void race_chat_tab(float x, float y, float w, float bottom, float u)
     else if (rg.daily && online_now_ms() >= rg.dr->closes_at) snprintf(in, sizeof in, "The window has closed");
     else if (rg.typed[0]) snprintf(in, sizeof in, "> %s_", rg.typed);
     else snprintf(in, sizeof in, "<  %s  >     or type a message", ph[rg.phrase % np]);
-    gfx_rect(x - 6 * u, iy - 6 * u, lw, 36 * u, (SDL_Color){0x1D, 0x24, 0x30, 255});
+    gfx_chamfer(x - 6 * u, iy - 6 * u, lw, 36 * u, 3, C(0x25, 0x32, 0x4A));
+    gfx_chamfer(x - 5 * u, iy - 5 * u, lw - 2 * u, 34 * u, 2, C(0x14, 0x1B, 0x27));
     gfx_text(x, iy, 20 * u, rg.typed[0] ? C(0xE8, 0xEC, 0xF2) : C(0xE9, 0xA2, 0x3B), 0, in);
 }
 
@@ -2010,13 +2080,13 @@ static void chat_notes(float gx, float gw, int wh, float top, int one_screen, in
     float u = wh / 720.0f;
     Uint32 now = SDL_GetTicks();
     char m[128];
-    if (news && now < rg.news_until) {   /* top right of the game */
+    if (news && now < rg.news_until && (!rg.news_alert || settings_race_alerts())) {   /* top right of the game */
         float px = fit_text(m, sizeof m, rg.news, 20 * u, gw * 0.6f), tw = gfx_text_width(px, m);
         gfx_rect(gx + gw - tw - 40 * u, top, tw + 24 * u, 36 * u, (SDL_Color){0x08, 0x0B, 0x11, 215});
         gfx_rect(gx + gw - tw - 40 * u, top, 3 * u, 36 * u, (SDL_Color){0x4F, 0xC3, 0xF7, 255});
         gfx_text(gx + gw - 28 * u, top + 18 * u - px / 2, px, C(0xE8, 0xEC, 0xF2), 2, m);
     }
-    if (one_screen && rg.say_at && now - rg.say_at < 2500) {   /* bottom right of the game: two seconds, then it fades */
+    if (one_screen && settings_race_alerts() && rg.say_at && now - rg.say_at < 2500) {   /* bottom right of the game: two seconds, then it fades */
         Uint32 t = now - rg.say_at;
         float a = t < 2000 ? 1 : 1 - (t - 2000) / 500.0f, px = fit_text(m, sizeof m, rg.say, 20 * u, gw * 0.6f), tw = gfx_text_width(px, m);
         gfx_rect(gx + gw - tw - 40 * u, wh - 120 * u, tw + 24 * u, 36 * u, (SDL_Color){0x10, 0x16, 0x1F, (Uint8)(225 * a)});
@@ -2024,6 +2094,32 @@ static void chat_notes(float gx, float gw, int wh, float top, int one_screen, in
         c.a = (Uint8)(255 * a);
         gfx_text(gx + gw - 28 * u, wh - 102 * u - px / 2, px, c, 2, m);
     }
+}
+
+/* How long to pause: the amount between - and +, its unit, the moment it gives, and the way to ask or cancel. */
+static void pause_picker(float gx, float gw, int wh)
+{
+    float u = wh / 720.0f, bw = fminf(620 * u, gw - 24 * u), bx = gx + (gw - bw) / 2, by = wh / 2.0f - 150 * u, cx = gx + gw / 2;
+    gfx_rect(bx, by, bw, 300 * u, (SDL_Color){0x10, 0x16, 0x1F, 240});
+    gfx_rect(bx, by, bw, 3 * u, (SDL_Color){0xF2, 0xA3, 0x3A, 255});
+    gfx_text(cx, by + 18 * u, 30 * u, C(0xF2, 0xA3, 0x3A), 1, "Pause for");
+    char m[48], when[24], line[64];
+    snprintf(m, sizeof m, "%d %s%s", rg.pick_n, PAUSE_UNIT[rg.pick_u], rg.pick_n > 1 ? "s" : "");
+    float row = by + 66 * u, bs = 44 * u;
+    game_button(cx - 150 * u, row, bs, bs, "-", 0, GH_LESS);
+    game_button(cx + 150 * u - bs, row, bs, bs, "+", 0, GH_MORE);
+    gfx_text(cx, row + 6 * u, 30 * u, C(0xE8, 0xEC, 0xF2), 1, m);
+    static const char *const UNITS[3] = {"Minutes", "Hours", "Days"};
+    float uw = fminf(150 * u, (bw - 40 * u) / 3);
+    for (int i = 0; i < 3; i++) game_button(cx - 1.5f * uw + i * uw + 4 * u, row + 58 * u, uw - 8 * u, 36 * u, UNITS[i], i == rg.pick_u, GH_UNIT + i);
+    smz_race_when(race_now() + pause_ms(), when, sizeof when);
+    snprintf(line, sizeof line, "Until %s", when);
+    gfx_text(cx, row + 108 * u, 22 * u, C(0x87, 0x93, 0xA6), 1, line);
+    float aw = fminf(240 * u, (bw - 48 * u) / 2);
+    game_button(cx - aw - 8 * u, row + 140 * u, aw, 40 * u, "Ask the others", 1, GH_ASK);
+    game_button(cx + 8 * u, row + 140 * u, aw, 40 * u, "Cancel", 0, GH_CANCEL);
+    static const HelpItem PICK[] = {{"LR", "<", "Amount"}, {"UD", "^", "Unit"}, {"A", "Enter", "Ask"}, {"B", "Esc", "Cancel"}};
+    help_prompt(cx, row + 196 * u, 26 * u, PICK, 4);
 }
 
 /* The countdown, the news, the chat box, the time left, the pause boxes and the result card, over the game at gx..gx+gw. */
@@ -2094,15 +2190,8 @@ static void race_draw(int64_t go_in, float gx, float gw, int ww, int wh, int one
         gfx_text(gx + gw / 2, 21 * u, 22 * u, C(0xF2, 0xA3, 0x3A), 1, m);
     }
     chat_notes(gx, gw, wh, (ends ? 60 : 16) * u, one_screen, !tracker);   /* the news under the time left */
-    if (rg.pick) {
-        char line[64], when[24];
-        int h = PAUSE_HOURS[rg.pick_i];
-        smz_race_when(race_now() + h * 3600000LL, when, sizeof when);
-        if (h < 24) snprintf(line, sizeof line, "<  in %d hour%s, %s  >", h, h > 1 ? "s" : "", when);
-        else snprintf(line, sizeof line, "<  in %d day%s, %s  >", h / 24, h > 24 ? "s" : "", when);
-        static const HelpItem PICK[] = {{"A", "Enter", "Ask the others"}, {"B", "Esc", "Cancel"}};
-        race_box(gx, gw, wh, "Pause until", line, PICK, 2);
-    } else if (r->state == RACE_RUNNING && r->vote_by[0] && !race_vote_open() && !rg.card) {   /* asked or answered: the others still to say */
+    if (rg.pick) pause_picker(gx, gw, wh);
+    else if (r->state == RACE_RUNNING && r->vote_by[0] && !race_vote_open() && !rg.card) {   /* asked or answered: the others still to say */
         static const HelpItem TAKE[] = {{"B", "Esc", "Take back"}};
         race_box(gx, gw, wh, "Pause the race?", "Waiting for the others to answer", TAKE, race_vote_back() && !tracker);
     } else if (race_vote_open() && !rg.card) {
@@ -2121,7 +2210,9 @@ static void race_draw(int64_t go_in, float gx, float gw, int ww, int wh, int one
     char title[32], sub[96], fsub[96];
     if (paused) { char when[24]; smz_race_when(r->resume_at, when, sizeof when); snprintf(sub, sizeof sub, "Goes on %s. Come back on this computer, from Championship.", when); }
     else if (cancelled && r->end_why[0]) snprintf(sub, sizeof sub, "%s", r->end_why);
-    else snprintf(sub, sizeof sub, "%s%s", smz_race_format_name(r->format), r->state == RACE_RUNNING ? ": the race goes on" : r->pauses ? ", paused" : "");
+    else if (r->state == RACE_RUNNING) snprintf(sub, sizeof sub, "%s: the race goes on", smz_race_format_name(r->format));
+    else if (r->pauses) snprintf(sub, sizeof sub, "%s, %d pause%s", smz_race_format_name(r->format), r->pauses, r->pauses > 1 ? "s" : "");
+    else snprintf(sub, sizeof sub, "%s", smz_race_format_name(r->format));
     char big[48] = "";   /* how it ended for a player with no time of their own */
     if (!paused && (!me || me->time_ms < 0)) {
         const SmzRacePlayer *first = NULL;
@@ -2151,7 +2242,9 @@ static void race_draw(int64_t go_in, float gx, float gw, int ww, int wh, int one
             if ((pl < r->n && p->place != pl + 1) || (pl == r->n && p->place)) continue;
             float ry = py + (list_y + 34 * row++) * u;
             char t[24], pos[8];
-            if (p->time_ms >= 0) fmt_time_cs(p->time_ms, t, sizeof t); else snprintf(t, sizeof t, "%s", p->left ? "Left" : r->state == RACE_RUNNING ? "racing" : "-");
+            if (p->time_ms >= 0) fmt_time_cs(p->time_ms, t, sizeof t);
+            else if (p->left) snprintf(t, sizeof t, "Left");
+            else snprintf(t, sizeof t, "%s%d%%", r->state == RACE_RUNNING ? "racing  " : "", p->progress < 0 ? 0 : p->progress > 100 ? 100 : p->progress);
             snprintf(pos, sizeof pos, p->place ? "%d" : "", p->place);
             SDL_Color c = p == me ? C(0xF2, 0xA3, 0x3A) : C(0xE8, 0xEC, 0xF2);
             gfx_text(px + 40 * u, ry, 22 * u, c, 0, pos);
@@ -2398,14 +2491,31 @@ static void play(int slot, int game_save_only)
             else if (pcode >= 0 || e.type == SDL_CONTROLLERBUTTONDOWN) help_note_pad(pad);
             if (e.type == SDL_QUIT) { running = 0; g_quit = 1; }
             else if (win2 && dual_event(&e, win2, ren2)) continue;
+            else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && e.button.windowID == SDL_GetWindowID(win)) {
+                float mx = (float)e.button.x, my = (float)e.button.y;
+#ifndef __EMSCRIPTEN__
+                int ow, oh, sw, sh;   /* the window's points to the renderer's pixels (web_poll_event did it on the web) */
+                SDL_GetRendererOutputSize(ren, &ow, &oh);
+                SDL_GetWindowSize(win, &sw, &sh);
+                if (sw > 0 && sh > 0) { mx = mx * ow / sw; my = my * oh / sh; }
+#endif
+                int id = exit_at || rg.card || leaving ? 0 : game_hit_at(mx, my);
+                if (id == GH_ASK_PAUSE && show) { if (race_pause_from_chat()) show = 0; }
+                else if (id == GH_CHAT_OFF && show) { rg.chat_off = !rg.chat_off; sfx_play(SFX_SELECT); }
+                else if (rg.pick && (id == GH_LESS || id == GH_MORE)) pause_amount(id == GH_LESS ? -1 : 1);
+                else if (rg.pick && id >= GH_UNIT && id < GH_UNIT + 3) pause_unit(id - GH_UNIT);
+                else if (rg.pick && id == GH_ASK) race_ask_pause();
+                else if (rg.pick && id == GH_CANCEL) { rg.pick = 0; sfx_play(SFX_BACK); }
+            }
             else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 SDL_Keycode k = e.key.keysym.sym;
                 key_typed = 0;
                 if (exit_at) continue;
                 if (rg.card) { if (k == SDLK_RETURN || k == SDLK_SPACE) { if (race_card_a()) exit_at = SDL_GetTicks(); } else if (k == SDLK_ESCAPE) { rg.card = 0; exit_at = SDL_GetTicks(); } continue; }
                 if (rg.pick) {
-                    if (k == SDLK_LEFT || k == SDLK_RIGHT) { rg.pick_i = (rg.pick_i + (k == SDLK_LEFT ? PAUSE_CHOICES - 1 : 1)) % PAUSE_CHOICES; sfx_play(SFX_MOVE); }
-                    else if (k == SDLK_RETURN || k == SDLK_SPACE) race_ask_pause();
+                    if (k == SDLK_LEFT || k == SDLK_RIGHT) pause_amount(k == SDLK_LEFT ? -1 : 1);
+                    else if (k == SDLK_UP || k == SDLK_DOWN) pause_unit(rg.pick_u + (k == SDLK_UP ? 1 : -1));
+                    else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) race_ask_pause();
                     else if (k == SDLK_ESCAPE) { rg.pick = 0; sfx_play(SFX_BACK); }
                     continue;
                 }
@@ -2429,12 +2539,14 @@ static void play(int slot, int game_save_only)
                     continue;
                 }
                 int own_key = (k == pad_key(PA_TRACKER) || k == pad_key(PA_LEAVE)) && !(k >= 32 && k < 127) && k != SDLK_RETURN && k != SDLK_KP_ENTER && k != SDLK_BACKSPACE;
+                if (show && tab == chat_tab && k == SDLK_F4) { if (race_pause_from_chat()) show = 0; continue; }
                 if (show && tab == chat_tab && !own_key && race_chat_key(k)) { key_typed = 1; continue; }   /* the tracker and leave keys act first, unless they are letters */
                 if (!show && !leaving && sc_key_press(k)) continue;   /* an item shortcut; it acts only in normal play */
                 if (k == SDLK_o && show && !leaving) { settings_open(); continue; }
                 if (leaving) {
-                    if (k == SDLK_p && rg.on && race_can_pause(go_in)) { rg.pick = 1; rg.pick_i = 1; }
-                    else if (k == SDLK_RETURN) { exit_at = SDL_GetTicks(); g_race_to_runs = rg.on && !race_leaving_abandons(); }
+                    if (k == SDLK_p && rg.on && race_can_pause(go_in)) pause_open();
+                    else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { exit_at = SDL_GetTicks(); g_race_to_runs = rg.on && !race_leaving_abandons(); }
+                    else if (rg.on && k != SDLK_ESCAPE && k != pad_key(PA_LEAVE)) continue;   /* in a race only its answers close the box */
                     leaving = 0;
                     continue;
                 }
@@ -2473,9 +2585,11 @@ static void play(int slot, int game_save_only)
                 int b = pcode;
                 if (exit_at) continue;
                 if (rg.card) { if (b == SDL_CONTROLLER_BUTTON_A) { if (race_card_a()) exit_at = SDL_GetTicks(); } else if (b == SDL_CONTROLLER_BUTTON_B) { rg.card = 0; exit_at = SDL_GetTicks(); } continue; }
-                if (rg.pick) {
-                    if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) { rg.pick_i = (rg.pick_i + (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? PAUSE_CHOICES - 1 : 1)) % PAUSE_CHOICES; sfx_play(SFX_MOVE); }
-                    else if (b == SDL_CONTROLLER_BUTTON_A) race_ask_pause();
+                if (rg.pick) {   /* Start asks too: on a pad whose A and B sit the other way round, it is the one button that can't cancel */
+                    if (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) pause_amount(b == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? -1 : 1);
+                    else if (b == SDL_CONTROLLER_BUTTON_DPAD_UP || b == SDL_CONTROLLER_BUTTON_DPAD_DOWN) pause_unit(rg.pick_u + (b == SDL_CONTROLLER_BUTTON_DPAD_UP ? 1 : -1));
+                    else if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER || b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) pause_unit(rg.pick_u + (b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER ? 1 : -1));
+                    else if (b == SDL_CONTROLLER_BUTTON_A || b == SDL_CONTROLLER_BUTTON_START) race_ask_pause();
                     else if (b == SDL_CONTROLLER_BUTTON_B) { rg.pick = 0; sfx_play(SFX_BACK); }
                     continue;
                 }
@@ -2512,11 +2626,13 @@ static void play(int slot, int game_save_only)
                     continue;
                 }
                 if (!show && !leaving && sc_pad_press(b)) continue;
+                if (show && tab == chat_tab && rg.on && b == SDL_CONTROLLER_BUTTON_Y && b != pad_code(PA_TRACKER) && b != pad_code(PA_LEAVE)) { if (race_pause_from_chat()) show = 0; continue; }
                 if (show && tab == chat_tab && b != pad_code(PA_TRACKER) && b != pad_code(PA_LEAVE) && race_chat_pad(b)) continue;
                 if (show && b == SDL_CONTROLLER_BUTTON_START && !leaving) { settings_open(); continue; }
-                if (leaving) {
-                    if (b == SDL_CONTROLLER_BUTTON_Y && rg.on && race_can_pause(go_in)) { rg.pick = 1; rg.pick_i = 1; }
+                if (leaving) {   /* X asks too, so a pad with Nintendo's X and Y swapped still reaches the picker */
+                    if ((b == SDL_CONTROLLER_BUTTON_Y || b == SDL_CONTROLLER_BUTTON_X) && rg.on && race_can_pause(go_in)) pause_open();
                     else if (b == SDL_CONTROLLER_BUTTON_A) { exit_at = SDL_GetTicks(); g_race_to_runs = rg.on && !race_leaving_abandons(); }
+                    else if (rg.on && b != SDL_CONTROLLER_BUTTON_B && b != pad_code(PA_LEAVE)) continue;   /* in a race only its answers close the box */
                     leaving = 0;
                     continue;
                 }
@@ -2568,6 +2684,7 @@ static void play(int slot, int game_save_only)
             int act = dual_take();
             if (act == DUAL_MENU && !exit_at) { done_popup = 0; exit_at = SDL_GetTicks(); }
             else if (act == DUAL_CREDITS) done_popup = 0;
+            else if (act == DUAL_PAUSE && rg.on && !rg.pick && !leaving && race_can_pause(go_in)) pause_open();
         }
         {   /* the panel's sounds, from what changed since the last frame */
             static int was_show = -1, was_tab, was_scroll, was_leaving, was_pause, was_follow, was_exit, was_vpanel, was_vrow, was_vchanges;
@@ -2659,6 +2776,7 @@ static void play(int slot, int game_save_only)
         if (rg.on) {
             race_in_game();
             go_in = ui.race.room.go_at ? ui.race.room.go_at - race_now() : 0;
+            g_go_in = go_in;
             if (rg.back && ui.race.room.state == RACE_RUNNING && go_in <= 0) rg.back = 0;   /* everyone is back and the countdown is over */
             if (ui.race.room.state == RACE_PAUSED && !rg.back && !rg.kept) { rg.kept = 1; race_keep_paused(); rg.card = CARD_PAUSED; rg.pick = 0; show = leaving = 0; }
         }
@@ -2897,7 +3015,7 @@ static void play(int slot, int game_save_only)
         float hud_bottom = daily && !show && gx < 90 ? daily_hud(&dr, finished, gx, gw, wh) : 0;
         if (gx < 90 && !ren2 && !show && !g_panels_hidden && !rw_open && !rg.card && settings_corner() < 2) {   /* no room beside the game: its corner */
             int goal = rg.draft && ui.race.room.state == RACE_RUNNING && go_in <= -6000;   /* a Draft's goal sits in that corner first */
-            corner_hud(&trk, &run, !daily ? -1 : finished ? final_ms : online_now_ms() - smz_daily_clock_from(&dr), rg.on && !rg.daily ? &ui.race.room : NULL, gx, (goal ? 56 : 14) * (wh / 720.0f), wh);
+            corner_hud(&trk, &run, !daily ? -1 : finished ? final_ms : online_now_ms() - smz_daily_clock_from(&dr), gx, (goal ? 56 : 14) * (wh / 720.0f), wh);
         }
         if (rw_open) rewind_bar(rw, rw_dir, gx, gw, wh);   /* no side panels: the only room left is a corner of the game */
         {   /* a new hint, and the short notes (states, slots) while playing */
@@ -2920,6 +3038,7 @@ static void play(int slot, int game_save_only)
             gfx_text(x, y - px / 2, px, C(0x87, 0x93, 0xA6), 0, "Tracker");
             gfx_fade(1);
         }
+        g_nhit = 0;
         if (show && !ren2) {
             size_t owl;
             const uint8_t *ow = emu_wram(&owl);
@@ -2941,7 +3060,7 @@ static void play(int slot, int game_save_only)
                              finished_before ? (unsigned)run.metroid_cleared : trk.metroid_cleared, trk.metroid_total};
             DualFrame df = {&trk, &disc, discovered_only, have_logic ? in_logic : NULL, ow, sram, owl, sl, have_live ? &live : NULL, daily ? &dr : NULL,
                             !daily ? -1 : finished ? final_ms : online_now_ms() - smz_daily_clock_from(&dr), finished ? &fc : NULL, done_popup != 0, states, QSLOTS, &qslot, rg.on ? &ui.race.room : NULL,
-                            daily ? &rg.dchat : NULL, daily_say, rg.me};
+                            daily ? &rg.dchat : NULL, daily_say, rg.me, rg.on && !rg.pick && !rg.card && race_can_pause(go_in)};
             dual_draw(ren2, &df, bw, bh);
             present2();
             ren = top;

@@ -82,6 +82,7 @@ static int request(const char *what, const char *fields, int with_token, int fin
         }
         free(body);
     }
+    if (!strcmp(what, "pause") || !strcmp(what, "vote")) fprintf(stderr, "race %s: HTTP %d\n", what, code);   /* a pause that never reached the server shows here */
     if (!strcmp(what, "leave")) { pthread_mutex_lock(&mu); token[0] = 0; since = 0; pthread_mutex_unlock(&mu); return 0; }   /* gone either way */
     if (code >= 500 && !strstr(buf, "\"error\"")) code = -1;   /* the proxy's own page while the server restarts: a short outage, not a no */
     pthread_mutex_lock(&mu);

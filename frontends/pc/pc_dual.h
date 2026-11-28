@@ -27,9 +27,10 @@ typedef struct {
     const SmzDailyChat *chat;   /* a daily run: its window's chat, on the CHAT tab as a race's; else NULL */
     void (*say)(const char *text);   /* sends a line to that chat */
     const char *me;             /* the player's name there, not offered to mute */
+    int can_pause;              /* a race that can be asked to pause now: the CHAT tab offers it */
 } DualFrame;
 
-enum { DUAL_NONE, DUAL_MENU, DUAL_CREDITS };
+enum { DUAL_NONE, DUAL_MENU, DUAL_CREDITS, DUAL_PAUSE };
 
 void dual_open(int slot, const SmzRun *run);
 void dual_close(void);

@@ -29,7 +29,7 @@ static const char *const TAB_NAMES[TAB_COUNT] = {"RUN", "ITEMS", "CHECKS", "MAP"
 
 enum { HIT_TAB, HIT_ZOOM, HIT_SLOT, HIT_SHORTCUT, HIT_PICK, HIT_PICK_CLEAR, HIT_PICK_CLOSE, HIT_REGION, HIT_HINT, HIT_REVEAL, HIT_REVEAL_REGION, HIT_CENTER, HIT_FOLLOW, HIT_DUNGEONS, HIT_AREA,
        HIT_CHIP, HIT_MINI_CHIP, HIT_CONFIG, HIT_HOTKEY, HIT_RESET, HIT_LEAVE, HIT_FIN_MENU, HIT_FIN_CREDITS, HIT_FIN_BACK,
-       HIT_PHRASE, HIT_CHAT_OFF, HIT_MUTE, HIT_ROUTE_SHOW, HIT_ROUTE_ROOMS };
+       HIT_PHRASE, HIT_CHAT_OFF, HIT_MUTE, HIT_ROUTE_SHOW, HIT_ROUTE_ROOMS, HIT_ASK_PAUSE };
 enum { DRAG_NONE, DRAG_SCROLL, DRAG_PAN };
 
 typedef struct { float x, y, w, h; int id, arg; } Hit;
@@ -216,15 +216,18 @@ float race_lanes(const SmzRace *r, float x, float y, float w, float u)
     return y;
 }
 
-static void button(float x, float y, float w, float h, const char *label, int enabled, int id, int arg)
+/* lit: drawn in the accent colour (a toggle that is on, or the button that matters most on the page) */
+static void button_lit(float x, float y, float w, float h, const char *label, int enabled, int lit, int id, int arg)
 {
     int down = P.on && P.has_hit && P.hit.id == id && P.hit.arg == arg;
-    gfx_chamfer(x, y, w, h, 3, C(0x25, 0x32, 0x4A));
-    gfx_chamfer(x + 1, y + 1, w - 2, h - 2, 2, down ? C(0x2E, 0x4A, 0x6B) : C(0x14, 0x1B, 0x27));
+    gfx_chamfer(x, y, w, h, 3, lit ? AMBER : C(0x25, 0x32, 0x4A));
+    gfx_chamfer(x + 1, y + 1, w - 2, h - 2, 2, down ? C(0x2E, 0x4A, 0x6B) : lit ? C(0x3A, 0x2C, 0x14) : C(0x14, 0x1B, 0x27));
     float px = fit_px(label, w - 8 * u, 14 * u, 9 * u);
-    gfx_text(x + w / 2, y + (h - px) / 2, px, enabled ? TEXT : C(0x4A, 0x55, 0x66), 1, label);
+    gfx_text(x + w / 2, y + (h - px) / 2, px, !enabled ? C(0x4A, 0x55, 0x66) : lit ? AMBER : TEXT, 1, label);
     if (enabled) add_hit(x, y, w, h, id, arg);
 }
+
+static void button(float x, float y, float w, float h, const char *label, int enabled, int id, int arg) { button_lit(x, y, w, h, label, enabled, 0, id, arg); }
 
 static void icon_at(const char *icon, const SDL_Rect *src, float x, float y, float w, float h, int alpha)
 {
@@ -673,12 +676,9 @@ static void page_chat(float top)
     const char *const *ph = r ? PHRASES : SMZ_DAILY_PHRASE;
     float x = 12 * u, w = W - 24 * u, bh = 30 * u, gap = 6 * u, bw = (w - 3 * gap) / 4;
     float y = page_begin(TAB_CHAT, 0, top, (float)W, H - top) + 8 * u;
-    for (int i = 0; i < np; i++) {   /* two rows of phrases, a tap sends one */
-        float bx = x + (i % 4) * (bw + gap), by = y + (i / 4) * (bh + gap);
-        gfx_rect(bx, by, bw, bh, chat_off ? C(0x10, 0x16, 0x1F) : C(0x1D, 0x24, 0x30));
-        gfx_text(bx + bw / 2, by + 8 * u, fit_px(ph[i], bw - 8 * u, 13 * u, 8 * u), chat_off ? DIM : TEXT, 1, ph[i]);
-        if (!chat_off) add_hit(bx, by, bw, bh, HIT_PHRASE, i);
-    }
+    if (r && F.can_pause) { button_lit(x, y, w, 34 * u, "Ask to pause the race", 1, 1, HIT_ASK_PAUSE, 0); y += 34 * u + gap + 2 * u; }
+    for (int i = 0; i < np; i++)   /* two rows of phrases, a tap sends one */
+        button(x + (i % 4) * (bw + gap), y + (i / 4) * (bh + gap), bw, bh, ph[i], !chat_off, HIT_PHRASE, i);
     y += 2 * (bh + gap) + 4 * u;
     int n = 0;   /* the players: a race's, or who spoke in the daily's chat; a tap mutes or unmutes */
     for (int i = r ? 0 : nl - 1; r ? i < r->n : i >= 0; i += r ? 1 : -1) {
@@ -692,18 +692,14 @@ static void page_chat(float top)
         float tw = gfx_text_width(13 * u, s) + 16 * u;
         if (x + tw > W - 24 * u - gfx_text_width(13 * u, "Chat off") - 16 * u || n == RACE_LINES) break;
         snprintf(chat_pid[n], sizeof chat_pid[n], "%s", pid);
-        gfx_rect(x, y, tw, 24 * u, C(0x10, 0x16, 0x1F));
-        gfx_text(x + 8 * u, y + 5 * u, 13 * u, is_muted(pid) ? DIM : TEXT, 0, s);
-        add_hit(x, y, tw, 24 * u, HIT_MUTE, n++);
+        button_lit(x, y, tw, 26 * u, s, 1, 0, HIT_MUTE, n++);
         x += tw + gap;
     }
     x = 12 * u;
     const char *off = chat_off ? "Chat off" : "Chat on";
     float ow = gfx_text_width(13 * u, off) + 16 * u;
-    gfx_rect(W - 12 * u - ow, y, ow, 24 * u, chat_off ? C(0x3A, 0x2C, 0x14) : C(0x10, 0x16, 0x1F));
-    gfx_text(W - 12 * u - ow / 2, y + 5 * u, 13 * u, AMBER, 1, off);
-    add_hit(W - 12 * u - ow, y, ow, 24 * u, HIT_CHAT_OFF, 0);
-    y += 34 * u;
+    button_lit(W - 12 * u - ow, y, ow, 26 * u, off, 1, chat_off, HIT_CHAT_OFF, 0);
+    y += 36 * u;
     if (!r && F.daily && online_now_ms() >= F.daily->closes_at) y = wrapped(x, y, w, 14 * u, DIM, "The window has closed: the chat is over.") + 6 * u;
     if (SDL_GetTicks() < chat_why_until) y = wrapped(x, y, w, 14 * u, AMBER, chat_why) + 6 * u;
     for (int i = nl - 1; i >= 0; i--) {   /* newest first */
@@ -1065,6 +1061,7 @@ static void do_hit(const Hit *h)
         } else if (F.say) F.say(SMZ_DAILY_PHRASE[h->arg]);
         break;
     case HIT_CHAT_OFF: chat_off = !chat_off; break;
+    case HIT_ASK_PAUSE: action = DUAL_PAUSE; break;
     case HIT_MUTE:
         if (h->arg < RACE_LINES) {
             const char *pid = chat_pid[h->arg];
