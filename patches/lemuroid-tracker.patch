@@ -4133,7 +4133,7 @@ index 6d06420..38aba2d 100644
              }
              if (data?.hasExtra(GameMenuContract.RESULT_CHANGE_TILT_CONFIG) == true) {
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameScreenViewModel.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameScreenViewModel.kt
-index 8f91e6c..9912463 100644
+index 8f91e6c..0bdf7f6 100644
 --- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameScreenViewModel.kt
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameScreenViewModel.kt
 @@ -16,6 +16,10 @@ import com.swordfish.lemuroid.app.mobile.feature.settings.SettingsManager
@@ -4236,7 +4236,7 @@ index 8f91e6c..9912463 100644
      }
  
      suspend fun reset() =
-@@ -309,21 +352,40 @@ class BaseGameScreenViewModel(
+@@ -309,21 +352,41 @@ class BaseGameScreenViewModel(
  
      override fun onCreate(owner: LifecycleOwner) {
          super.onCreate(owner)
@@ -4263,6 +4263,7 @@ index 8f91e6c..9912463 100644
      ): Boolean {
 +        Smz3Hotkeys.host = hotkeyHost
 +        if (com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Rewind.isOpen) return Smz3Hotkeys.onKey(appContext, event)   // the rewind screen's keys
++        if (com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3RaceState.onKey?.invoke(event) == true) return true
 +        if (com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3ScreenMode.onKey(event)) return true
 +        if (Smz3Shortcuts.onKey(appContext, event)) return true
 +        if (Smz3Hotkeys.onKey(appContext, event)) return true
@@ -6376,7 +6377,7 @@ index 0000000..76a0cb6
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Hotkeys.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Hotkeys.kt
 new file mode 100644
-index 0000000..9ccac31
+index 0000000..28aa8c3
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Hotkeys.kt
 @@ -0,0 +1,213 @@
@@ -6412,7 +6413,7 @@ index 0000000..9ccac31
 +    SIDE_PANELS("Hide side panels", listOf(KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_THUMBR)),
 +
 +    /** Pressed on the tracker's own screen, which a touch gave the pad to: the pad goes back to the game. */
-+    FOCUS_GAME("Back to the game", listOf(KeyEvent.KEYCODE_BUTTON_THUMBL)),
++    FOCUS_GAME("Back to the game", listOf(KeyEvent.KEYCODE_BUTTON_THUMBR)),   // the tracker button; L3 does nothing on two sticks
 +}
 +
 +/**
@@ -6583,7 +6584,7 @@ index 0000000..9ccac31
 +        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return code in consumed
 +        pressed.add(code)
 +        val match = Smz3HotkeyAction.entries
-+            .filter { it != Smz3HotkeyAction.FOCUS_GAME }   // L3 + R3 opens the menu from the game
++            .filter { it != Smz3HotkeyAction.FOCUS_GAME }   // only on the tracker's own screen
 +            .map { it to keys(context, it) }
 +            .filter { (_, keys) -> code in keys && pressed.containsAll(keys) }
 +            .maxByOrNull { (_, keys) -> keys.size } ?: return false
@@ -8179,10 +8180,10 @@ index 0000000..0574a4b
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
 new file mode 100644
-index 0000000..277f82d
+index 0000000..a1fa6bd
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1450 @@
+@@ -0,0 +1,1497 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -8231,6 +8232,7 @@ index 0000000..277f82d
 +            focusGame()
 +            return true
 +        }
++        if (event.action == android.view.KeyEvent.ACTION_DOWN && panel?.chatKey(event.keyCode, event.repeatCount == 0) == true) return true
 +        return super.dispatchKeyEvent(event)
 +    }
 +
@@ -9073,9 +9075,10 @@ index 0000000..277f82d
 +        if (race.phrases != phrasesShown) {
 +            phrasesShown = race.phrases
 +            phraseBox.removeAllViews()
++            phraseViews.clear()
 +            for (row in race.phrases.chunked(4)) {
 +                val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-+                for (p in row) line.addView(chatButton(p) { said(Smz3RaceState.say(p)) }.apply { textSize = 12f }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
++                for (p in row) line.addView(chatButton(p) { said(Smz3RaceState.say(p)) }.apply { textSize = 12f; phraseViews += this }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
 +                phraseBox.addView(line)
 +            }
 +        }
@@ -9091,6 +9094,51 @@ index 0000000..277f82d
 +        muteRow.removeAllViews()
 +        for ((pid, name) in others) {
 +            muteRow.addView(chatButton((if (pid in race.muted) "UNMUTE " else "MUTE ") + name) { race.toggleMute(pid) }.apply { textSize = 12f })
++        }
++        pickPlayer(playerPick)
++    }
++
++    private val phraseViews = mutableListOf<View>()
++    private var phrasePick = 0
++    private var playerPick = -1
++    private var playerShown: View? = null
++
++    /** The pad on the CHAT tab (the landscape overlay, or the second screen once a touch gave it the pad): A sends the
++     * phrase Left and Right picked, Up and Down pick a player, X mutes them, Select turns chat on or off, Y asks to pause.
++     * [first] is a press, not a repeat. True when the key was taken. */
++    fun chatKey(code: Int, first: Boolean): Boolean {
++        val race = Smz3RaceState
++        if (selectedTab != CHAT_TAB || !race.on) return false
++        when (code) {
++            android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> chatMove(if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1, 0)
++            android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN -> chatMove(0, if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) -1 else 1)
++            android.view.KeyEvent.KEYCODE_BUTTON_A -> if (first) race.phrases.getOrNull(phrasePick)?.let { said(race.say(it)) }
++            android.view.KeyEvent.KEYCODE_BUTTON_X -> if (first) race.others().getOrNull(playerPick)?.let { race.toggleMute(it.first) }
++            android.view.KeyEvent.KEYCODE_BUTTON_SELECT -> if (first) { race.toggleChat(); said(null) }
++            android.view.KeyEvent.KEYCODE_BUTTON_Y -> if (first && !race.daily) { if (race.canPause) race.askPause?.invoke() else said("A pause cannot be asked now") }
++            else -> return false
++        }
++        return true
++    }
++
++    /** Left and Right through the phrases, Up and Down through the players; false off the CHAT tab. */
++    fun chatMove(dx: Int, dy: Int): Boolean {
++        if (selectedTab != CHAT_TAB || !Smz3RaceState.on) return false
++        if (dx != 0 && phraseViews.isNotEmpty()) {
++            phrasePick = (phrasePick + dx + phraseViews.size) % phraseViews.size
++            setPadFocus(phraseViews[phrasePick])
++        }
++        val n = Smz3RaceState.others().size
++        if (dy != 0 && n > 0) pickPlayer(if (playerPick < 0) (if (dy > 0) 0 else n - 1) else (playerPick + dy + n) % n)
++        return true
++    }
++
++    private fun pickPlayer(i: Int) {
++        playerShown?.foreground = null
++        playerPick = i
++        playerShown = muteRow.getChildAt(i)?.apply {
++            foreground = android.graphics.drawable.GradientDrawable().apply { setStroke(dp(2), Smz3Box.GOLD); cornerRadius = dp(3).toFloat() }
++            requestRectangleOnScreen(android.graphics.Rect(0, 0, width, height), false)
 +        }
 +    }
 +
@@ -9987,10 +10035,10 @@ index 0000000..f5b88e6
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3ScreenMode.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3ScreenMode.kt
 new file mode 100644
-index 0000000..9821178
+index 0000000..44b0ff5
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3ScreenMode.kt
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,199 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -10033,9 +10081,16 @@ index 0000000..9821178
 +        r3Alone = false
 +    }
 +
++    /** A pad with no right stick, where L3 is the tracker button (docs/BUTTONS.md); on two sticks L3 does nothing alone. */
++    private fun oneStick(d: android.view.InputDevice?): Boolean {
++        if (d == null) return false
++        val axes = intArrayOf(android.view.MotionEvent.AXIS_Z, android.view.MotionEvent.AXIS_RZ, android.view.MotionEvent.AXIS_RX, android.view.MotionEvent.AXIS_RY)
++        return axes.none { d.getMotionRange(it) != null }
++    }
++
 +    /**
-+     * Pad keys in single-screen mode: R3 pressed and released on its own opens and closes the tracker, and goes on to
-+     * the rest so combos with it (L3 + R3 opens the menu) still work; while the tracker covers the game (landscape),
++     * Pad keys in single-screen mode: R3 (L3 on a pad with one stick) pressed and released on its own opens and closes
++     * the tracker, and goes on to the rest so combos with it (L3 + R3 opens Lemuroid's menu) still work; while the tracker covers the game (landscape),
 +     * L1 and R1 change tab, the d-pad moves through the page, A presses and B closes it. True when the key was used here.
 +     */
 +    fun onKey(event: android.view.KeyEvent): Boolean {
@@ -10044,16 +10099,17 @@ index 0000000..9821178
 +        val down = event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0
 +        if (down) {
 +            held.add(code)
-+            r3Alone = if (code == android.view.KeyEvent.KEYCODE_BUTTON_THUMBR) held.size == 1 else false
++            r3Alone = if (trackerKey(event)) held.size == 1 else false
 +        } else if (event.action == android.view.KeyEvent.ACTION_UP) {
 +            held.remove(code)
 +        }
 +        val overlay = trackerOpen.value && landscape
++        if (trackerKey(event)) {
++            if (event.action == android.view.KeyEvent.ACTION_UP && r3Alone) { r3Alone = false; toggleTracker() }
++            return false
++        }
++        if (overlay && event.action == android.view.KeyEvent.ACTION_DOWN && Smz3Tracker.embedded?.chatKey(code, down) == true) return true
 +        when (code) {
-+            android.view.KeyEvent.KEYCODE_BUTTON_THUMBR -> {
-+                if (event.action == android.view.KeyEvent.ACTION_UP && r3Alone) { r3Alone = false; toggleTracker() }
-+                return false
-+            }
 +            android.view.KeyEvent.KEYCODE_BUTTON_L1 -> if (overlay) { if (down) Smz3Tracker.embedded?.step(-1) } else return false
 +            android.view.KeyEvent.KEYCODE_BUTTON_R1 -> if (overlay) { if (down) Smz3Tracker.embedded?.step(1) } else return false
 +            android.view.KeyEvent.KEYCODE_BUTTON_B -> if (overlay) { if (down) close() } else return false
@@ -10067,10 +10123,14 @@ index 0000000..9821178
 +        return true
 +    }
 +
++    private fun trackerKey(e: android.view.KeyEvent) = e.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_THUMBR ||
++        (e.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_THUMBL && oneStick(e.device))
++
 +    private fun close() { closeFocused.value = false; trackerOpen.value = false }
 +
 +    private fun padMove(dx: Int, dy: Int) {
 +        if (closeFocused.value) { if (dy < 0) closeFocused.value = false; return }
++        if (Smz3Tracker.embedded?.chatMove(dx, dy) == true) return
 +        if (Smz3Tracker.embedded?.move(dx, dy) == false && dy > 0) closeFocused.value = true
 +    }
 +
@@ -13854,10 +13914,10 @@ index 0000000..a8c4787
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
 new file mode 100644
-index 0000000..e1926ed
+index 0000000..19ef5b0
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
-@@ -0,0 +1,735 @@
+@@ -0,0 +1,760 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -13950,6 +14010,8 @@ index 0000000..e1926ed
 +    /** A pause can be asked now (the CHAT tab shows its button); [askPause] opens the picker over the game. */
 +    @Volatile var canPause = false
 +    var askPause: (() -> Unit)? = null
++    /** The race's own buttons in game (Select + Start opens the leave box), before the hotkeys and the game get them. */
++    var onKey: ((KeyEvent) -> Boolean)? = null
 +
 +    // The race clock as the server counts it: from the start without the pauses, frozen in a pause's 20 s lead.
 +    @Volatile var clockOn = false
@@ -14087,6 +14149,7 @@ index 0000000..e1926ed
 +        autoPending = rejoin != null && RaceClient.autoFile(activity).exists()
 +        Smz3RaceState.clockOn = false; Smz3RaceState.clockStop = -1L
 +        Smz3RaceState.canPause = false
++        Smz3RaceState.onKey = { e -> selectStart(e) && handleBack() }
 +        Smz3RaceState.askPause = { main.post { if (on && canPause() && !kept && box?.isShowing != true) { if (!Smz3Tracker.onSecondScreen) Smz3ScreenMode.trackerOpen.value = false; showPicker() } } }
 +        RunStore.load(activity, RaceClient.SLOT)?.settings?.let { s ->
 +            val j = runCatching { JSONObject(s) }.getOrDefault(JSONObject())
@@ -14122,9 +14185,10 @@ index 0000000..e1926ed
 +        hold = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen).apply {
 +            setContentView(holdRoot)
 +            setCancelable(false)
-+            setOnKeyListener { _, k, e ->   // every key stops here; B or back asks to leave
++            setOnKeyListener { _, k, e ->   // every key stops here; B, back or Select + Start asks to leave
 +                val out = k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_BUTTON_B || k == KeyEvent.KEYCODE_ESCAPE
 +                if (out && e.action == KeyEvent.ACTION_UP) showHoldLeave(false)
++                if (selectStart(e)) showHoldLeave(false)
 +                true
 +            }
 +            show()
@@ -14144,6 +14208,7 @@ index 0000000..e1926ed
 +        Smz3RaceState.clockOn = false
 +        Smz3RaceState.canPause = false
 +        Smz3RaceState.askPause = null
++        Smz3RaceState.onKey = null
 +        RaceClient.forgetLive(activity)   // closed on purpose: no way back to it from the menu
 +        setHeld(false)
 +        // back from a pause and gone again counts as abandoning; a game paused here only closes
@@ -14153,7 +14218,19 @@ index 0000000..e1926ed
 +        Thread { RaceClient.drain(1500); RaceClient.now(if (leaving) "leave" else "forget") }.apply { start(); join(3000) }
 +    }
 +
-+    /** The back button in a race: the abandon prompt, with the pause when it can be asked. True when it took the press. */
++    private val padHeld = HashSet<Int>()
++
++    /** True on the press that makes Select + Start, held together in either order. */
++    private fun selectStart(e: KeyEvent): Boolean {
++        val k = e.keyCode
++        if (k != KeyEvent.KEYCODE_BUTTON_SELECT && k != KeyEvent.KEYCODE_BUTTON_START) return false
++        if (e.action == KeyEvent.ACTION_UP) { padHeld.remove(k); return false }
++        if (e.action != KeyEvent.ACTION_DOWN || e.repeatCount > 0) return false
++        padHeld += k
++        return padHeld.size == 2
++    }
++
++    /** The back button in a race (or Select + Start): the abandon prompt, with the pause when it can be asked. True when it took the press. */
 +    fun handleBack(): Boolean {
 +        if (!on || (state != "running" && !back) || kept) return false
 +        if (card?.isShowing == true || box?.isShowing == true || leaveBox?.isShowing == true || askBox?.isShowing == true) return true
@@ -14167,6 +14244,7 @@ index 0000000..e1926ed
 +                Smz3Box.Option(stay) { },
 +            )
 +            back = { }; backLabel = stay
++            if (canPause()) keys = listOf(Triple(KeyEvent.KEYCODE_BUTTON_Y, "Pause", { if (canPause()) showPicker() }))
 +            chosen = options.size - 1   // staying is the default: A and B swap places on Nintendo-layout handhelds
 +        }.show()
 +        return true
@@ -14460,7 +14538,7 @@ index 0000000..e1926ed
 +    private fun table(): String = sorted().joinToString("\n") { p -> listOf(place(p), p.optString("name"), timeOf(p)).filter { it.isNotEmpty() }.joinToString("   ") }
 +
 +    /** The resume time, from a minute to a week from now; the others vote on it. Left and Right (or the rows) change the
-+     * length, the unit row goes through minutes, hours and days. */
++     * length, Up and Down (or the unit row) go through minutes, hours and days, A or Start asks, B cancels. */
 +    private fun showPicker() {
 +        var unit = 1
 +        var i = 2
@@ -14472,22 +14550,28 @@ index 0000000..e1926ed
 +        boxKind = "pick"
 +        val b = Smz3Box(activity)
 +        fun move(d: Int) { i = (i + d).coerceIn(0, PAUSE_UNITS[unit].third.size - 1); b.message = line() }
-+        fun nextUnit() {
-+            unit = (unit + 1) % PAUSE_UNITS.size
++        val ask = { RaceClient.send("pause", JSONObject().put("resumeAt", resumeAt()), true); Smz3Finish.cue(6); boxKind = "" }
++        fun setUnit(next: Int) {
++            if (next == unit) return
++            unit = next
 +            i = if (unit == 0) 5 else 0   // 15 minutes, 1 hour, 1 day
-+            b.options = pickRows(PAUSE_UNITS[unit].first + "s", ::move, ::nextUnit, cancel, ::resumeAt)
++            b.options = pickRows(PAUSE_UNITS[unit].first + "s", ask, ::move, { setUnit((unit + 1) % PAUSE_UNITS.size) }, cancel)
 +            b.message = line()
 +        }
 +        box = b.apply {
 +            title = "Pause until"; message = line()
-+            options = pickRows(PAUSE_UNITS[unit].first + "s", ::move, ::nextUnit, cancel, ::resumeAt)
++            options = pickRows(PAUSE_UNITS[unit].first + "s", ask, ::move, { setUnit((unit + 1) % PAUSE_UNITS.size) }, cancel)
 +            step = { move(it) }
++            upDown = { setUnit((unit - it).coerceIn(0, PAUSE_UNITS.size - 1)) }   // Up: the longer unit
++            keys = listOf(Triple(KeyEvent.KEYCODE_BUTTON_START, "", ask))
++            aLabel = "Ask"
 +            back = cancel; backLabel = "Cancel"
 +        }.show()
 +    }
 +
-+    private fun pickRows(unit: String, move: (Int) -> Unit, nextUnit: () -> Unit, cancel: () -> Unit, resumeAt: () -> Long) = listOf(
-+        Smz3Box.Option("Ask the others") { RaceClient.send("pause", JSONObject().put("resumeAt", resumeAt()), true); Smz3Finish.cue(6); boxKind = "" },
++    /** The picker's rows, for touch; the pad's A always takes the first, as Up and Down change the unit there. */
++    private fun pickRows(unit: String, ask: () -> Unit, move: (Int) -> Unit, nextUnit: () -> Unit, cancel: () -> Unit) = listOf(
++        Smz3Box.Option("Ask the others") { ask() },
 +        Smz3Box.Option("Longer", keep = true) { move(1) },
 +        Smz3Box.Option("Shorter", keep = true) { move(-1) },
 +        Smz3Box.Option("Minutes, hours or days", unit, keep = true) { nextUnit() },
@@ -14504,6 +14588,7 @@ index 0000000..e1926ed
 +        box = Smz3Box(activity).apply {
 +            title = "Pause the race?"; message = "$who asks to pause until ${whenAt(at)}"
 +            options = listOf(Smz3Box.Option("Yes") { yes() }, Smz3Box.Option("No") { no() })
++            chosen = -1; onA = yes; aLabel = "Yes"   // nothing lit at first: A says yes, B no, Up and Down light a row
 +            back = no; backLabel = "No"
 +        }.show()
 +    }
@@ -15935,10 +16020,10 @@ index 0000000..5d5d9a6
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Box.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Box.kt
 new file mode 100644
-index 0000000..04e6e52
+index 0000000..6f340b0
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Box.kt
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,228 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.annotation.SuppressLint
@@ -15963,7 +16048,9 @@ index 0000000..04e6e52
 +/**
 + * A prompt over the game drawn like the shared menus (cut corners, the chosen row glowing amber, the menu font, the
 + * button bar), in place of the system dialogs. Up and down choose a row, A takes it, B does [back]; Left and Right go to
-+ * [step] when it is set (a value that the message shows). Rows take touches too.
++ * [step] when it is set (a value that the message shows), Up and Down to [upDown] instead of the rows when that is set,
++ * and the [keys] buttons to their own actions. With [chosen] -1 no row is lit: A does [onA] until Up or Down lights one.
++ * Rows take touches too.
 + */
 +class Smz3Box(private val activity: Activity) {
 +    /** A row; a [keep] row does its action and leaves the box up (a value to change by touch). */
@@ -15976,6 +16063,12 @@ index 0000000..04e6e52
 +    var back: (() -> Unit)? = null
 +    var backLabel = "Back"
 +    var step: ((Int) -> Unit)? = null
++    var upDown: ((Int) -> Unit)? = null
++    var onA: (() -> Unit)? = null
++    var aLabel = "Choose"
++    /** More buttons: a key code, its label on the button bar (none when empty; one letter fits the circle) and its
++     * action, which runs once the box is closed. */
++    var keys: List<Triple<Int, String, () -> Unit>> = emptyList()
 +    /** The title's colour: gold by default. */
 +    var accent = GOLD
 +    var chosen = 0
@@ -15987,7 +16080,7 @@ index 0000000..04e6e52
 +    fun show(): Smz3Box {
 +        if (activity.isFinishing) return this
 +        dismiss()
-+        chosen = chosen.coerceIn(0, maxOf(0, options.size - 1))
++        chosen = if (chosen < 0 && onA != null) -1 else chosen.coerceIn(0, maxOf(0, options.size - 1))
 +        val v = BoxView(activity, this)
 +        view = v
 +        dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen).apply {
@@ -16005,18 +16098,22 @@ index 0000000..04e6e52
 +    private fun key(k: Int, e: KeyEvent): Boolean {
 +        if (e.action != KeyEvent.ACTION_DOWN) return true
 +        when (k) {
-+            KeyEvent.KEYCODE_DPAD_UP -> move(-1)
-+            KeyEvent.KEYCODE_DPAD_DOWN -> move(1)
++            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
++                val d = if (k == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
++                upDown?.let { it(d); Smz3Finish.cue(1) } ?: move(d)
++            }
 +            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> step?.let { it(if (k == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1); Smz3Finish.cue(1) }
-+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> choose(chosen)
++            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER ->
++                if (chosen < 0) onA?.let { dismiss(); Smz3Finish.cue(3); it() } else choose(chosen)
 +            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> back?.let { dismiss(); Smz3Finish.cue(5); it() }
++            else -> keys.firstOrNull { it.first == k }?.let { dismiss(); Smz3Finish.cue(3); it.third() }
 +        }
 +        return true
 +    }
 +
 +    private fun move(d: Int) {
-+        if (options.size < 2) return
-+        chosen = (chosen + d + options.size) % options.size
++        if (options.size < 2 && chosen >= 0) return
++        chosen = if (chosen < 0) (if (d > 0) 0 else options.size - 1) else (chosen + d + options.size) % options.size
 +        Smz3Finish.cue(1)
 +        view?.invalidate()
 +    }
@@ -16137,8 +16234,9 @@ index 0000000..04e6e52
 +
 +            // the buttons this box takes
 +            val items = ArrayList<Pair<String, String>>()
-+            if (box.options.isNotEmpty()) items += "A" to "Choose"
++            if (box.options.isNotEmpty() || box.onA != null) items += "A" to box.aLabel
 +            if (box.back != null) items += "B" to box.backLabel
++            for ((code, label, _) in box.keys) if (label.isNotEmpty()) items += KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_BUTTON_") to label
 +            if (box.step != null) items.add(0, "<>" to "Change")
 +            fill.color = Color.rgb(0x0C, 0x11, 0x19); c.drawRect(px + 4 * u, py + ph - 40 * u, px + pw - 4 * u, py + ph - 4 * u, fill)
 +            hint(c, Paint(text), fill, px + pw - 24 * u, py + ph - 22 * u, 22 * u, items)
