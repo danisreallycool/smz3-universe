@@ -3349,6 +3349,8 @@ static void menu_button(UiButton b)
 }
 
 /* The name and room code screens from the keyboard: typed characters the on-screen keyboard has go straight in. */
+static int g_name_typed;   /* the name was last changed by typing, so Enter saves it */
+
 static void name_typed(const char *text)
 {
     static const char KEYS[] = "1234567890QWERTYUIOPASDFGHJKL-ZXCVBNM.'! ";   /* KEY_CHARS in smz3_ui.c, and Space */
@@ -3360,17 +3362,24 @@ static void name_typed(const char *text)
         ui.name[ui.name_len] = 0;
         added = 1;
     }
-    if (added) sfx_play(SFX_SELECT);
+    if (added) { sfx_play(SFX_SELECT); g_name_typed = 1; }
 }
 
-/* Backspace deletes, Enter is Save (or Join), Esc is Back; the printable keys only type. 1 when the key was taken. */
+/* Backspace deletes, Esc is Back, the printable keys only type. Enter right after typing is Save (or Join); otherwise it is
+ * the pad's A on the grid, since Steam Input sends a pad's A and B as Enter and Esc. 1 when the key was taken. */
 static int name_key(SDL_Keycode k)
 {
     if (fx_busy()) return 1;
     if (k == SDLK_BACKSPACE) { if (ui.name_len) { ui.name[--ui.name_len] = 0; sfx_play(SFX_BACK); } return 1; }
-    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { ui_input(&ui, BTN_START); menu_button(BTN_A); return 1; }   /* Start moves to Save */
-    if (k == SDLK_ESCAPE) { menu_button(BTN_B); return 1; }
-    return k >= 32 && k < 127;   /* SDL_TEXTINPUT brings the character */
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+        if (g_name_typed) ui_input(&ui, BTN_START);   /* Start moves to Save */
+        g_name_typed = 0;
+        menu_button(BTN_A);
+        return 1;
+    }
+    if (k == SDLK_ESCAPE) { g_name_typed = 0; menu_button(BTN_B); return 1; }
+    if (k < 32 || k >= 127) { g_name_typed = 0; return 0; }
+    return 1;   /* SDL_TEXTINPUT brings the character */
 }
 
 static void window_main(int start_slot)
@@ -3521,6 +3530,7 @@ static void window_main(int start_slot)
                 else if (ok) menu_button(b);
             } else if (pcode >= 0) {
                 /* directions come from the polling below (so holding repeats); here the buttons */
+                g_name_typed = 0;
                 UiButton b = BTN_A;
                 int ok = 1;
                 switch (pcode) {
@@ -3544,14 +3554,15 @@ static void window_main(int start_slot)
                 SDL_GetRendererOutputSize(ren2, &bw, &bh);
                 SDL_GetWindowSize(win2, &sw, &sh);
                 idle_tap(e.button.x * (float)bw / sw, e.button.y * (float)bh / sh);
-            } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && !settings_active()) {
+            } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
                 int ww, wh;
                 SDL_GetRendererOutputSize(ren, &ww, &wh);
                 float k = (float)ww / UI_W < (float)wh / UI_H ? (float)ww / UI_W : (float)wh / UI_H;
                 int lx = (int)((e.button.x - (ww - UI_W * k) / 2) / k), ly = (int)((e.button.y - (wh - UI_H * k) / 2) / k);
                 int hb = help_hint_tap(lx, ly);   /* a hint in the bottom bar is its button */
-                if (fx_busy()) {} else if (welcome_active()) welcome_click(lx, ly); else if (hb >= 0) menu_button((UiButton)hb); else { ui_before = ui; ui_touch(&ui, lx, ly); menu_cue(ui_cue(&ui_before, &ui, -1)); }
-            } else if (e.type == SDL_DROPFILE) {
+                if (fx_busy()) {} else if (settings_active()) { if (hb >= 0) menu_button((UiButton)hb); else settings_click(lx, ly); }
+                else if (welcome_active()) welcome_click(lx, ly); else if (hb >= 0) menu_button((UiButton)hb); else { ui_before = ui; ui_touch(&ui, lx, ly); menu_cue(ui_cue(&ui_before, &ui, -1)); }
+            } else if (e.type == SDL_MOUSEWHEEL && settings_active()) settings_wheel(e.wheel.y); else if (e.type == SDL_DROPFILE) {
                 note(accept_rom(e.drop.file));
                 g_base_checked = 0;
                 welcome_added();
@@ -3840,8 +3851,21 @@ static int dual_displays(int mode, int *top, int *bottom)
     *bottom = 1 - *top;
     return 1;
 }
+
+static int is_steam_deck(void)
+{
+    if (getenv("SteamDeck") && atoi(getenv("SteamDeck"))) return 1;
+    char buf[64] = {0};
+    FILE *fp = fopen("/sys/class/dmi/id/product_name", "rb");
+    if (!fp) return 0;
+    size_t n = fread(buf, 1, sizeof buf - 1, fp);
+    fclose(fp);
+    buf[n] = 0;
+    return icase_has(buf, "Jupiter") || icase_has(buf, "Galileo");
+}
 #else
 static int dual_displays(int mode, int *top, int *bottom) { (void)mode; (void)top; (void)bottom; return 0; }
+static int is_steam_deck(void) { return 0; }
 #endif
 
 int main(int argc, char **argv)
@@ -3893,6 +3917,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < SDL_NumJoysticks(); i++) if (SDL_IsGameController(i)) { pad = SDL_GameControllerOpen(i); break; }
     pad_set_device(pad);
     if (pad && (pad_handheld_labels() || pad_virtual_handheld())) help_note_pad(pad);   /* a handheld's own pad: its buttons from the first screen */
+    if (is_steam_deck()) { if (pad) help_note_pad(pad); help_prefer_pad(); }
     update_cleanup();
     window_main(start);
     sync_quit();

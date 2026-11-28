@@ -6,9 +6,10 @@
 #include "pc_pad.h"
 
 enum { K_XBOX, K_PS, K_NINTENDO };
-static int using_pad, pad_kind;
+static int using_pad, pad_kind, pad_first;
 
-void help_note_keyboard(void) { using_pad = 0; }
+void help_prefer_pad(void) { pad_first = using_pad = 1; }
+void help_note_keyboard(void) { if (!pad_first) using_pad = 0; }
 int help_pad_in_use(void) { return using_pad; }
 
 void help_note_pad(SDL_GameController *c)

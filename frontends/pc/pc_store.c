@@ -146,13 +146,17 @@ void store_roms_get(char sm[512], char z3[512])
     sm[0] = z3[0] = 0;
     size_t n;
     char *t = (char *)store_read(store_path("config.txt"), &n);
-    if (!t) return;
-    t[n] = 0;
-    for (char *line = strtok(t, "\n"); line; line = strtok(NULL, "\n")) {
-        if (!strncmp(line, "sm=", 3)) snprintf(sm, 512, "%s", line + 3);
-        else if (!strncmp(line, "z3=", 3)) snprintf(z3, 512, "%s", line + 3);
+    if (t) {
+        t[n] = 0;
+        for (char *line = strtok(t, "\n"); line; line = strtok(NULL, "\n")) {
+            if (!strncmp(line, "sm=", 3)) snprintf(sm, 512, "%s", line + 3);
+            else if (!strncmp(line, "z3=", 3)) snprintf(z3, 512, "%s", line + 3);
+        }
+        free(t);
     }
-    free(t);
+    /* base/ copied in by hand, or config.txt naming files that moved (another home, an old install): the kept copies count */
+    if (!sm[0] || access(sm, F_OK)) { const char *p = store_path("base/supermetroid.sfc"); if (!access(p, F_OK)) snprintf(sm, 512, "%s", p); }
+    if (!z3[0] || access(z3, F_OK)) { const char *p = store_path("base/alttp.sfc"); if (!access(p, F_OK)) snprintf(z3, 512, "%s", p); }
 }
 
 void store_roms_set(const char *sm, const char *z3)

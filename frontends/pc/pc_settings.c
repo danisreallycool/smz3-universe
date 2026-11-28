@@ -355,14 +355,22 @@ void settings_open_files(void)
     const char *home = getenv("HOME");
     if (!home) home = getenv("USERPROFILE");
     char start[1024] = ".";
-    if (home) {
+    size_t ln;
+    char *last = (char *)store_read(store_path("browse.txt"), &ln);
+    struct stat lst;
+    if (last) { last[ln] = 0; last[strcspn(last, "\r\n")] = 0; }
+    if (last && last[0] && !stat(last, &lst) && S_ISDIR(lst.st_mode)) snprintf(start, sizeof start, "%s", last);
+    else if (home) {
         snprintf(start, sizeof start, "%s/Downloads", home);
         struct stat st;
         if (stat(start, &st) || !S_ISDIR(st.st_mode)) snprintf(start, sizeof start, "%s", home);
     }
+    free(last);
     list_dir(start);
     screen = S_FILES;
 }
+
+static void remember_folder(void) { store_write(store_path("browse.txt"), cwd, strlen(cwd)); }
 
 static void leave_files(void)
 {
@@ -372,6 +380,7 @@ static void leave_files(void)
 static void file_pick(int row)
 {
     if (row == 0) {
+        remember_folder();
         hk.note(hk.setup(cwd));
         leave_files();
     } else if (row == 1) go_up();
@@ -380,7 +389,7 @@ static void file_pick(int row)
         char full[1400];
         snprintf(full, sizeof full, "%s/%s", cwd, e.name);
         if (e.dir) list_dir(full);
-        else { hk.note(hk.setup(full)); leave_files(); }
+        else { remember_folder(); hk.note(hk.setup(full)); leave_files(); }
     }
 }
 
@@ -440,6 +449,20 @@ void settings_nav(UiButton b)
         } else if (screen == S_FILES) file_pick(cursor);
     }
     clamp_scroll(rows_of());
+}
+
+void settings_click(int x, int y)
+{
+    if (screen == S_OFF || screen == S_REBIND || screen == S_SCBIND || x < 8 || x >= 312 || y < 32) return;
+    int i = (y - 32) / ROW_H, r = scroll + i;
+    if (i >= SHOWN || r >= rows_of()) return;
+    if (r == cursor) settings_nav(BTN_A);   /* the second click on a row, or a double click, opens it */
+    else { cursor = r; clamp_scroll(rows_of()); }
+}
+
+void settings_wheel(int dy)
+{
+    for (int i = 0; i < 3 && dy; i++) settings_nav(dy > 0 ? BTN_UP : BTN_DOWN);
 }
 
 int settings_raw(const SDL_Event *e, int code)

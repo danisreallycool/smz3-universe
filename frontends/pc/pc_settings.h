@@ -81,6 +81,10 @@ void settings_cfg_change(int row, int dir);
 void settings_cfg_reset(void);
 /* A menu button (from the keyboard or the controller). */
 void settings_nav(UiButton b);
+/* A left click at x, y of the 320 x 240 area: picks a row, and opens the row already picked. */
+void settings_click(int x, int y);
+/* The mouse wheel: dy > 0 moves the cursor up. */
+void settings_wheel(int dy);
 /* Raw events while a button is being assigned; returns 1 when the event was used. */
 int settings_raw(const SDL_Event *e, int pad_code);
 /* Draws the screen in a 320 x 240 area scaled by k at (ox, oy). */

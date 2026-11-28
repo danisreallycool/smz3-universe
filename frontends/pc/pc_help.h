@@ -10,6 +10,8 @@
 typedef struct { const char *pad, *kb, *label; } HelpItem;
 
 void help_note_keyboard(void);
+/* Pad prompts whatever arrives: a Steam Deck, where Steam Input can turn the pad into keys and a mouse. */
+void help_prefer_pad(void);
 void help_note_pad(SDL_GameController *c);
 int help_pad_in_use(void);
 
