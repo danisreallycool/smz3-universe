@@ -5087,7 +5087,7 @@ index 0000000..66a41a2
 +    ui3dsDrawRect(0, 0, 320, 240, PALETTE[C_BG]);
 +    ui3dsDrawStringWithNoWrapping(scr, 0, 18, 320, 32, PALETTE[C_ACCENT], HALIGN_CENTER, "MAP RANDO");
 +    ui3dsDrawStringWithNoWrapping(scr, 0, 34, 320, 48, PALETTE[C_TEXT], HALIGN_CENTER, "Building your seed");
-+    char t[12];
++    char t[24];
 +    snprintf(t, sizeof t, "%u:%02u", secs / 60, secs % 60);
 +    bigText(160 - ui3dsGetStringWidth(t, 0, 0xffff, 32) / 2, 60, 32, PALETTE[C_TEXT], t);
 +    static const char *const steps[2] = { "Loading data", "Placing items" };
