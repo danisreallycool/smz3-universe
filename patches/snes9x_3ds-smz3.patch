@@ -3287,10 +3287,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..3e2a123
+index 0000000..4d7cd4b
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6796 @@
+@@ -0,0 +1,6823 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -8363,7 +8363,7 @@ index 0000000..3e2a123
 +    raceWhen(r->vote_at, when, sizeof when);
 +    snprintf(line, sizeof line, "%s asks to pause until %s", who, when);
 +    textFit(8, 80, 304, 0xE8ECF2, line);
-+    fill(12, ASK_BTN_Y, 156, ASK_BTN_Y + 32, 0xF2A33A); text(12, ASK_BTN_Y + 9, 0x10161F, "A  Yes", HALIGN_CENTER, 156);
++    fill(12, ASK_BTN_Y, 156, ASK_BTN_Y + 32, 0x1D2430); text(12, ASK_BTN_Y + 9, 0xE8ECF2, "A  Yes", HALIGN_CENTER, 156);   // neither is the default
 +    fill(164, ASK_BTN_Y, 308, ASK_BTN_Y + 32, 0x1D2430); text(164, ASK_BTN_Y + 9, 0xE8ECF2, "B  No", HALIGN_CENTER, 308);
 +}
 +
@@ -9338,6 +9338,18 @@ index 0000000..3e2a123
 +
 +void smz3RunClosing(void) { if (smz3IsRun()) goalsLeave(false); }
 +
++// The game menu by buttons in a race (docs/BUTTONS.md): Select + Start in either order, the emulator's own menu hotkey, or
++// a button bound to it.
++static bool raceMenuKeys(unsigned keysDown)
++{
++    u32 held = hidKeysHeld();
++    if (((keysDown & KEY_START) && (held & KEY_SELECT)) || ((keysDown & KEY_SELECT) && (held & KEY_START))) return true;
++    unsigned took = boundKeys();
++    for (int i = 0; i < BTN_COUNT; i++) if ((took & keysDown & BTN_KEYS[i]) && inBtn[i] == BIND_MENU) return true;
++    return settings3DS.UseGlobalEmuControlKeys ? settings3DS.GlobalButtonHotkeys[HOTKEY_OPEN_MENU].IsHeld(keysDown)
++                                               : settings3DS.ButtonHotkeys[HOTKEY_OPEN_MENU].IsHeld(keysDown);
++}
++
 +unsigned smz3TrackerKeys(unsigned keysDown, bool *openMenu)
 +{
 +    *openMenu = false;
@@ -9362,19 +9374,26 @@ index 0000000..3e2a123
 +        if (rg.pick) {
 +            if (keysDown & (KEY_LEFT | KEY_RIGHT)) racePickStep(keysDown & KEY_LEFT ? -1 : 1);
 +            else if (keysDown & (KEY_UP | KEY_DOWN)) { int u = pauseUnit(rg.pickI) + (keysDown & KEY_UP ? 1 : -1); if (u >= 0 && u <= 2) racePickUnit(u); }
-+            else if (keysDown & KEY_A) raceAskPause();
++            else if (keysDown & (KEY_A | KEY_START)) raceAskPause();
 +            else if (keysDown & KEY_B) { rg.pick = false; uiCueSound(UI_CUE_BACK); dirty = true; }
-+        } else if (raceVoteOpen() && (keysDown & (KEY_A | KEY_B))) raceVote(keysDown & KEY_A);
-+        else {   // waiting on the others: B takes the request or the yes back, Start or a bound button opens the game menu
++        } else if (raceMenuKeys(keysDown)) *openMenu = true;
++        else if (raceVoteOpen() && (keysDown & (KEY_A | KEY_B))) raceVote(keysDown & KEY_A);
++        else {   // waiting on the others: B takes the request or the yes back, Start opens the game menu
 +            if (raceCanWithdraw() && (keysDown & KEY_B)) raceVote(false);
-+            unsigned took = boundKeys();
-+            for (int i = 0; i < BTN_COUNT; i++) if ((took & keysDown & BTN_KEYS[i]) && inBtn[i] == BIND_MENU) *openMenu = true;
-+            if ((keysDown & KEY_START) || (settings3DS.UseGlobalEmuControlKeys ? settings3DS.GlobalButtonHotkeys[HOTKEY_OPEN_MENU].IsHeld(keysDown)
-+                                                                               : settings3DS.ButtonHotkeys[HOTKEY_OPEN_MENU].IsHeld(keysDown))) *openMenu = true;
++            if (keysDown & KEY_START) *openMenu = true;
 +        }
 +        return ~(unsigned)KEY_TOUCH;
 +    }
-+    if (raceWaiting() || raceFrozen()) return ~(unsigned)KEY_TOUCH;   // the game takes no button before the start, nor while it stands still
++    if (raceWaiting() || raceFrozen()) {   // the game takes no button before the start, nor while it stands still; the menu and CHAT do
++        static bool selectAlone;   // CHAT's Select turns chat on or off when let go, unless it was the start of Select + Start
++        bool menu = raceMenuKeys(keysDown);
++        if (menu) { *openMenu = true; selectAlone = false; }
++        else if (keysDown & KEY_SELECT) selectAlone = !(hidKeysHeld() & KEY_START);
++        if ((hidKeysUp() & KEY_SELECT) && selectAlone && tab == TAB_CHAT && !rg.kb) { rg.chatOff = !rg.chatOff; uiCueSound(UI_CUE_SELECT); dirty = true; }
++        if (hidKeysUp() & KEY_SELECT) selectAlone = false;
++        return ~(unsigned)KEY_TOUCH;
++    }
++    if (rg.on && (keysDown & KEY_START) && (hidKeysHeld() & KEY_SELECT)) { *openMenu = true; return boundKeys() | KEY_START | KEY_SELECT; }   // Select first: Start never reaches the game
 +    if (cardState != 1) {
 +        unsigned took = boundKeys();   // a bound button never reaches the game
 +        if (noStatesUntil && (keysDown & ~KEY_TOUCH)) { noStatesUntil = 0; dirty = true; return took | (keysDown & ~KEY_TOUCH); }   // the button that closes it does nothing else
@@ -9812,7 +9831,8 @@ index 0000000..3e2a123
 +
 +// The dialog's buttons on the bottom screen, under the menu (the tracker comes back with the next swap).
 +#define PD_BTN_Y 150
-+static void drawDialogButtons(const char *title, bool ask)
++#define PD_PAUSE_Y 192
++static void drawDialogButtons(const char *title, bool ask, bool pause)
 +{
 +    gfxScreen_t menuScreen = settings3DS.SecondScreen;
 +    int menuWidth = settings3DS.SecondScreenWidth;
@@ -9827,6 +9847,7 @@ index 0000000..3e2a123
 +        fill(12, PD_BTN_Y, 156, PD_BTN_Y + 32, 0xF2A33A); text(12, PD_BTN_Y + 9, 0x10161F, "A  Yes", HALIGN_CENTER, 156);
 +        fill(164, PD_BTN_Y, 308, PD_BTN_Y + 32, 0x1D2430); text(164, PD_BTN_Y + 9, 0xE8ECF2, "B  No", HALIGN_CENTER, 308);
 +    } else { fill(80, PD_BTN_Y, 240, PD_BTN_Y + 32, 0xF2A33A); text(80, PD_BTN_Y + 9, 0x10161F, "A  OK", HALIGN_CENTER, 240); }
++    if (pause) { fill(80, PD_PAUSE_Y, 240, PD_PAUSE_Y + 32, 0x1D2430); text(80, PD_PAUSE_Y + 9, 0xE8ECF2, "Y  Ask to pause", HALIGN_CENTER, 240); }
 +    impl3dsFlushScreen(GFX_BOTTOM, false, false);
 +    gfxScreenSwapBuffers(GFX_BOTTOM, false);
 +    settings3DS.SecondScreen = menuScreen;
@@ -9835,19 +9856,23 @@ index 0000000..3e2a123
 +}
 +
 +static u16 *pdTracker;   // the bottom screen's buffer that shows the tracker again once a dialog closes
++static bool pdPause;   // the dialog was closed with Y (or its button) to ask for a pause
 +
-+// A dialog over the list until A (true) or B (false), or a tap on its Yes or No (OK) button on the bottom screen.
-+static bool pauseDialog(const PauseRow *rows, int n, int cursor, int scroll, int slot, const char *title, const char *body, bool ask, const char *legend = NULL)
++// A dialog over the list until A (true) or B (false), or a tap on its Yes or No (OK) button on the bottom screen. With
++// pause, Y asks to pause instead (false, and pdPause set).
++static bool pauseDialog(const PauseRow *rows, int n, int cursor, int scroll, int slot, const char *title, const char *body, bool ask, const char *legend = NULL, bool pause = false)
 +{
 +    uiCueSound(UI_CUE_OPEN);
 +    if (!legend) legend = ask ? "A Yes B No" : "A OK";
-+    drawDialogButtons(title, ask);
++    pdPause = false;
++    drawDialogButtons(title, ask, pause);
 +    int answer = -1;
 +    while (aptMainLoop() && answer < 0) {
 +        hidScanInput();
 +        u32 down = hidKeysDown();
 +        if (down & KEY_A) answer = 1;
 +        else if (down & KEY_B) answer = !ask;
++        else if (pause && (down & KEY_Y)) { pdPause = true; answer = 0; }
 +        else if (down & KEY_TOUCH) {
 +            touchPosition t;
 +            hidTouchRead(&t);
@@ -9855,7 +9880,7 @@ index 0000000..3e2a123
 +                if (ask && t.px >= 12 && t.px < 156) answer = 1;
 +                else if (ask && t.px >= 164 && t.px < 308) answer = 0;
 +                else if (!ask && t.px >= 80 && t.px < 240) answer = 1;
-+            }
++            } else if (pause && t.py >= PD_PAUSE_Y && t.py < PD_PAUSE_Y + 32 && t.px >= 80 && t.px < 240) { pdPause = true; answer = 0; }
 +        }
 +        if (answer < 0) drawPause(rows, n, cursor, scroll, slot, NULL, title, body, legend);
 +    }
@@ -10049,13 +10074,15 @@ index 0000000..3e2a123
 +                if (act == 1) { raceOpenPick(); result = SMZ3_PAUSE_RESUME; goto done; }   // the time is picked over the game
 +                break;
 +            case PM_RUNS:
-+                if (act == 1 && (raceRunning() ? pauseDialog(rows, n, cursor, scroll, slot, "Leave the race", "Your rivals see you leave, and the race can't be joined again. Leave it?", true)
++                if (act == 1 && (raceRunning() ? pauseDialog(rows, n, cursor, scroll, slot, "Leave the race", "Your rivals see you leave, and the race can't be joined again. Leave it?", true,
++                                                             raceCanPause() ? "A Leave B Stay Y Ask to pause" : "A Leave B Stay", raceCanPause())
 +                                               : pauseDialog(rows, n, cursor, scroll, slot, "Back to main menu", "The run keeps its time and progress. Go back to the main menu?", true))) {
 +                    uiCueSound(UI_CUE_CONFIRM);
 +                    quitFade(rows, n, cursor, scroll, slot, "A Choose Left Right Change B Resume");
 +                    result = SMZ3_PAUSE_RUNS;
 +                    goto done;
 +                }
++                if (act == 1 && pdPause) { raceOpenPick(); result = SMZ3_PAUSE_RESUME; goto done; }   // Y in the leave box: the length over the game
 +                break;
 +            case PM_RESTART:
 +                if (act == 1 && pauseDialog(rows, n, cursor, scroll, slot, "Restart", "The game starts over from its own save. Restart it?", true)) {
