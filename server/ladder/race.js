@@ -282,7 +282,7 @@ module.exports = function race(ctx) {
   function view(room, you) {
     const v = { code: room.code, game: room.game, state: room.state, format: room.format, size: room.size, public: room.public, creator: room.creator,
       startAt: room.startAt, goAt: room.goAt || room.startAt, endAt: room.endAt, players: standings(room), endWhy: room.endWhy,
-      resumeAt: room.resumeAt, pauses: room.pauses || 0, vote: room.vote || undefined };
+      resumeAt: room.resumeAt, pauses: room.pauses || 0, pausedMs: room.pausedMs || 0, vote: room.vote || undefined };   // pausedMs: the clients' race clock
     if (room.state !== 'open') { v.seed = room.seed; v.settings = room.settings; if (room.draft) v.draft = room.draft; }
     if (room.format === 'draft' && room.startAt) v.limitAt = room.startAt + DRAFT_MS + (room.pausedMs || 0);
     return v;
