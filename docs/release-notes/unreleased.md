@@ -74,10 +74,13 @@ Changes on main since v0.15.0, for the next release's notes. Not built or tested
   (loading the data, placing the items) with the try under way, a bar, and "Usually 1 to 3 minutes".
 - The tracker of a Map Rando run has a ROUTE tab (PC, web, Android, 3DS): the seed's logic steps, each with the items it
   opens and their area and room. Steps the player has done are ticked by the items they hold; the rest stay hidden
-  until asked for. A new "Cozy Map Rando" row (Beginner settings, off the ladder) shows 5 steps; a custom Map Rando
+  until asked for. A new "Cozy Map Rando" row (off the ladder) shows 5 steps; a custom Map Rando
   run starts with Helps off and shows all, a limited number or none as its Helps option says. "Hide rooms" leaves only
   the items. Presets, Original, ladder, race, daily, weekly and monthly runs never show it ("Spoilers are off in this
   mode"). The seeds the game comes with have no route.
+- Cozy Map Rando: Map Rando's beginner logic (no hard tech), save states and rewind, the whole map shown from the start
+  with four tiers of item markers, and upstream's Max quality of life (fast doors, elevators and saves, full refills,
+  respin, skipped Mother Brain fight).
 - Linux handhelds: the Ports launcher unpacks the app on the card instead of /tmp, which is RAM there, and clears a copy
   left by a run the system closed.
 - PC: a run that cannot be made shows why in a box you close with A, instead of a line that the screen cut short.

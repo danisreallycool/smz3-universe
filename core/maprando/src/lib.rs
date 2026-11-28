@@ -18,7 +18,7 @@ use maprando::randomize::{
     SaveLocationState, TraverserPair, assign_map_areas, get_difficulty_tiers, get_objectives, make_locked_door_data,
     randomize_doors,
 };
-use maprando::settings::{RandomizerSettings, StartLocationMode};
+use maprando::settings::{MapRevealLevel, RandomizerSettings, StartLocationMode};
 use maprando::traverse::Traverser;
 use maprando_game::{GameData, HubLocation, Item, VertexKey};
 use maprando_logic::LocalState;
@@ -223,7 +223,20 @@ fn settings_of(st: &State, json: &str) -> Result<RandomizerSettings> {
         s.item_progression_settings = read_preset("item-progression", p)?;
     }
     if let Some(p) = field("qol") {
-        s.quality_of_life_settings = read_preset("quality-of-life", p)?;
+        // "<preset>+Map": that preset with the whole map shown from the start (upstream's own reveal settings, all Full)
+        let (name, whole_map) = p.strip_suffix("+Map").map_or((p, false), |n| (n, true));
+        s.quality_of_life_settings = read_preset("quality-of-life", name)?;
+        if whole_map {
+            let r = &mut s.quality_of_life_settings.initial_map_reveal_settings;
+            r.preset = None;
+            for l in [
+                &mut r.map_stations, &mut r.save_stations, &mut r.refill_stations, &mut r.ship, &mut r.objectives,
+                &mut r.area_transitions, &mut r.items1, &mut r.items2, &mut r.items3, &mut r.items4, &mut r.other,
+            ] {
+                *l = MapRevealLevel::Full;
+            }
+            r.all_areas = true;
+        }
     }
     if let Some(p) = field("objectives") {
         s.objective_settings = read_preset("objectives", p)?;

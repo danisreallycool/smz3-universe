@@ -2914,7 +2914,7 @@ void ui_draw(SmzUi *u)
             if (k >= MODE_PRESET) snprintf(desc, sizeof desc, "%s", pre[k - MODE_PRESET].desc);
             else if (k == 7) snprintf(desc, sizeof desc, "Casual Boots, Standard, AD Keys: own tables");
             else if (k == 6 && u->mode_list) snprintf(desc, sizeof desc, "Pick the preset and skill yourself");
-            else if (k == 8) snprintf(desc, sizeof desc, "Beginner settings, 5 route helps");
+            else if (k == 8) snprintf(desc, sizeof desc, "Easy logic, full map, max QoL, 5 route helps");
             else if (k == 0) snprintf(desc, sizeof desc, "%s", chill(u)->desc);
             else if (k == 1) snprintf(desc, sizeof desc, "%s", original(u)->desc);
             else if (k == 2) snprintf(desc, sizeof desc, "Pick every option yourself");
