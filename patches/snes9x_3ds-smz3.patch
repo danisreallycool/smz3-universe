@@ -8436,7 +8436,7 @@ index 0000000..f10c069
 +{
 +    bool news = overlayNews(), chat = overlayChat();
 +    unsigned said = chat ? (unsigned)(rg.sayAt % 100000) + 1 : 0;
-+    if (!rg.on) return daily && (news || chat) ? (int)(((unsigned)(news ? rg.newsSeq % 1000 + 1 : 0) * 31 + said) | 1) : 0;   // the daily: only the news and chat
++    if (!rg.on) return daily && (news || chat) ? (int)(((unsigned)(news ? rg.newsSeq % 1000 + 1 : 0) * 31 + said) << 1 | 1) : 0;   // the daily: only the news and chat
 +    int64_t go = raceGoIn();
 +    int count = go > 0 ? (int)((go + 999) / 1000) : go > -1000 && rg.room.state == RACE_RUNNING ? 0 : -1;
 +    if (count != rg.lastCount) {
@@ -8457,7 +8457,7 @@ index 0000000..f10c069
 +    h = h * 31 + (asking ? (rg.pick ? rg.pickI + 2 : 1) : 0);
 +    h = h * 31 + (goal ? 1 : 0);
 +    h = h * 31 + (unsigned)rg.room.state;   // a card shown while running reads again once the race is over
-+    return (int)(h | 1);
++    return (int)(h << 1 | 1);   // never 0; a shift, not h | 1, which loses a change in the last bit
 +}
 +
 +// The news in the top right corner of the game: a rival's (or in the daily, a player's finish) for a few seconds.
