@@ -45,10 +45,25 @@ module.exports = function goals(ctx) {
         delete runs[run];
       }
   }
-  function save() {
-    fs.writeFileSync(FILE + '.tmp', JSON.stringify(db));
-    fs.renameSync(FILE + '.tmp', FILE);
+  // Saved every few seconds when something changed, and on the way out.
+  let dirty = false;
+  const save = () => { dirty = true; };
+  function flush() {
+    if (!dirty) return;
+    try {
+      fs.writeFileSync(FILE + '.tmp', JSON.stringify(db));
+      fs.renameSync(FILE + '.tmp', FILE);
+      dirty = false;
+    } catch (e) { console.log('goals.json not saved:', e.message); }
   }
+  // A settled month's runs are only read while it is the month before (its World tab and the targets it sets).
+  function prune(now) {
+    const keep = monthOf(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 1, 1));
+    for (const k of Object.keys(db.runs)) if (ymOf(k) < keep && db.months[k] && db.months[k].settled) { delete db.runs[k]; dirty = true; }
+  }
+  setInterval(() => { prune(clock()); flush(); }, 5000).unref();
+  process.on('exit', flush);
+  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => process.exit(0));   // exit runs every module's flush
   const readCatalog = () => JSON.parse(fs.readFileSync(CATALOG, 'utf8'));   // read every time: it can be edited live
 
   const monthOf = t => new Date(t).toISOString().slice(0, 7);
@@ -160,7 +175,7 @@ module.exports = function goals(ctx) {
     if (req.method === 'POST' && url.pathname === '/api/goals/report') {
       if (limited('goals', ip, REPORTS_PER_HOUR)) return send(res, 429, { error: 'slow down' }), true;
       readJson(req, res, b => {
-        if (!onlyKeys(b, ['install', 'run', 'online', 'counts', 'player', 'country']) || !daily.validInstall(b.install) || !/^[A-Za-z0-9_-]{1,64}$/.test(String(b.run || '')) ||
+        if (!onlyKeys(b, ['install', 'run', 'online', 'counts', 'player', 'country']) || !daily.validInstall(b.install) || !/^(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9_-]{1,64}$/.test(String(b.run || '')) ||
             !b.counts || typeof b.counts !== 'object' || Array.isArray(b.counts)) return send(res, 400, { error: 'invalid' });
         const m = keyOf(gameOfRun(b.run), monthOf(now)), byInst = (db.runs[m] = db.runs[m] || {}), runs = (byInst[b.install] = byInst[b.install] || {});
         if (!runs[b.run] && Object.keys(runs).length >= (cat.runsPerInstallPerMonth || 60)) return send(res, 429, { error: 'too many runs this month' });
