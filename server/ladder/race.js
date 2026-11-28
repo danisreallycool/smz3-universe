@@ -40,7 +40,8 @@ const SM_RULES = { logic: 'tournament', placement: 'split', race: 'true' };
 const Z3_FORMATS = { full: { tournament: 'true' }, sprint: { goals: 'fast_ganon', tower_open: '2', ganon_open: '2', tournament: 'true' },
   half: { goals: 'fast_ganon', tower_open: '4', ganon_open: '4', tournament: 'true' } };
 const DRAFT_MS = 30 * 60 * 1000;    // a Draft ends here even if nobody reached the goal
-const DRAFT_MIN_MS = 30 * 1000;     // a Draft finish this soon can't be real
+const DRAFT_MIN_MS = 60 * 1000;     // a Draft finish this soon can't be real, nor one under DRAFT_SHARE of its estimate
+const DRAFT_SHARE = 0.2;
 const DRAFT_POOL = 6;               // Drafts made and checked ahead, so closing a room doesn't wait for the generator
 const ROOM_MS = 3600 * 1000;        // a room that never gets going
 const IDLE_LIST_MS = 60 * 1000;     // an open room whose creator stopped asking is no longer listed
@@ -54,13 +55,18 @@ const PAUSE_KEEP_MS = 7 * 24 * 3600 * 1000;   // a paused race is cancelled this
 const BACK_WAIT_MS = 10 * 60 * 1000;          // from the resume time, the players back wait this long for the rest
 const VOTE_MS = 90 * 1000;          // a pause request nobody else answers runs out: the games are held meanwhile
 const LEAD_MS = 20 * 1000;          // the last confirm to the start: every device loads its game and holds the first frame
-const MIN_MS = 3 * 60 * 1000;
+// The shortest Championship finish per game and format, well under the fastest real runs (as server.js's ladder floors).
+const MIN = 60 * 1000;
+const MIN_MS = { smz3: { full: 60 * MIN, half: 45 * MIN, sprint: 30 * MIN }, sm: { full: 25 * MIN },
+  z3: { full: 50 * MIN, half: 25 * MIN, sprint: 15 * MIN } };
+const minMs = room => room.format === 'draft' ? Math.max(DRAFT_MIN_MS, ((room.draft || {}).estimateMin || 0) * MIN * DRAFT_SHARE)
+  : (MIN_MS[room.game || 'smz3'] || MIN_MS.smz3)[room.format] || MIN_MS.smz3.full;
 const LOG_KEEP = 200;
 const CHAT_LEN = 80, CHAT_PER_MIN = 12, EVENT_LEN = 40;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 module.exports = function race(ctx) {
-  const { DIR, hmac, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
+  const { DIR, hmac, rankHold, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
   const clock = ctx.now || Date.now;
   const r = require('./redis')({ host: process.env.SMZ3_REDIS_HOST || '127.0.0.1', port: Number(process.env.SMZ3_REDIS_PORT || 6379), db: Number(process.env.SMZ3_REDIS_DB || 5) });
   const K = s => 'smz3:' + s;
@@ -454,13 +460,13 @@ module.exports = function race(ctx) {
           // A finish queued while the server was down keeps the moment it happened, never later than its arrival.
           const at = Number(b.finishAt), down = (room.outages || []).some(([from, to]) => at >= from && at <= to);
           const timeMs = raceMs(room, Number.isFinite(at) && down && at <= now && at >= room.goAt ? at : now);
-          if (timeMs < (room.format === 'draft' ? DRAFT_MIN_MS : MIN_MS)) return fail(res, 400, 'invalid time');
+          if (timeMs < minMs(room)) return fail(res, 400, 'invalid time');
           // a Draft's goal may open no check at all (enemies, rupees), so its finish is trusted: only the time is checked
           const verdict = room.format === 'draft' ? {} : await new Promise(done => verifyProof('race', room.settings, { proof: b.proof }, timeMs, (err, v) => done(err ? { err } : v)));
-          if (verdict.err) return fail(res, 400, verdict.err);   // a proof that can't have happened: the finish doesn't count
+          if (verdict.err) { console.log('race finish refused', room.id, timeMs, verdict.err); return fail(res, 400, 'not accepted'); }   // the finish doesn't count
           me.timeMs = timeMs; me.progress = 100;
           room.vote = null;   // no pause after the first finish
-          if (verdict.suspect) me.held = verdict.reason;   // counts for the race; its ladder entry waits for a review
+          if (verdict.suspect) { me.held = verdict.reason; console.log('race finish held', room.id, timeMs, verdict.reason); }   // counts for the race; its ladder entry waits for a review
           note(room, 'finish', me.pid, me.name + ' finished');
           if (!duel(room) && !room.endAt) room.endAt = now + FORMATS[room.format].countdownMin * 60000;
           if (room.format === 'draft' && room.endAt) room.endAt = Math.min(room.endAt, room.startAt + DRAFT_MS);
@@ -493,11 +499,15 @@ module.exports = function race(ctx) {
           const game = room.game || 'smz3';
           if (!GAMES[game].ladders.includes(room.format)) return fail(res, 409, 'no ladder for this race');
           if ((room.state !== 'finished' && room.state !== 'running') || !mine || mine.place !== 1 || me.timeMs == null) return fail(res, 409, 'only the winner who finished');
-          const table = db.ladder[ladderKey(game, room.format)] || (db.ladder[ladderKey(game, room.format)] = []), i = table.findIndex(e => e.install === me.install);
-          const entry = { player: me.name, country: me.country, timeMs: me.timeMs, at: now, install: me.install, hold: me.held || undefined, paused: room.pauses ? true : undefined };
+          const table = db.ladder[ladderKey(game, room.format)] || (db.ladder[ladderKey(game, room.format)] = []);
+          const own = table.filter(e => e.install === me.install && !e.hold).map(e => e.timeMs)[0];
+          const hold = me.held || (own != null && own <= me.timeMs ? null : rankHold(table.filter(e => e.install !== me.install && !e.hold).map(e => e.timeMs), me.timeMs));
+          if (hold && !me.held) console.log('race ladder held', room.id, me.timeMs, hold);
+          const i = table.findIndex(e => e.install === me.install && !e.hold === !hold);   // a held time waits beside the shown one
+          const entry = { player: me.name, country: me.country, timeMs: me.timeMs, at: now, install: me.install, hold: hold || undefined, paused: room.pauses ? true : undefined };
           if (i < 0) table.push(entry); else if (table[i].timeMs > me.timeMs) table[i] = entry;
           save();
-          return { ok: true, held: !!me.held };
+          return { ok: true, held: !!hold };
         }
         default: return fail(res, 404, 'not found');
         }

@@ -21,13 +21,15 @@ const { execFile } = require('child_process');
 
 const HOURS = [6, 14, 22];
 const LENGTH = 4 * 3600 * 1000;
-const MIN_MS = 3 * 60 * 1000;
+const MIN_MS = 5 * 60 * 1000;      // refused under this; held under a quarter of the challenge's estimate (FAST_SHARE)
+const FAST_SHARE = 0.25;
+const REVIEW_MS = 3 * 24 * 3600 * 1000;   // a closed window's held finishes hold its rank prizes back this long, for admin.js
 const PRIZE = { finish: 10, rank: [15, 10, 5], streak: { 3: 5, 7: 15, 30: 50 } };
 const GAMES = ['smz3', 'sm', 'z3'];   // the games with a daily challenge
 const PREFIX = { smz3: '', sm: 'sm-', z3: 'z3-' };
 
 module.exports = function daily(ctx) {
-  const { DIR, hmac, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
+  const { DIR, hmac, sign, signedBy, rankHold, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
   const clock = ctx.now || Date.now;   // tests move it
   const BIN = process.env.SMZ3DAILY || path.join(__dirname, 'smz3daily');
   const FILE = path.join(DIR, 'daily.json');
@@ -134,12 +136,13 @@ module.exports = function daily(ctx) {
   function table(id) {
     return (db.results[id] || []).filter(finishedOk).sort((a, b) => a.timeMs - b.timeMs);
   }
-  // Rank prizes are paid once a window has closed.
+  // Rank prizes are paid once a window has closed and its held finishes were reviewed (or REVIEW_MS went by).
   function settle(now) {
     let changed = false;
     for (const id of Object.keys(db.results)) {
       const w = windowById(id);
       if (db.settled[id] || !w || now < w.closesAt) continue;
+      if (now < w.closesAt + REVIEW_MS && db.results[id].some(r => r.hold && !r.late)) continue;
       table(id).slice(0, PRIZE.rank.length).forEach((r, i) => grant(r.install, id, PRIZE.rank[i], 'rank ' + (i + 1)));
       db.settled[id] = true;
       changed = true;
@@ -155,9 +158,7 @@ module.exports = function daily(ctx) {
   function tokenParts(token) {
     const parts = String(token || '').split('.');
     if (parts.length !== 6 || parts[2] !== 'daily') return null;
-    const body = parts.slice(0, 5).join('.');
-    const sig = Buffer.from(parts[5]), want = Buffer.from(hmac(body));
-    if (sig.length !== want.length || !crypto.timingSafeEqual(sig, want)) return null;
+    if (!signedBy('daily', parts.slice(0, 5).join('.'), parts[5], parts[4])) return null;
     return { id: parts[0], install: parts[1], window: parts[3], startedAt: Number(parts[4]) };
   }
   // All zeros: what Windows builds before 2026-11-25 wrote for every player (no /dev/urandom); refused so they don't mix.
@@ -200,7 +201,7 @@ module.exports = function daily(ctx) {
           if (!s) { s = starts[b.install] = { id: crypto.randomBytes(8).toString('hex'), startedAt: clock() }; save(); }   // one attempt: a second start resumes it
           heard(w.id, b.install);
           const body = [s.id, b.install, 'daily', w.id, s.startedAt].join('.');
-          send(res, 200, Object.assign({ now: clock(), token: body + '.' + hmac(body), window: w.id, seed: c.seed, settings: c.settings, start: c.start, goal: c.goal,
+          send(res, 200, Object.assign({ now: clock(), token: body + '.' + sign('daily', body), window: w.id, seed: c.seed, settings: c.settings, start: c.start, goal: c.goal,
             startedAt: s.startedAt, closesAt: w.closesAt, players: players(w.id) }, released(c, s.startedAt, clock())));
         });
       });
@@ -252,11 +253,15 @@ module.exports = function daily(ctx) {
         const mine = () => (db.results[w.id] || []).find(r => r.install === t.install);
         if (mine()) return send(res, 200, { ok: true, duplicate: true });
         verifyProof('daily', w.id, b, b.timeMs, (err, verdict) => {
-          if (err) return send(res, 400, { error: err });
+          if (err) { console.log('daily finish refused', w.id, b.timeMs, err); return send(res, 400, { error: 'not accepted' }); }
           if (mine()) return send(res, 200, { ok: true, duplicate: true });
-          const late = t.startedAt + b.timeMs > w.closesAt;
+          const late = t.startedAt + b.timeMs > w.closesAt, c = cache.get(w.id);
+          const fast = c && c.estimate && b.timeMs < c.estimate.searchMin * 60000 * FAST_SHARE;
+          const hold = verdict.suspect ? verdict.reason : late ? null : fast ? 'under a quarter of the estimate'
+            : rankHold(table(w.id).map(r => r.timeMs), b.timeMs);
+          if (hold) console.log('daily finish held', w.id, b.timeMs, hold);
           const entry = { install: t.install, player: clean(b.player, 24) || 'Player', country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', timeMs: b.timeMs,
-            finishedAt: clock(), late: late || undefined, hold: verdict.suspect ? verdict.reason : undefined };
+            finishedAt: clock(), late: late || undefined, hold: hold || undefined };
           (db.results[w.id] || (db.results[w.id] = [])).push(entry);
           let tokens = 0;
           if (finishedOk(entry)) {
@@ -268,7 +273,7 @@ module.exports = function daily(ctx) {
           save();
           const rank = finishedOk(entry) ? table(w.id).indexOf(entry) + 1 : 0;
           if (rank) say(w.id, 'finish', t.install, entry.player, entry.country, 'finished in ' + hms(entry.timeMs) + ', place ' + rank);
-          send(res, 200, { ok: true, late: late || undefined, held: verdict.suspect || undefined, rank, tokens, balance: (db.tokens[t.install] || {}).balance || 0 });
+          send(res, 200, { ok: true, late: late || undefined, held: hold ? true : undefined, rank, tokens, balance: (db.tokens[t.install] || {}).balance || 0 });
         });
       });
       return true;
@@ -318,3 +323,4 @@ module.exports = function daily(ctx) {
 };
 
 module.exports.HOURS = HOURS;
+module.exports.PRIZE = PRIZE;

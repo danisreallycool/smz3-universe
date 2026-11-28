@@ -20,7 +20,8 @@
 // A finished run is only accepted with a token the server signed when the run began, and its time
 // cannot be longer than the wall clock time since then or shorter than its game's MIN_MS. It must also carry a proof of run, the
 // checks it cleared with their play times; smz3check replays them against the known seed. A proof that cannot have
-// happened is refused, one that leans on far too many checks out of logic is held (hold) until admin.js approves it.
+// happened is refused, one that leans on far too many checks out of logic, or would enter a table's top 3 (rankHold), is
+// held (hold) until admin.js approves it. The client only hears "not accepted" or held; the reason goes to the log.
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
@@ -36,12 +37,14 @@ const FAKE_TAG = process.env.SMZ3_FAKE_TAG || '';
 const DIR = process.env.LADDER_DIR || path.join(__dirname, 'data');
 const DATA = path.join(DIR, 'ladder.json');
 const SECRET_FILE = path.join(DIR, 'secret');
-// The shortest ladder time per game and kind: SMZ3 runs take hours, a Super Metroid or A Link to the Past run one or two (the
-// Super Metroid weekly is a full run too, Mother Brain being its only goal), so their floor is lower.
-const MIN_MS = { smz3: { original: 10 * 60 * 1000, monthly: 10 * 60 * 1000, weekly: 10 * 60 * 1000 },
-  sm: { original: 5 * 60 * 1000, monthly: 5 * 60 * 1000, weekly: 5 * 60 * 1000 },
-  z3: { original: 5 * 60 * 1000, monthly: 5 * 60 * 1000, weekly: 5 * 60 * 1000 } };
-const minMs = (game, kind) => (MIN_MS[game] || MIN_MS.smz3)[kind] || MIN_MS.smz3.original;
+// The shortest ladder time per game, kind and preset, well under the fastest real runs: SMZ3 runs take two hours or more (its
+// weekly is 2 crystals and 1 boss), A Link to the Past's about one and a half (its weekly is Fast Ganon with 2 crystals), Super
+// Metroid's about one (the weekly is a full run too, Mother Brain being its only goal). A preset has its own floor.
+const MIN = 60 * 1000;
+const MIN_MS = { smz3: { original: 60 * MIN, monthly: 60 * MIN, weekly: 30 * MIN },
+  sm: { original: 25 * MIN, monthly: 25 * MIN, weekly: 25 * MIN, mr_s5: 35 * MIN, mr_beginner: 35 * MIN },
+  z3: { original: 50 * MIN, monthly: 50 * MIN, weekly: 15 * MIN, casual_boots: 40 * MIN, standard: 45 * MIN, ad_keys: 70 * MIN } };
+const minMs = (game, kind, preset) => (MIN_MS[game] || MIN_MS.smz3)[preset || kind] || MIN_MS.smz3.original;
 const MAX_MS = 3 * 24 * 3600 * 1000;      // a token is good for this long after it was issued
 const MAX_BODY = 16384;
 const { execFile } = require('child_process');
@@ -64,6 +67,27 @@ function save() {
 }
 
 const hmac = s => crypto.createHmac('sha256', SECRET).update(s).digest('hex');
+// Each kind of token is signed under its own prefix (ladder:, daily:; race.js's are race:). Tokens issued before the prefixes
+// (none) are still taken for LEGACY_MS after the first start that had them, the time PREFIX_FILE keeps.
+const PREFIX_FILE = path.join(DIR, 'token-prefix-since');
+if (!fs.existsSync(PREFIX_FILE)) fs.writeFileSync(PREFIX_FILE, String(Date.now()));
+const PREFIX_SINCE = Number(fs.readFileSync(PREFIX_FILE, 'utf8')) || Date.now();
+const LEGACY_MS = 24 * 3600 * 1000;
+const sign = (kind, body) => hmac(kind + ':' + body);
+function signedBy(kind, body, sig, startedAt) {
+  const same = want => { const a = Buffer.from(String(sig)), b = Buffer.from(want); return a.length === b.length && crypto.timingSafeEqual(a, b); };
+  if (same(sign(kind, body))) return true;
+  return Date.now() < PREFIX_SINCE + LEGACY_MS && Number(startedAt) < PREFIX_SINCE && same(hmac(body));
+}
+// Seeds are public, so a forged proof can look clean: a finish that would be in a table's top HOLD_TOP, or under half its
+// median, is held until admin.js approves it. times: the table's other entries.
+const HOLD_TOP = 3;
+function rankHold(times, timeMs) {
+  const sorted = times.slice().sort((a, b) => a - b);
+  if (sorted.filter(t => t < timeMs).length < HOLD_TOP) return 'top ' + HOLD_TOP + ' of its table';
+  if (timeMs * 2 < sorted[sorted.length >> 1]) return 'under half the median';
+  return null;
+}
 const monthOf = t => new Date(t).toISOString().slice(0, 7);
 // ISO week of a time, e.g. 2026-W44 (weeks start on Monday, UTC)
 function weekOf(t) {
@@ -112,8 +136,7 @@ const live = new Map();   // game:kind:period -> Map(install -> last heard)
 function tokenParts(token) {
   const parts = String(token || '').split('.');
   if (parts.length < 6 || parts.length > 8) return null;
-  const sig = Buffer.from(parts[parts.length - 1]), want = Buffer.from(hmac(parts.slice(0, -1).join('.')));
-  return sig.length === want.length && crypto.timingSafeEqual(sig, want) ? parts : null;
+  return signedBy('ladder', parts.slice(0, -1).join('.'), parts[parts.length - 1], parts[4]) ? parts : null;
 }
 function playingNow(game, kind, period) {
   const m = live.get(game + ':' + kind + ':' + period), now = Date.now();
@@ -155,11 +178,15 @@ const PRESETS = {
 const presetOf = (game, v) => v === undefined || v === null || v === '' ? '' : PRESETS[game] && Object.hasOwn(PRESETS[game], v) ? v : null;
 const presetList = Object.fromEntries(Object.entries(PRESETS).map(([g, ps]) => [g, Object.entries(ps).map(([key, p]) => ({ key, name: p.name }))]));
 
-// The rules a ladder fixes, as the settings the checker rebuilds the seed from.
+// An Original run's seed as the client sends it: up to 9 digits, or 12 for a Map Rando preset (the seeds the games come with).
+const seedOk = (game, preset, seed) => (preset && PRESETS[game][preset].sm ? /^\d{1,12}$/ : /^\d{1,9}$/).test(String(seed || ''));
+
+// The rules a ladder fixes, as the settings the checker rebuilds the seed from. Without a seed the checker keeps only its
+// timing rules and holds the run.
 function proofSettings(game, kind, period, seed, preset) {
   if (kind === 'daily') return dailyRoutes.settingsOf(period);
   if (kind === 'race') return period;   // a race hands in its own settings
-  if (kind === 'original' && !/^\d{1,9}$/.test(String(seed || ''))) return game === 'smz3' ? '{"nologic":1}' : JSON.stringify({ game, nologic: 1 });
+  if (kind === 'original' && !seedOk(game, preset, seed)) return game === 'smz3' ? '{"nologic":1}' : JSON.stringify({ game, nologic: 1 });
   if (preset) return JSON.stringify({ game, seed: String(seed), ...PRESETS[game][preset], name: undefined });
   if (game === 'sm') return JSON.stringify({ game, seed: kind === 'original' ? String(seed) : seedFor(game, period), sm: SM_RULES });
   if (game === 'z3') return JSON.stringify({ game, seed: kind === 'original' ? String(seed) : seedFor(game, period), z3: kind === 'weekly' ? Z3_WEEKLY : Z3_RULES });
@@ -230,11 +257,11 @@ const readPlayerJson = (req, res, then) => readJson(req, res, b => {
   if (b && typeof b.install === 'string') { b.install = playerOf(b.install); stats.heard(b.install); }
   then(b);
 });
-const dailyRoutes = require('./daily')({ DIR, hmac, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge, now: CLOCK_SHIFT ? () => Date.now() + CLOCK_SHIFT : undefined });
+const dailyRoutes = require('./daily')({ DIR, hmac, sign, signedBy, rankHold, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge, now: CLOCK_SHIFT ? () => Date.now() + CLOCK_SHIFT : undefined });
 
 const goalRoutes = require('./goals')({ DIR, send, readJson: readPlayerJson, onlyKeys, limited, clean, daily: dailyRoutes });
 
-const raceRoutes = require('./race')({ DIR, hmac, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge });
+const raceRoutes = require('./race')({ DIR, hmac, rankHold, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge });
 
 const playerRoutes = require('./players')({ DIR, send, readJson, onlyKeys, limited, validInstall: dailyRoutes.validInstall });
 playerOf = playerRoutes.of;
@@ -315,7 +342,7 @@ http.createServer((req, res) => {
       const id = crypto.randomBytes(8).toString('hex');
       const body = [id, b.install, b.kind, month, now].concat(game === 'smz3' ? [] : [game], preset ? [preset] : []).join('.');   // tokens without a game are smz3, without a preset Original
       const seed = b.kind === 'original' ? undefined : seedFor(game, month);
-      send(res, 200, { token: body + '.' + hmac(body), seed });
+      send(res, 200, { token: body + '.' + sign('ladder', body), seed });
     });
   }
   if (req.method === 'POST' && url.pathname === '/api/playing') {
@@ -337,31 +364,36 @@ http.createServer((req, res) => {
       if (!onlyKeys(b, ['token', 'timeMs', 'player', 'country', 'proof', 'seed']) || typeof b.token !== 'string' || typeof b.proof !== 'string' || b.proof.length > 12000) return send(res, 400, { error: 'invalid' });
       const parts = b.token.split('.');
       if (parts.length < 6 || parts.length > 8) return send(res, 400, { error: 'invalid' });
-      const body = parts.slice(0, -1).join('.');
-      const sig = Buffer.from(parts[parts.length - 1]), want = Buffer.from(hmac(body));
-      if (sig.length !== want.length || !crypto.timingSafeEqual(sig, want)) return send(res, 400, { error: 'invalid' });
+      if (!signedBy('ladder', parts.slice(0, -1).join('.'), parts[parts.length - 1], parts[4])) return send(res, 400, { error: 'invalid' });
       const [id, startedBy, kind, month, startedAt] = parts, install = playerOf(startedBy), game = parts.length >= 7 ? gameOf(parts[5]) : 'smz3';
+      if (!['original', 'monthly', 'weekly'].includes(kind)) return send(res, 400, { error: 'invalid' });
       if (!game) return send(res, 400, { error: 'unknown game' });
       const preset = parts.length === 8 ? presetOf(game, parts[6]) : '';
-      if (!preset && parts.length === 8) return send(res, 400, { error: 'unknown preset' });
+      if ((!preset || kind !== 'original') && parts.length === 8) return send(res, 400, { error: 'unknown preset' });
       const timeMs = b.timeMs, elapsed = Date.now() - Number(startedAt);
-      if (!Number.isInteger(timeMs) || timeMs < minMs(game, kind) || timeMs > MAX_MS || timeMs > elapsed || elapsed > MAX_MS) return send(res, 400, { error: 'invalid time' });
+      if (!Number.isInteger(timeMs) || timeMs < minMs(game, kind, preset) || timeMs > MAX_MS || timeMs > elapsed || elapsed > MAX_MS) return send(res, 400, { error: 'invalid time' });
       if (used.has(id)) return send(res, 200, { ok: true, duplicate: true });
       verifyProof(game, kind, month, b, timeMs, (err, verdict) => {
-        if (err) return send(res, 400, { error: err });
+        if (err) { console.log('finish refused', game, kind, preset, timeMs, err); return send(res, 400, { error: 'not accepted' }); }
         if (used.has(id)) return send(res, 200, { ok: true, duplicate: true });
         used.add(id);
         const here = live.get(game + ':' + kind + ':' + month);
         if (here) here.delete(install);
-        const mine = db.runs.findIndex(r => r.install === install && gameOfRun(r) === game && r.kind === kind && (r.preset || '') === preset && (kind !== 'original' ? periodOfRun(r) === month : true) && !r.hold === !verdict.suspect);
-        const entry = { game: game === 'smz3' ? undefined : game, kind, preset: preset || undefined, month: kind === 'monthly' ? month : undefined, period: kind === 'weekly' ? month : undefined, player: clean(b.player, 24) || 'Player', country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', timeMs, finishedAt: Date.now(), install, hold: verdict.suspect ? verdict.reason : undefined };
+        const sameTable = r => gameOfRun(r) === game && r.kind === kind && (r.preset || '') === preset && (kind === 'original' || periodOfRun(r) === month);
+        const shown = db.runs.filter(r => !r.hold && sameTable(r));
+        const best = Math.min(Infinity, ...shown.filter(r => r.install === install).map(r => r.timeMs));
+        const hold = verdict.suspect ? verdict.reason : kind === 'original' && !seedOk(game, preset, b.seed) ? 'no seed to check against'
+          : timeMs < best ? rankHold(shown.filter(r => r.install !== install).map(r => r.timeMs), timeMs) : null;
+        if (hold) console.log('finish held', game, kind, preset, timeMs, hold);
+        const mine = db.runs.findIndex(r => r.install === install && sameTable(r) && !r.hold === !hold);
+        const entry = { game: game === 'smz3' ? undefined : game, kind, preset: preset || undefined, month: kind === 'monthly' ? month : undefined, period: kind === 'weekly' ? month : undefined, player: clean(b.player, 24) || 'Player', country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', timeMs, finishedAt: Date.now(), install, hold: hold || undefined };
         if (mine < 0) db.runs.push(entry);
         else if (db.runs[mine].timeMs > timeMs) db.runs[mine] = entry;      // one entry per install and ladder: its best
         else { db.runs[mine].player = entry.player; db.runs[mine].country = entry.country; }
         save();
         if (verdict.late) verdict.onLate = reason => { if (db.runs.includes(entry) && !entry.hold) { entry.hold = reason; save(); } };
-        const rank = verdict.suspect ? 0 : ladder(game, kind, month, preset).findIndex(r => r.timeMs === timeMs) + 1;
-        send(res, 200, { ok: true, rank, held: verdict.suspect ? true : undefined });
+        const rank = hold ? 0 : ladder(game, kind, month, preset).findIndex(r => r.timeMs === timeMs) + 1;
+        send(res, 200, { ok: true, rank, held: hold ? true : undefined });
       }, preset);
     });
   }
