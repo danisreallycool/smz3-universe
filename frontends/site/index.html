@@ -26,6 +26,7 @@
       <a href="/games" data-route data-tab="games">Games</a>
       <a href="/downloads" data-route data-tab="downloads">Downloads</a>
       <a href="/ladder" data-route data-tab="ladder">Ladder</a>
+      <a href="/faq" data-route data-tab="faq">FAQ</a>
       <a href="https://github.com/doctor-utsugi/smz3-universe/discussions" rel="noopener">Community<svg class="ext" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span class="sr-only"> (opens GitHub)</span></a>
       <a href="/credits" data-route data-tab="credits">Credits</a>
     </nav>
@@ -40,7 +41,7 @@
 
 <main id="top" class="wrap main">
 
-  <section class="hero">
+  <section class="hero home-only">
     <h1 class="hero-title">
       <img src="/logo.png" alt="" width="108" height="108">
       <span>SMZ3</span>
@@ -67,7 +68,7 @@
     </p>
   </section>
 
-  <section class="today-wrap" aria-label="Today">
+  <section class="today-wrap home-only" aria-label="Today">
     <div class="pills pills-small today-games" role="group" aria-label="Game for the daily and the world goals" id="today-games"></div>
     <div class="today">
       <div class="card card-daily">
@@ -182,6 +183,69 @@
             </section>
           </div>
           <p class="lcard-hint">Times are reported by the app when the credits are reached (the daily: when its goal is met); a run must be started online to count.</p>
+        </div>
+      </div>
+
+      <div class="panel faq" id="faq">
+        <h2 class="panel-title">FAQ</h2>
+        <div class="faq-list">
+          <details open>
+            <summary>What is SMZ3 Universe?</summary>
+            <p>An app for randomizer runs of Super Metroid and A Link to the Past: SMZ3, where both games share one shuffled world, and each game on its own. Every run puts the items in new places, so you find a new route each time. A tracker sits next to the game with the map, your items, the checks you can reach, the time and hints, read live from the game.</p>
+          </details>
+          <details>
+            <summary>How do I play?</summary>
+            <p>Download the app for your device from <a href="/downloads" data-route>Downloads</a>, or <a href="/play/">play in the browser</a> with nothing to install. The first time, give it your two ROMs. Then pick a run (Cozy is the easy start) and play. The tracker's HELP tab lists the controls for your device.</p>
+          </details>
+          <details>
+            <summary>Which ROMs do I need?</summary>
+            <p>Your own copies of two games. We don't provide them and the app doesn't include them.</p>
+            <ul>
+              <li>Super Metroid, the Japan/USA version.</li>
+              <li>A Link to the Past, the Japanese v1.0 version (the USA and Europe ones don't work).</li>
+            </ul>
+            <p><code>.sfc</code>, <code>.smc</code> or a <code>.zip</code>, with or without a header, all work. If a ROM is the wrong version, the app tells you which one it needs. Seeds are made on your device from these two ROMs, offline.</p>
+          </details>
+          <details>
+            <summary>Which devices does it run on?</summary>
+            <p>Nintendo 3DS (as a <code>.cia</code> or for the Homebrew Launcher), Android phones and the AYN Thor, Linux handhelds with a Ports menu, Windows, Linux, macOS, and any modern browser. The <a href="/downloads" data-route>Downloads</a> page has the files.</p>
+          </details>
+          <details>
+            <summary>What modes are there?</summary>
+            <ul>
+              <li><strong>Cozy</strong>: an easier run, with save states and rewind. It stays on your device.</li>
+              <li><strong>Original</strong>: the default rules. Finished runs go on the online <a href="/ladder" data-route>Ladder</a>.</li>
+              <li><strong>Custom</strong>: every option of the generator. Changed rules keep the run off the ladder.</li>
+              <li><strong>Daily challenge</strong>: three 4-hour windows a day (06:00, 14:00 and 22:00 UTC). Everyone in a window gets the same start and one goal, with one attempt on the real clock.</li>
+              <li><strong>Weekly run</strong>: a short run on a new seed every Monday.</li>
+              <li><strong>Monthly seed</strong>: one seed for the whole month, the same for everyone.</li>
+              <li><strong>World goals</strong>: a few goals all players work on together each month, like defeating 30 Kraids.</li>
+              <li><strong>Online draft</strong> and <strong>Championship</strong>: races where 2 to 8 players play the same seed at the same moment. Draft is a short goal from a random place; Championship is a normal run from the start.</li>
+            </ul>
+            <p>A Link to the Past also has the race presets Casual Boots, Standard and AD Keys, each with its own table.</p>
+          </details>
+          <details>
+            <summary>What are Map Rando seeds?</summary>
+            <p>Map Rando rebuilds the whole map of Super Metroid, as Super Metroid races play it. Pick Beginner, Season 5 or another preset and a skill level. Most devices make the seed themselves in a few seconds; a New 3DS takes one to three minutes. Small devices, an Old 3DS and the Homebrew Launcher version download it from our server instead. Options &gt; Map Rando seeds changes that. Offline, a preset run plays one of the seeds the game comes with.</p>
+          </details>
+          <details>
+            <summary>How do I move my player to another device?</summary>
+            <p>Your player is what the server knows about you: your ladder times, daily attempts, world goals and rupeergies. A recovery code brings it to a new device, even if the old one is lost.</p>
+            <ol>
+              <li>On the device you play on now, open <strong>Options &gt; Recovery code</strong> and choose <strong>Show my code</strong>. Write the code down and keep it private: anyone with it can play as you.</li>
+              <li>On the new device, open <strong>Options &gt; Recovery code</strong>, choose <strong>Enter a code</strong>, type it and press <strong>Use</strong>.</li>
+            </ol>
+            <p><strong>New code</strong> makes a fresh one if yours got out; the old code stops working. Showing and entering a code needs an internet connection.</p>
+            <p>If you still have the old device, Options &gt; Cloud sync can also link the two with a short code (Link another device, then Enter a link code on the other one). Your runs and saves stay on each device; Cloud sync with your own RomM server carries them over.</p>
+          </details>
+          <details>
+            <summary>Does it cost anything, or need an account?</summary>
+            <p>No. It's free and open source, with no accounts and no tracking. Online play uses an id made on your device and the name and country you choose.</p>
+          </details>
+          <details>
+            <summary>Where do I ask for help or report a bug?</summary>
+            <p>In the <a href="https://github.com/doctor-utsugi/smz3-universe/discussions" rel="noopener">Discussions on GitHub</a>: Help for questions, Bugs for problems (say your device, the version, the mode and the seed).</p>
+          </details>
         </div>
       </div>
 

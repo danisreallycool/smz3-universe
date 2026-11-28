@@ -290,3 +290,18 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
   .icon-big { width: 48px; height: 48px; }
   .icon-big .icon { width: 34px; height: 34px; }
 }
+
+/* FAQ */
+.faq-list { display: flex; flex-direction: column; gap: 8px; }
+.faq details { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 0 18px; }
+.faq summary {
+  cursor: pointer; min-height: 48px; display: flex; align-items: center; gap: 10px; list-style: none;
+  font-family: var(--head); font-size: 17px; color: var(--text);
+}
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::before { content: '+'; width: 16px; color: var(--accent); font-weight: 700; flex: none; }
+.faq details[open] summary::before { content: '\2212'; }
+.faq details[open] summary { color: var(--gold); }
+.faq details > :not(summary) { margin: 0 0 12px 26px; color: var(--soft); font-size: 15px; }
+.faq ul, .faq ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.faq code { font-size: 13px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }

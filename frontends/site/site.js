@@ -112,13 +112,13 @@
 
   // ---------- routes ----------
   const panels = [...document.querySelectorAll('.panels > .panel')];
-  const PANEL_OF = { '': 'games', games: 'games', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', credits: 'credits' };
+  const PANEL_OF = { '': 'games', games: 'games', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'faq', credits: 'credits' };
 
   function parse(loc) {
     const parts = loc.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
     const panel = PANEL_OF[parts[0] || ''];
-    if (!panel) return { panel: 'games' };
-    const r = { panel };
+    if (!panel) return { panel: 'games', home: true };
+    const r = { panel, home: !parts.length };
     if (panel === 'ladder') {
       r.game = gameOf(parts[1]) ? parts[1] : 'smz3';
       const q = new URLSearchParams(loc.search);
@@ -130,16 +130,17 @@
     return r;
   }
   function pathOf(r) {
-    if (r.panel !== 'ladder') return r.panel === 'games' ? '/' : '/' + r.panel;
+    if (r.panel !== 'ladder') return r.home ? '/' : '/' + r.panel;
     const q = new URLSearchParams();
     for (const k of ['table', 'week', 'month', 'window']) if (r[k]) q.set(k, r[k]);
     return '/ladder' + (r.game && r.game !== 'smz3' ? '/' + r.game : '') + (q.toString() ? '?' + q : '');
   }
 
   let route = null;
+  // the big hero and the live cards are the home page's; every other route starts at its panel, under the bar
   function show(r, scroll) {
-    const first = !route;
     route = r;
+    document.querySelectorAll('.home-only').forEach(e => { e.hidden = !r.home; });
     panels.forEach(p => { p.hidden = p.id !== r.panel; });
     document.querySelectorAll('.sections-nav a[data-tab]').forEach(a => {
       if (a.dataset.tab === r.panel) a.setAttribute('aria-current', 'page');
@@ -147,9 +148,9 @@
     });
     const g = r.game && gameOf(r.game);
     document.title = r.panel === 'ladder' ? (g ? g.name + ' ladder' : 'Ladder') + ' · SMZ3 Universe'
-      : r.panel === 'games' ? 'SMZ3 Universe' : r.panel[0].toUpperCase() + r.panel.slice(1) + ' · SMZ3 Universe';
+      : r.home ? 'SMZ3 Universe' : (r.panel === 'faq' ? 'FAQ' : r.panel[0].toUpperCase() + r.panel.slice(1)) + ' · SMZ3 Universe';
     if (r.panel === 'ladder') showLadder();
-    if (scroll || (first && location.pathname !== '/')) $('sections').scrollIntoView({ block: 'start' });
+    if (scroll) window.scrollTo(0, 0);
   }
   function go(r, opts) {
     const url = pathOf(r);
@@ -164,7 +165,7 @@
     if (u.origin !== location.origin || !(u.pathname === '/' || PANEL_OF[u.pathname.split('/')[1]])) return;
     e.preventDefault();
     const r = parse(u);
-    go(r, { noScroll: a.classList.contains('brand') || a.dataset.noscroll !== undefined });
+    go(r, { noScroll: a.dataset.noscroll !== undefined });
   });
   window.addEventListener('popstate', () => show(parse(location), false));
 
@@ -497,7 +498,7 @@
   // ---------- start ----------
   // the old #section addresses become the routes
   const oldHash = location.hash.slice(1);
-  if (location.pathname === '/' && PANEL_OF[oldHash]) history.replaceState(null, '', pathOf({ panel: PANEL_OF[oldHash], game: 'smz3' }));
+  if (location.pathname === '/' && oldHash && PANEL_OF[oldHash]) history.replaceState(null, '', pathOf({ panel: PANEL_OF[oldHash], game: 'smz3' }));
   const startRoute = parse(location);
   if (location.pathname.startsWith('/rankings')) history.replaceState(null, '', pathOf(startRoute));
   show(startRoute, false);
