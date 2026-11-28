@@ -240,8 +240,8 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .today-wrap { display: flex; flex-direction: column; gap: 12px; }
 .today-games { justify-content: center; }
 .pills-small .pill { min-height: 36px; padding: 5px 12px; font-size: 13px; }
-.pill-game { gap: 8px; }
-.pill-game .icon { width: 20px; height: 20px; }
+.pill-game { display: inline-flex; flex-direction: row; align-items: center; gap: 10px; }
+.pill-game .icon { width: 28px; height: 28px; }
 .daily-body { display: flex; gap: 14px; align-items: center; margin-top: 6px; }
 .daily-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .card-daily .card-main, #l-daily-info .card-main { font-size: 18px; }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Icons for the smz3.com site (frontends/site/icons), from SMZ3 Cas' Sprites (vendor/SMZ3CasSprites), the set the apps
-already ship: item icons, the dungeon marks for A Link to the Past bosses it has no picture of, and the Link sprites that
-draw a boss or an enemy (their preview, trimmed). Nothing comes from a ROM. Run after vendor/SMZ3CasSprites is checked out;
+already ship: item icons, the dungeon marks for A Link to the Past bosses it has no picture of, the Link sprites that draw
+Link, a boss or an enemy (their preview, trimmed), and the Metroid from the Samus set. Nothing comes from a ROM. Run after vendor/SMZ3CasSprites is checked out;
 site.js names the icons by these keys."""
 from pathlib import Path
 from PIL import Image
@@ -34,8 +34,10 @@ DUNGEONS = {
 }
 LINK = {
     "ganon": "ganon.2", "kholdstare": "kholdstare.2", "arrghus": "arrghus.3", "vitreous": "vitreous.1",
-    "moblin": "moblin.2", "octorok": "octorok.1", "stalfos": "stalfos.1", "lynel": "lynel-botw.1", "soldier": "soldiersprite.1",
+    "link": "default", "moblin": "moblin.2", "octorok": "octorok.1", "stalfos": "stalfos.1", "lynel": "lynel-botw.1", "soldier": "soldiersprite.1",
 }
+
+SAMUS = {"metroid": "metroid"}
 
 
 def save(img, key):
@@ -52,7 +54,9 @@ def main():
         save(Image.open(SRC / "Dungeons" / f"{name}.png"), key)
     for key, name in LINK.items():   # the preview's first frame, facing the viewer
         save(Image.open(SRC / "Link" / f"{name}.png").crop((0, 0, 64, 96)), key)
-    print(len(ITEMS) + len(DUNGEONS) + len(LINK), "icons in", OUT)
+    for key, name in SAMUS.items():
+        save(Image.open(SRC / "Samus" / f"{name}.png"), key)
+    print(len(ITEMS) + len(DUNGEONS) + len(LINK) + len(SAMUS), "icons in", OUT)
 
 
 if __name__ == "__main__":

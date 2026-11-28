@@ -1,5 +1,5 @@
 'use strict';
-// smz3.com: one page with real routes (/games, /downloads, /ladder/<game>, /credits; Caddy serves index.html for each),
+// smz3.com: one page with real routes (/downloads, /ladder/<game>, /credits; Caddy serves index.html for each),
 // and the live data from the same-origin API (server/ladder). API text only ever goes in through textContent.
 (function () {
   document.documentElement.classList.add('js');
@@ -92,8 +92,8 @@
   // ---------- games ----------
   const GAMES = [
     { id: 'smz3', name: 'SMZ3', short: 'SMZ3', img: '/logo.png' },
-    { id: 'z3', name: 'A Link to the Past', short: 'ALttP', img: '/icons/master-sword.png' },
-    { id: 'sm', name: 'Super Metroid', short: 'Super Metroid', img: '/icons/morph-ball.png' },
+    { id: 'z3', name: 'A Link to the Past', short: 'ALttP', img: '/icons/link.png' },
+    { id: 'sm', name: 'Super Metroid', short: 'Super Metroid', img: '/icons/metroid.png' },
   ];
   const gameOf = id => GAMES.find(g => g.id === id);
   let served = null;   // /api/games: {games, presets}, or null until it answers
@@ -112,7 +112,7 @@
 
   // ---------- routes ----------
   const panels = [...document.querySelectorAll('.panels > .panel')];
-  const PANEL_OF = { '': 'games', games: 'games', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'faq', credits: 'credits' };
+  const PANEL_OF = { '': 'games', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'faq', credits: 'credits' };
 
   function parse(loc) {
     const parts = loc.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
