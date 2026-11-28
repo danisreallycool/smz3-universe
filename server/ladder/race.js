@@ -58,9 +58,9 @@ const PAUSE_KEEP_MS = 7 * 24 * 3600 * 1000;   // a paused race is cancelled this
 const BACK_WAIT_MS = 10 * 60 * 1000;          // from the resume time, the players back wait this long for the rest
 const VOTE_MS = 90 * 1000;          // a pause request nobody else answers runs out: the games are held meanwhile
 const LEAD_MS = 20 * 1000;          // the last confirm to the start: every device loads its game and holds the first frame
-// The shortest Championship finish per game and format, well under the fastest real runs (as server.js's ladder floors).
+// The shortest Championship finish per game and format; SMZ3 accepts any finish from 20 minutes (the proof still has to hold).
 const MIN = 60 * 1000;
-const MIN_MS = { smz3: { full: 60 * MIN, half: 45 * MIN, sprint: 30 * MIN }, sm: { full: 25 * MIN },
+const MIN_MS = { smz3: { full: 20 * MIN, half: 20 * MIN, sprint: 20 * MIN }, sm: { full: 25 * MIN },
   z3: { full: 50 * MIN, half: 25 * MIN, sprint: 15 * MIN } };
 const minMs = room => room.format === 'draft' ? Math.max(DRAFT_MIN_MS, ((room.draft || {}).estimateMin || 0) * MIN * DRAFT_SHARE)
   : (MIN_MS[room.game || 'smz3'] || MIN_MS.smz3)[room.format] || MIN_MS.smz3.full;
