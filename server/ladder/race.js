@@ -356,8 +356,9 @@ module.exports = function race(ctx) {
       return true;
     }
     if (req.method !== 'POST' || !p.startsWith('/api/race/')) return false;
-    if (limited('r', ip, 3600)) { fail(res, 429, 'slow down'); return true; }
     const what = p.slice('/api/race/'.length);
+    // a racer polls about once a second for hours, and a household shares one network: polls get their own, wider budget
+    if (what === 'poll' ? limited('rp', ip, 8 * 3 * 3600) : limited('r', ip, 3600)) { fail(res, 429, 'slow down'); return true; }
     readJson(req, res, b => {
       if (what === 'create') {
         const game = gameOf(b.game);
