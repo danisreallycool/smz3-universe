@@ -6,28 +6,28 @@
 <title>SMZ3 Universe</title>
 <meta name="description" content="An amazing way to discover two classic masterpieces in multiple platforms with different modes to suit beginners and advanced players.">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<link rel="icon" type="image/png" href="favicon.png">
+<link rel="icon" type="image/png" href="/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&amp;family=Inter:wght@400;500;600;700&amp;display=swap">
-<link rel="stylesheet" href="site.css">
-<script src="site.js" defer></script>
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#top">Skip to content</a>
 
 <header class="bar">
   <div class="wrap bar-in">
-    <a class="brand" href="#top">
-      <img src="logo.png" alt="" width="36" height="36">
+    <a class="brand" href="/" data-route>
+      <img src="/logo.png" alt="" width="36" height="36">
       <span>SMZ3</span>
     </a>
     <nav class="sections-nav" aria-label="Sections">
-      <a href="#games" data-tab="games">Games</a>
-      <a href="#downloads" data-tab="downloads">Downloads</a>
-      <a href="#rankings" data-tab="rankings">Rankings</a>
+      <a href="/games" data-route data-tab="games">Games</a>
+      <a href="/downloads" data-route data-tab="downloads">Downloads</a>
+      <a href="/ladder" data-route data-tab="ladder">Ladder</a>
       <a href="https://github.com/doctor-utsugi/smz3-universe/discussions" rel="noopener">Community<svg class="ext" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span class="sr-only"> (opens GitHub)</span></a>
-      <a href="#credits" data-tab="credits">Credits</a>
+      <a href="/credits" data-route data-tab="credits">Credits</a>
     </nav>
     <nav class="nav" aria-label="Main">
       <a class="btn btn-line" href="/play/">Play in browser</a>
@@ -42,14 +42,14 @@
 
   <section class="hero">
     <h1 class="hero-title">
-      <img src="logo.png" alt="" width="108" height="108">
+      <img src="/logo.png" alt="" width="108" height="108">
       <span>SMZ3</span>
     </h1>
     <p class="hero-sub">A LINK TO THE PAST - SUPER METROID</p>
     <div class="hero-rule" aria-hidden="true"></div>
     <p class="hero-lead">An amazing way to discover two classic masterpieces in multiple platforms with different modes to suit beginners and advanced players</p>
     <div class="hero-cta">
-      <a class="btn btn-solid btn-big" href="#downloads" data-tab="downloads">Download</a>
+      <a class="btn btn-solid btn-big" href="/downloads" data-route>Download</a>
       <a class="btn btn-line btn-big" href="/play/">Play in browser</a>
     </div>
     <ul class="platforms" aria-label="Runs on">
@@ -67,16 +67,25 @@
     </p>
   </section>
 
-  <section class="today" aria-label="Today">
-    <div class="card card-daily">
-      <div class="card-head"><span class="c-accent">DAILY</span><span id="daily-left"></span></div>
-      <div class="card-main" id="daily-goal">Live data needs JavaScript.</div>
-      <div class="card-meta" id="daily-meta"></div>
-    </div>
-    <div class="card card-goals">
-      <div class="card-head"><span class="c-blue">WORLD GOALS</span><span id="goals-left"></span></div>
-      <div class="card-main">Goals every player works on together this month</div>
-      <div class="card-meta" id="goals-list">Live data needs JavaScript.</div>
+  <section class="today-wrap" aria-label="Today">
+    <div class="pills pills-small today-games" role="group" aria-label="Game for the daily and the world goals" id="today-games"></div>
+    <div class="today">
+      <div class="card card-daily">
+        <div class="card-head"><span class="c-accent">DAILY</span><span id="daily-left"></span></div>
+        <div class="daily-body">
+          <span class="icon-slot icon-big" id="daily-icon" aria-hidden="true"></span>
+          <div class="daily-text">
+            <div class="card-main" id="daily-goal">Live data needs JavaScript.</div>
+            <div class="card-meta" id="daily-meta"></div>
+          </div>
+        </div>
+        <ul class="chips" id="daily-start" aria-label="You start with"></ul>
+      </div>
+      <div class="card card-goals">
+        <div class="card-head"><span class="c-blue">WORLD GOALS</span><span id="goals-left"></span></div>
+        <div class="card-main">Goals every player works on together this month</div>
+        <div class="card-meta" id="goals-list">Live data needs JavaScript.</div>
+      </div>
     </div>
   </section>
 
@@ -139,23 +148,40 @@
         </div>
       </div>
 
-      <div class="panel" id="rankings">
-        <h2 class="panel-title">Rankings</h2>
+      <div class="panel" id="ladder">
+        <h2 class="panel-title">Ladder</h2>
         <div class="stack">
-          <div class="pills" role="group" aria-label="Game">
-            <button type="button" class="pill" data-game="smz3" aria-pressed="true">SMZ3</button>
-            <button type="button" class="pill" data-game="z3" aria-pressed="false">A Link to the Past</button>
-            <button type="button" class="pill" data-game="sm" aria-pressed="false">Super Metroid</button>
+          <nav class="pills" aria-label="Game" id="ladder-games"></nav>
+          <p class="quiet" id="ladder-note">The ladder needs JavaScript.</p>
+          <div class="ladder-grid" id="ladder-grid" hidden>
+            <section class="lcard lcard-wide" id="l-daily" aria-labelledby="l-daily-t">
+              <div class="lcard-head"><h3 id="l-daily-t"><span class="icon-slot" data-icon="daily" aria-hidden="true"></span>Daily challenge</h3>
+                <label class="pick">Window <select id="l-window"></select></label></div>
+              <p class="lcard-hint">Three 4-hour windows a day (06:00, 14:00 and 22:00 UTC), one try each, on the real clock.</p>
+              <div id="l-daily-info"></div>
+              <div id="l-daily-table"></div>
+              <div id="l-daily-late"></div>
+            </section>
+            <section class="lcard" aria-labelledby="l-orig-t">
+              <div class="lcard-head"><h3 id="l-orig-t"><span class="icon-slot" data-icon="chest" aria-hidden="true"></span><span id="l-orig-name">Original</span></h3></div>
+              <nav class="pills pills-small" aria-label="Table" id="l-tables"></nav>
+              <p class="lcard-hint" id="l-orig-hint">Original rules, all time</p>
+              <div id="l-orig-table"></div>
+            </section>
+            <section class="lcard" aria-labelledby="l-week-t">
+              <div class="lcard-head"><h3 id="l-week-t"><span class="icon-slot" data-icon="compass" aria-hidden="true"></span>Weekly run</h3>
+                <label class="pick">Week <select id="l-week"></select></label></div>
+              <p class="lcard-hint" id="l-week-hint">Short run, fewer goals.</p>
+              <div id="l-week-table"></div>
+            </section>
+            <section class="lcard" aria-labelledby="l-month-t">
+              <div class="lcard-head"><h3 id="l-month-t"><span class="icon-slot" data-icon="map" aria-hidden="true"></span>Monthly seed</h3>
+                <label class="pick">Month <select id="l-month"></select></label></div>
+              <p class="lcard-hint" id="l-month-hint">One seed for the whole month.</p>
+              <div id="l-month-table"></div>
+            </section>
           </div>
-          <div class="board-title" id="board-title">ORIGINAL RULES · BEST TIMES</div>
-          <div class="table-wrap">
-            <table class="board">
-              <thead><tr><th scope="col" class="col-rank">#</th><th scope="col">Player</th><th scope="col">Country</th><th scope="col" class="col-time">Time</th></tr></thead>
-              <tbody id="board-rows"></tbody>
-            </table>
-            <p class="quiet" id="board-note">The top times need JavaScript.</p>
-          </div>
-          <a class="more" href="/ladder">Full ladder, weekly and monthly →</a>
+          <p class="lcard-hint">Times are reported by the app when the credits are reached (the daily: when its goal is met); a run must be started online to count.</p>
         </div>
       </div>
 
@@ -186,6 +212,7 @@
             <ul>
               <li>Link and Samus sprites: their authors, collected in SMZ3 Cas' Sprites</li>
               <li>Item icons: SMZ3 Cas' Sprites</li>
+              <li>Boss and enemy icons on this site, from SMZ3 Cas' Sprites: Kholdstare and Arrghus by kan, Vitreous by Glan, Mini Ganon by atth3h3art0fwinter, Moblin by Noctai_, Octorok by Fire-Luigi, Stalfos by Artheau, Lynel (BotW) by Lougaroc, Hyrule Soldier by InTheBeef</li>
               <li>Tracker configs: SMZ3 Cas' Configs (TheTrackerCouncil)</li>
               <li>Hash icons: z3randomizer</li>
             </ul>
@@ -231,7 +258,7 @@
   <div class="wrap foot-in">
     <span class="foot-name">SMZ3 Universe</span>
     <a href="https://github.com/doctor-utsugi/smz3-universe" rel="noopener">Source on GitHub</a>
-    <a href="#credits" data-tab="credits">Credits</a>
+    <a href="/credits" data-route>Credits</a>
     <span>Privacy: no cookies, no accounts, no tracking.</span>
     <span class="foot-legal">Not affiliated with Nintendo. You need your own ROMs.</span>
   </div>

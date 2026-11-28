@@ -1,5 +1,6 @@
 'use strict';
-// smz3.com landing: tabs, and the live cards from the same-origin API (server/ladder). API text only ever goes in through textContent.
+// smz3.com: one page with real routes (/games, /downloads, /ladder/<game>, /credits; Caddy serves index.html for each),
+// and the live data from the same-origin API (server/ladder). API text only ever goes in through textContent.
 (function () {
   document.documentElement.classList.add('js');
 
@@ -25,48 +26,169 @@
     const s = Math.max(0, Math.floor(ms / 1000));
     return Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   };
+  const hmsc = ms => hms(ms) + '.' + String(Math.floor((ms % 1000) / 10)).padStart(2, '0');
   function span(ms) {
     const m = Math.max(0, Math.ceil(ms / 60000));
     if (m >= 48 * 60) return Math.floor(m / 1440) + ' days';
     if (m >= 60) return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm';
     return m + ' min';
   }
+  const flag = c => /^[A-Z]{2}$/.test(c || '') ? String.fromCodePoint(...[...c].map(x => 0x1F1E6 + x.charCodeAt(0) - 65)) : '';
+  const day = t => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
-  // ---------- sections: the header links show one panel at a time ----------
+  // ---------- icons (icons/<key>.png, made by tools/gen_site_icons.py from SMZ3 Cas' Sprites) ----------
+  // A goal's sprite key ("boss/kraid") or a line of text ("Defeat Kholdstare", "Start with Titan's Mitt") -> an icon key.
+  const SPRITE_ICONS = {
+    'boss/goldentorizo': 'goldentorizo', 'metroid/etank': 'energy-tank', 'metroid/missile': 'missile', 'zelda/rupee': 'rupee',
+    'zelda/heart': 'heart', 'shared/items': 'chest', 'shared/portal': 'portal', 'shared/daily': 'daily',
+  };
+  const WORDS = [   // the first that the text contains wins, so the longer names come first
+    ['mother brain', 'motherbrain'], ['spore spawn', 'sporespawn'], ['golden torizo', 'goldentorizo'], ['bomb torizo', 'goldentorizo'],
+    ['super metroid bosses', 'motherbrain'], ['helmasaur', 'helmasaur'], ['kholdstare', 'kholdstare'], ['lanmola', 'lanmola'],
+    ['titan', 'mitt'], ['power glove', 'glove'], ['master sword', 'master-sword'], ['tempered sword', 'master-sword'],
+    ['golden sword', 'master-sword'], ["fighter's sword", 'sword'], ['super missile', 'super-missile'], ['power bomb', 'power-bomb'],
+    ['energy tank', 'energy-tank'], ['reserve tank', 'reserve-tank'], ['morph bomb', 'morph-bombs'], ['morph ball', 'morph-ball'],
+    ['morphing ball', 'morph-ball'], ['charge beam', 'charge-beam'], ['ice beam', 'ice-beam'], ['wave beam', 'wave-beam'],
+    ['plasma beam', 'plasma-beam'], ['grappl', 'grapple'], ['x-ray', 'xray'], ['varia', 'varia'], ['gravity', 'gravity'],
+    ['hi-jump', 'hijump'], ['speed booster', 'speed-booster'], ['space jump', 'space-jump'], ['screw attack', 'screw-attack'],
+    ['spring ball', 'spring-ball'], ['spazer', 'spazer'], ['fire rod', 'fire-rod'], ['ice rod', 'ice-rod'], ['moon pearl', 'moon-pearl'],
+    ['pegasus', 'boots'], ['boots', 'boots'], ['flippers', 'flippers'], ['cape', 'cape'], ['mirror', 'mirror'], ['flute', 'flute'],
+    ['ocarina', 'flute'], ['bombos', 'bombos'], ['ether', 'ether'], ['quake', 'quake'], ['mudora', 'book'], ['somaria', 'somaria'],
+    ['byrna', 'byrna'], ['hookshot', 'hookshot'], ['hammer', 'hammer'], ['lamp', 'lamp'], ['bow', 'bow'], ['bottle', 'bottle'],
+    ['mushroom', 'mushroom'], ['powder', 'powder'], ['shovel', 'shovel'], ['net', 'net'], ['half magic', 'half-magic'],
+    ['heart', 'heart'], ['rupee', 'rupee'], ['missile', 'missile'],
+    ['kraid', 'kraid'], ['phantoon', 'phantoon'], ['draygon', 'draygon'], ['ridley', 'ridley'], ['crocomire', 'crocomire'],
+    ['botwoon', 'botwoon'], ['agahnim', 'agahnim'], ['ganon', 'ganon'], ['armos', 'armos'], ['moldorm', 'moldorm'],
+    ['arrghus', 'arrghus'], ['mothula', 'mothula'], ['blind', 'blind'], ['vitreous', 'vitreous'], ['trinexx', 'trinexx'],
+    ['moblin', 'moblin'], ['octorok', 'octorok'], ['stalfos', 'stalfos'], ['lynel', 'lynel'], ['soldier', 'soldier'],
+    ['maridia', 'gravity'], ['norfair', 'varia'], ['brinstar', 'morph-ball'], ['crateria', 'energy-tank'], ['wrecked ship', 'phantoon'],
+    ['tourian', 'motherbrain'], ['death mountain', 'mitt'], ['dark world', 'moon-pearl'], ['pyramid', 'ganon'],
+    ['enemies', 'sword'], ['sword', 'sword'],
+  ];
+  const ICONS = new Set(WORDS.map(w => w[1]).concat(Object.values(SPRITE_ICONS), ['chest', 'compass', 'map', 'daily', 'portal']));
+  const WORD_RES = WORDS.map(([w, key]) => [new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), key]);   // from a word's start: "escape" is no cape
+  function iconFor(sprite, text) {
+    if (sprite && SPRITE_ICONS[sprite]) return SPRITE_ICONS[sprite];
+    const tail = sprite ? sprite.split('/').pop() : '';
+    if (tail && ICONS.has(tail)) return tail;
+    const t = String(text || '');
+    for (const [re, key] of WORD_RES) if (re.test(t)) return key;
+    if (sprite && sprite.startsWith('zelda/')) return 'sword';
+    if (sprite && sprite.startsWith('metroid/')) return 'missile';
+    return null;
+  }
+  function icon(key, cls) {
+    if (!key) return null;
+    const img = el('img', 'icon' + (cls ? ' ' + cls : ''));
+    img.src = '/icons/' + key + '.png';
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    return img;
+  }
+  function fillSlot(slot, key) { slot.replaceChildren(); const i = icon(key); if (i) slot.append(i); slot.hidden = !i; }
+  document.querySelectorAll('.icon-slot[data-icon]').forEach(s => fillSlot(s, s.dataset.icon));
+
+  // ---------- games ----------
+  const GAMES = [
+    { id: 'smz3', name: 'SMZ3', short: 'SMZ3', img: '/logo.png' },
+    { id: 'z3', name: 'A Link to the Past', short: 'ALttP', img: '/icons/master-sword.png' },
+    { id: 'sm', name: 'Super Metroid', short: 'Super Metroid', img: '/icons/morph-ball.png' },
+  ];
+  const gameOf = id => GAMES.find(g => g.id === id);
+  let served = null;   // /api/games: {games, presets}, or null until it answers
+  const gamesReady = getJson('/api/games').then(d => {
+    served = { games: Array.isArray(d.games) ? d.games : ['smz3'], presets: d && typeof d.presets === 'object' && d.presets ? d.presets : {} };
+  }).catch(() => { served = { games: ['smz3'], presets: {} }; });
+
+  function gameButton(g, tag) {
+    const b = el(tag, 'pill pill-game');
+    const img = el('img', 'icon');
+    img.src = g.img;
+    img.alt = '';
+    b.append(img, el('span', '', g.name));
+    return b;
+  }
+
+  // ---------- routes ----------
   const panels = [...document.querySelectorAll('.panels > .panel')];
-  const links = [...document.querySelectorAll('a[data-tab]')];
-  const onShow = {};
+  const PANEL_OF = { '': 'games', games: 'games', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', credits: 'credits' };
 
-  function select(id) {
-    if (!panels.some(p => p.id === id)) return false;
-    panels.forEach(p => { p.hidden = p.id !== id; });
-    document.querySelectorAll('.sections-nav a').forEach(a => {
-      if (a.dataset.tab === id) a.setAttribute('aria-current', 'true');
+  function parse(loc) {
+    const parts = loc.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
+    const panel = PANEL_OF[parts[0] || ''];
+    if (!panel) return { panel: 'games' };
+    const r = { panel };
+    if (panel === 'ladder') {
+      r.game = gameOf(parts[1]) ? parts[1] : 'smz3';
+      const q = new URLSearchParams(loc.search);
+      r.table = q.get('table') || '';
+      r.week = q.get('week') || '';
+      r.month = q.get('month') || '';
+      r.window = q.get('window') || '';
+    }
+    return r;
+  }
+  function pathOf(r) {
+    if (r.panel !== 'ladder') return r.panel === 'games' ? '/' : '/' + r.panel;
+    const q = new URLSearchParams();
+    for (const k of ['table', 'week', 'month', 'window']) if (r[k]) q.set(k, r[k]);
+    return '/ladder' + (r.game && r.game !== 'smz3' ? '/' + r.game : '') + (q.toString() ? '?' + q : '');
+  }
+
+  let route = null;
+  function show(r, scroll) {
+    const first = !route;
+    route = r;
+    panels.forEach(p => { p.hidden = p.id !== r.panel; });
+    document.querySelectorAll('.sections-nav a[data-tab]').forEach(a => {
+      if (a.dataset.tab === r.panel) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
-    if (onShow[id]) onShow[id]();
-    return true;
+    const g = r.game && gameOf(r.game);
+    document.title = r.panel === 'ladder' ? (g ? g.name + ' ladder' : 'Ladder') + ' · SMZ3 Universe'
+      : r.panel === 'games' ? 'SMZ3 Universe' : r.panel[0].toUpperCase() + r.panel.slice(1) + ' · SMZ3 Universe';
+    if (r.panel === 'ladder') showLadder();
+    if (scroll || (first && location.pathname !== '/')) $('sections').scrollIntoView({ block: 'start' });
   }
-  function selectAndShow(id) {
-    if (!select(id)) return;
-    history.replaceState(null, '', '#' + id);
-    $('sections').scrollIntoView({ block: 'start' });
+  function go(r, opts) {
+    const url = pathOf(r);
+    if (url !== location.pathname + location.search) history[opts && opts.replace ? 'replaceState' : 'pushState'](null, '', url);
+    show(r, !(opts && opts.noScroll));
   }
-
-  links.forEach(a => a.addEventListener('click', e => {
+  // links inside the site: no reload, the address changes and back/forward work
+  document.addEventListener('click', e => {
+    const a = e.target.closest && e.target.closest('a[href]');
+    if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target) return;
+    const u = new URL(a.href, location.href);
+    if (u.origin !== location.origin || !(u.pathname === '/' || PANEL_OF[u.pathname.split('/')[1]])) return;
     e.preventDefault();
-    selectAndShow(a.dataset.tab);
-  }));
-  window.addEventListener('hashchange', () => {
-    const id = location.hash.slice(1);
-    if (panels.some(p => p.id === id)) selectAndShow(id);
+    const r = parse(u);
+    go(r, { noScroll: a.classList.contains('brand') || a.dataset.noscroll !== undefined });
   });
+  window.addEventListener('popstate', () => show(parse(location), false));
 
-  // ---------- daily ----------
+  // ---------- today: the daily and the world goals of one game ----------
+  let todayGame = 'smz3';
+  function drawTodayGames() {
+    const box = $('today-games');
+    box.replaceChildren();
+    for (const g of GAMES) {
+      if (served && !served.games.includes(g.id)) continue;
+      const b = gameButton(g, 'button');
+      b.type = 'button';
+      b.setAttribute('aria-pressed', g.id === todayGame ? 'true' : 'false');
+      b.addEventListener('click', () => { todayGame = g.id; drawTodayGames(); loadDaily(); loadGoals(); });
+      box.append(b);
+    }
+  }
+
   let daily = null, clockShift = 0, refetching = false;   // clockShift: server time minus local time, so the countdown follows the server
   function renderDaily() {
-    const left = $('daily-left'), goal = $('daily-goal'), meta = $('daily-meta');
+    const left = $('daily-left'), goal = $('daily-goal'), meta = $('daily-meta'), start = $('daily-start');
     meta.replaceChildren();
+    start.replaceChildren();
+    fillSlot($('daily-icon'), null);
     if (!daily) {
       left.textContent = '';
       goal.replaceChildren(el('span', 'quiet', UNAVAILABLE));
@@ -78,41 +200,60 @@
     if (cur && now < cur.closesAt) {
       left.textContent = span(cur.closesAt - now) + ' left';
       goal.textContent = cur.goal || 'Today\'s challenge';
-      meta.append(el('span', 'live', '● LIVE'));
+      fillSlot($('daily-icon'), iconFor(null, cur.goal) || 'daily');
+      meta.append(el('span', 'live-badge', '● LIVE'));
       if (cur.difficulty) meta.append(el('span', '', cur.difficulty));
+      if (cur.estimateMin) meta.append(el('span', '', 'about ' + cur.estimateMin + ' min'));
       const p = cur.players || {};
       if (p.now > 0) meta.append(el('span', '', num(p.now) + ' playing'));
       if (p.done > 0) meta.append(el('span', '', num(p.done) + ' finished'));
       if (!(p.now > 0) && !(p.done > 0) && p.started > 0) meta.append(el('span', '', num(p.started) + ' started'));
+      chips(start, cur.start);
     } else if (daily.next && daily.next.opensAt) {
       left.textContent = now < daily.next.opensAt ? 'opens in ' + span(daily.next.opensAt - now) : 'opening';
       goal.textContent = 'The next window opens soon';
+      fillSlot($('daily-icon'), 'daily');
       meta.append(el('span', '', 'Three 4-hour windows a day: 06:00, 14:00 and 22:00 UTC'));
     } else {
       daily = null;
       renderDaily();
     }
   }
+  // "Start with Hammer", "Kraid already defeated": one chip each, with its icon
+  function chips(box, list) {
+    for (const s of Array.isArray(list) ? list : []) {
+      const text = String(s).replace(/^Start with /, '');
+      const li = el('li', 'chip' + (/already defeated/i.test(text) ? ' chip-done' : ''));
+      const i = icon(iconFor(null, text), 'icon-chip');
+      if (i) li.append(i);
+      li.append(el('span', '', text));
+      box.append(li);
+    }
+  }
   function loadDaily() {
     refetching = false;
-    getJson('/api/daily?game=smz3').then(d => {
+    const asked = todayGame;
+    getJson('/api/daily?game=' + asked).then(d => {
       if (!d || typeof d !== 'object') throw new Error('bad data');
+      if (asked !== todayGame) return;
       daily = d;
       if (typeof d.now === 'number') clockShift = d.now - Date.now();
-    }).catch(() => { daily = null; }).then(renderDaily);
+    }).catch(() => { if (asked === todayGame) daily = null; }).then(() => { if (asked === todayGame) renderDaily(); });
   }
 
-  // ---------- world goals ----------
   function loadGoals() {
-    const left = $('goals-left'), box = $('goals-list');
-    getJson('/api/goals?game=smz3').then(d => {
+    const left = $('goals-left'), box = $('goals-list'), asked = todayGame;
+    getJson('/api/goals?game=' + asked).then(d => {
+      if (asked !== todayGame) return;
       if (!d || !Array.isArray(d.goals) || !d.goals.length) throw new Error('no goals');
       const now = typeof d.now === 'number' ? d.now : Date.now();
       left.textContent = typeof d.endsAt === 'number' ? span(d.endsAt - now) + ' left' : '';
       const ul = el('ul', 'goals-list');
       for (const g of d.goals) {
         const total = Math.max(0, Number(g.total) || 0), target = Math.max(1, Number(g.target) || 1);
-        const li = el('li');
+        const li = el('li', 'goal');
+        const i = icon(iconFor(g.sprite, g.title), 'icon-goal');
+        const body = el('div', 'goal-body');
         const line = el('div', 'goal-line');
         line.append(el('span', 'goal-name', g.title || g.key || 'Goal'),
           el('span', 'goal-num' + (total >= target ? ' goal-met' : ''), num(total) + ' / ' + num(target)));
@@ -120,11 +261,14 @@
         bar.max = target;
         bar.value = Math.min(total, target);
         bar.setAttribute('aria-label', (g.title || 'Goal') + ': ' + num(total) + ' of ' + num(target));
-        li.append(line, bar);
+        body.append(line, bar);
+        if (i) li.append(i); else li.append(el('span', 'icon icon-goal'));
+        li.append(body);
         ul.append(li);
       }
       box.replaceChildren(ul);
     }).catch(() => {
+      if (asked !== todayGame) return;
       left.textContent = '';
       box.replaceChildren(el('span', 'quiet', UNAVAILABLE));
     });
@@ -141,57 +285,231 @@
     }).catch(() => { $('dl-version').textContent = 'see GitHub'; });
   }
 
-  // ---------- rankings ----------
-  const pills = [...document.querySelectorAll('.pill[data-game]')];
-  const boards = {};   // game -> runs, or null when the call failed
-  let board = 'smz3';
-  function renderBoard() {
-    const rows = $('board-rows'), note = $('board-note'), runs = boards[board];
-    rows.replaceChildren();
-    if (runs === undefined) { note.textContent = 'Loading…'; note.hidden = false; return; }
-    if (runs === null) { note.textContent = UNAVAILABLE; note.hidden = false; return; }
-    if (!runs.length) { note.textContent = 'No times yet.'; note.hidden = false; return; }
-    note.hidden = true;
-    runs.slice(0, 10).forEach((r, i) => {
-      const tr = el('tr');
-      tr.append(el('td', 'rank', i + 1), el('td', 'player', r.player || 'Player'),
-        el('td', 'country', /^[A-Z]{2}$/.test(r.country || '') ? r.country : '--'), el('td', 'time', hms(Number(r.timeMs) || 0)));
-      rows.append(tr);
-    });
-  }
-  function showBoard(game) {
-    board = game;
-    pills.forEach(p => p.setAttribute('aria-pressed', p.dataset.game === game ? 'true' : 'false'));
-    renderBoard();
-    if (boards[game] !== undefined) return;
-    getJson('/api/ladder?game=' + encodeURIComponent(game) + '&kind=original').then(d => {
-      boards[game] = d && Array.isArray(d.runs) ? d.runs : null;
-    }).catch(() => { boards[game] = null; }).then(() => { if (board === game) renderBoard(); });
-  }
-  pills.forEach(p => p.addEventListener('click', () => {
-    if (boards[p.dataset.game] === null) delete boards[p.dataset.game];   // a failed table is asked for again
-    showBoard(p.dataset.game);
-  }));
-  let boardsStarted = false;
-  onShow.rankings = () => { if (!boardsStarted) { boardsStarted = true; showBoard(board); } };
+  // ---------- ladder ----------
+  const gq = (game, q) => q + (q.includes('?') ? '&' : '?') + 'game=' + encodeURIComponent(game);
 
-  const start = location.hash.slice(1);
-  if (!select(start)) select('games');
+  // A table of runs: rank (medals for the top three), player with flag and day, time.
+  function runsTable(runs, opts) {
+    if (!Array.isArray(runs) || !runs.length) return el('p', 'quiet ltable-empty', opts && opts.empty || 'No finished runs yet.');
+    const wrap = el('div', 'table-wrap');
+    const t = el('table', 'board');
+    const head = el('tr');
+    head.append(el('th', 'col-rank', opts && opts.noRank ? '' : '#'), el('th', '', 'Player'), el('th', 'col-time', 'Time'));
+    head.querySelectorAll('th').forEach(th => th.setAttribute('scope', 'col'));
+    const thead = el('thead');
+    thead.append(head);
+    const tb = el('tbody');
+    runs.forEach((r, i) => {
+      const tr = el('tr');
+      const rank = el('td', 'rank');
+      if (!(opts && opts.noRank)) rank.append(i < 3 ? el('span', 'medal medal-' + (i + 1), i + 1) : document.createTextNode(String(i + 1)));
+      const who = el('td', 'player');
+      const name = el('div', 'who');
+      const f = flag(r.country);
+      if (f) name.append(el('span', 'flag', f), document.createTextNode(' '));
+      name.append(document.createTextNode(r.player || 'Player'));
+      who.append(name);
+      const sub = [];
+      if (r.finishedAt) sub.push(day(r.finishedAt));
+      if (Array.isArray(r.diff)) sub.push(...r.diff.map(String));
+      if (sub.length) who.append(el('div', 'who-meta', sub.join(' · ')));
+      tr.append(rank, who, el('td', 'time', hmsc(Number(r.timeMs) || 0)));
+      tb.append(tr);
+    });
+    t.append(thead, tb);
+    wrap.append(t);
+    return wrap;
+  }
+  function setOptions(sel, values, current, label) {
+    sel.replaceChildren(...values.map(v => { const o = el('option', '', label ? label(v) : v); o.value = v; return o; }));
+    sel.value = values.includes(current) ? current : values[0] || '';
+    sel.disabled = values.length < 2;
+  }
+
+  // the windows of the last four days that have opened: SMZ3's ids are the bare date and index, the others carry a prefix
+  const HOURS = [6, 14, 22];
+  function windowIds(game, now) {
+    const pre = game === 'smz3' ? '' : game + '-';
+    const out = [], d0 = new Date(now), base = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), d0.getUTCDate());
+    for (let d = 0; d < 4; d++) for (let i = HOURS.length - 1; i >= 0; i--) {
+      const t = base - d * 86400000;
+      if (t + HOURS[i] * 3600000 <= now) out.push(pre + new Date(t).toISOString().slice(0, 10) + '-' + i);
+    }
+    return out;
+  }
+  const windowLabel = id => {
+    const m = /(\d{4}-\d{2}-\d{2})-(\d)$/.exec(id);
+    return m ? new Date(m[1] + 'T00:00:00Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' }) + ', ' +
+      String(HOURS[+m[2]]).padStart(2, '0') + ':00 UTC' : id;
+  };
+
+  function ladderGames() {
+    const nav = $('ladder-games');
+    nav.replaceChildren();
+    for (const g of GAMES) {
+      const live = !served || served.games.includes(g.id);
+      if (!live) continue;
+      const a = gameButton(g, 'a');
+      a.href = pathOf({ panel: 'ladder', game: g.id });
+      a.dataset.noscroll = '';
+      if (g.id === route.game) a.setAttribute('aria-current', 'page');
+      nav.append(a);
+    }
+  }
+
+  function ladderTables(game) {
+    const list = (served && served.presets[game]) || [];
+    const box = $('l-tables');
+    box.replaceChildren();
+    const keys = [''].concat(list.map(p => p.key));
+    if (!keys.includes(route.table)) route.table = '';
+    if (list.length) for (const [key, name] of [['', 'Original']].concat(list.map(p => [p.key, p.name]))) {
+      const a = el('a', 'pill', name);
+      a.href = pathOf(Object.assign({}, route, { table: key }));
+      a.dataset.noscroll = '';
+      if (key === route.table) a.setAttribute('aria-current', 'true');
+      box.append(a);
+    }
+    box.hidden = !list.length;
+    const cur = list.find(p => p.key === route.table);
+    $('l-orig-name').textContent = cur ? cur.name : 'Original';
+    $('l-orig-hint').textContent = cur ? 'Race preset, all time' : 'Original rules, all time';
+  }
+
+  // one ladder load at a time; a newer one makes the older answers stale
+  let ladderToken = 0, ladderTimer = null;
+  const stale = token => token !== ladderToken || route.panel !== 'ladder';
+
+  async function loadPeriods(token, game) {
+    const [m, w] = await Promise.all([getJson(gq(game, '/api/monthly')), getJson(gq(game, '/api/weekly'))]);
+    if (stale(token)) return;
+    const msel = $('l-month'), wsel = $('l-week');
+    setOptions(msel, Array.isArray(m.months) ? m.months : [], route.month || m.month);
+    setOptions(wsel, Array.isArray(w.weeks) ? w.weeks : [], route.week || w.week);
+    $('l-month-hint').textContent = msel.value === m.month && m.seed ? 'Seed ' + m.seed + ', for the whole month.' : 'One seed for the whole month.';
+    $('l-week-hint').textContent = wsel.value === w.week && w.seed ? 'Seed ' + w.seed + (w.endsAt ? ' · ends ' + day(w.endsAt) : '') + '. Short run, fewer goals.' : 'Short run, fewer goals.';
+    const [orig, week, month] = await Promise.all([
+      getJson(gq(game, '/api/ladder?kind=original' + (route.table ? '&preset=' + encodeURIComponent(route.table) : ''))),
+      wsel.value ? getJson(gq(game, '/api/ladder?kind=weekly&week=' + encodeURIComponent(wsel.value))) : { runs: [] },
+      msel.value ? getJson(gq(game, '/api/ladder?kind=monthly&month=' + encodeURIComponent(msel.value))) : { runs: [] },
+    ]);
+    if (stale(token)) return;
+    $('l-orig-table').replaceChildren(runsTable(orig.runs));
+    $('l-week-table').replaceChildren(runsTable(week.runs));
+    $('l-month-table').replaceChildren(runsTable(month.runs));
+  }
+
+  let ladderDaily = null, ladderShift = 0;
+  async function loadLadderDaily(token, game) {
+    const d = await getJson(gq(game, '/api/daily'));
+    if (stale(token)) return;
+    ladderDaily = d;
+    ladderShift = typeof d.now === 'number' ? d.now - Date.now() : 0;
+    const ids = windowIds(game, typeof d.now === 'number' ? d.now : Date.now());
+    const sel = $('l-window');
+    setOptions(sel, ids, route.window || (d.current && d.current.id) || ids[0], windowLabel);
+    sel.disabled = ids.length < 2;
+    const info = $('l-daily-info');
+    info.replaceChildren();
+    if (!sel.value) { $('l-daily-table').replaceChildren(el('p', 'quiet', 'No window has opened yet.')); return; }
+    const t = await getJson(gq(game, '/api/daily/table?window=' + encodeURIComponent(sel.value)));
+    if (stale(token)) return;
+    const c = d.current && d.current.id === sel.value ? d.current : null;
+    if (c) {
+      const row = el('div', 'daily-body');
+      const slot = el('span', 'icon-slot icon-big');
+      fillSlot(slot, iconFor(null, c.goal) || 'daily');
+      const text = el('div', 'daily-text');
+      const meta = el('div', 'card-meta');
+      meta.append(el('span', 'live-badge', '● LIVE'));
+      if (c.difficulty) meta.append(el('span', '', c.difficulty));
+      if (c.estimateMin) meta.append(el('span', '', 'about ' + c.estimateMin + ' min'));
+      meta.append(el('span', 'clock', ''));
+      text.append(el('div', 'card-main', c.goal || 'Daily challenge'), meta);
+      row.append(slot, text);
+      const ul = el('ul', 'chips');
+      chips(ul, c.start);
+      info.append(row);
+      if (ul.children.length) info.append(ul);
+    } else if (!d.current && sel.value === ids[0] && d.next) {
+      const meta = el('div', 'card-meta');
+      meta.append(el('span', 'clock', ''));
+      info.append(meta);
+    }
+    const stats = el('div', 'card-meta lstats');
+    stats.append(el('span', '', num(t.started) + ' started'), el('span', '', num(t.finished) + ' finished'));
+    if (t.medianMs) stats.append(el('span', '', 'median ' + hmsc(t.medianMs)));
+    info.append(stats);
+    $('l-daily-table').replaceChildren(runsTable(t.runs, { empty: 'Nobody has finished this window yet.' }));
+    const late = $('l-daily-late');
+    late.replaceChildren();
+    if (Array.isArray(t.late) && t.late.length) late.append(el('h4', 'late-title', 'After the window closed'), runsTable(t.late, { noRank: true }));
+    tickLadder();
+  }
+  function tickLadder() {
+    const c = document.querySelector('#l-daily-info .clock');
+    if (!c || !ladderDaily) return;
+    const now = Date.now() + ladderShift;
+    if (ladderDaily.current && $('l-window').value === ladderDaily.current.id) {
+      const left = ladderDaily.current.closesAt - now;
+      c.textContent = left > 0 ? 'closes in ' + span(left) : 'closed';
+      c.classList.toggle('soon', left < 15 * 60000);
+    } else if (ladderDaily.next) c.textContent = 'the next window opens in ' + span(ladderDaily.next.opensAt - now);
+  }
+
+  async function showLadder() {
+    const token = ++ladderToken;
+    await gamesReady;
+    if (stale(token)) return;
+    if (served && !served.games.includes(route.game)) route.game = 'smz3';
+    const game = route.game;
+    ladderGames();
+    ladderTables(game);
+    $('l-daily').hidden = false;
+    $('ladder-note').hidden = true;
+    $('ladder-grid').hidden = false;
+    const fail = id => () => { if (!stale(token)) $(id).replaceChildren(el('p', 'quiet', UNAVAILABLE)); };
+    loadPeriods(token, game).catch(() => ['l-orig-table', 'l-week-table', 'l-month-table'].forEach(id => fail(id)()));
+    loadLadderDaily(token, game).catch(fail('l-daily-table'));
+    clearTimeout(ladderTimer);
+    ladderTimer = setTimeout(function again() {
+      if (route.panel !== 'ladder') return;
+      const t = ladderToken;
+      loadPeriods(t, route.game).catch(() => {});
+      loadLadderDaily(t, route.game).catch(() => {});
+      ladderTimer = setTimeout(again, 60000);
+    }, 60000);
+  }
+  // the pickers change the address, so a chosen week, month or window is a link of its own
+  for (const [id, key] of [['l-week', 'week'], ['l-month', 'month'], ['l-window', 'window']]) {
+    $(id).addEventListener('change', e => go(Object.assign({}, route, { [key]: e.target.value }), { noScroll: true }));
+  }
 
   // ---------- live counters (hidden while a number is 0) ----------
   function loadStats() {
     getJson('/api/stats').then(d => {
-      const show = (id, n) => { $(id + '-n').textContent = num(n); $(id).hidden = !(n > 0); return n > 0; };
-      const any = [show('live-online', d.online), show('live-week', d.weekPlayers)].some(Boolean);
+      const showN = (id, n) => { $(id + '-n').textContent = num(n); $(id).hidden = !(n > 0); return n > 0; };
+      const any = [showN('live-online', d.online), showN('live-week', d.weekPlayers)].some(Boolean);
       $('live').hidden = !any;
     }).catch(() => { $('live').hidden = true; });
   }
+
+  // ---------- start ----------
+  // the old #section addresses become the routes
+  const oldHash = location.hash.slice(1);
+  if (location.pathname === '/' && PANEL_OF[oldHash]) history.replaceState(null, '', pathOf({ panel: PANEL_OF[oldHash], game: 'smz3' }));
+  const startRoute = parse(location);
+  if (location.pathname.startsWith('/rankings')) history.replaceState(null, '', pathOf(startRoute));
+  show(startRoute, false);
+  drawTodayGames();
+  gamesReady.then(drawTodayGames);
+
   loadStats();
   setInterval(loadStats, 60000);
-
   loadDaily();
   loadGoals();
   loadVersion();
   setInterval(renderDaily, 30000);
   setInterval(loadDaily, 5 * 60000);
+  setInterval(tickLadder, 1000);
 })();

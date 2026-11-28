@@ -107,7 +107,7 @@ img { display: block; }
 .card-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--dim); }
 .c-accent { color: var(--accent); }
 .c-blue { color: var(--blue); }
-.live { color: var(--green); }
+.live-badge { color: var(--green); font-weight: 600; }
 .quiet { color: var(--dim); font-size: 14px; font-weight: 400; margin: 0; }
 
 .goals-list { list-style: none; margin: 4px 0 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 8px; }
@@ -130,7 +130,7 @@ img { display: block; }
   font-family: var(--head); font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tab);
 }
 .sections-nav a:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
-.sections-nav a[aria-current="true"] { color: var(--gold); box-shadow: inset 0 -3px 0 var(--accent); border-radius: 6px 6px 0 0; }
+.sections-nav a[aria-current] { color: var(--gold); box-shadow: inset 0 -3px 0 var(--accent); border-radius: 6px 6px 0 0; }
 
 .panels { display: flex; flex-direction: column; gap: 16px; }
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 24px; }
@@ -169,7 +169,8 @@ img { display: block; }
   background: var(--panel-2); border: 1px solid var(--border); color: var(--tab);
 }
 .pill:hover { color: var(--text); border-color: var(--dim); }
-.pill[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+.pill[aria-pressed="true"], .pill[aria-current] { border-color: var(--gold); color: var(--gold); }
+a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .board-title { font-family: var(--head); color: var(--accent); font-size: 15px; text-align: center; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
 .table-wrap { overflow-x: auto; }
 .board { width: 100%; border-collapse: collapse; font-size: 15px; }
@@ -184,7 +185,6 @@ img { display: block; }
 .board td.player { font-weight: 600; overflow-wrap: anywhere; }
 .board td.country { color: var(--dim); }
 .board td.time { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--green); white-space: nowrap; }
-#board-note { padding: 12px 8px 0; }
 
 /* Footer */
 .foot { border-top: 1px solid var(--border); background: var(--panel-2); }
@@ -227,3 +227,66 @@ img { display: block; }
 .live-item { display: inline-flex; align-items: center; gap: 7px; }
 .live-item strong { color: var(--text); font-family: var(--head); font-size: 17px; }
 .live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px rgba(76, 195, 138, 0.18); }
+
+/* Icons: pixel art from SMZ3 Cas' Sprites, scaled without blur */
+.icon { width: 24px; height: 24px; object-fit: contain; image-rendering: pixelated; flex: none; }
+.icon-slot { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.icon-big { width: 56px; height: 56px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border); }
+.icon-big .icon { width: 40px; height: 40px; }
+.icon-chip { width: 18px; height: 18px; }
+.icon-goal { width: 28px; height: 28px; }
+
+/* Today: the game picker over the two live cards */
+.today-wrap { display: flex; flex-direction: column; gap: 12px; }
+.today-games { justify-content: center; }
+.pills-small .pill { min-height: 36px; padding: 5px 12px; font-size: 13px; }
+.pill-game { gap: 8px; }
+.pill-game .icon { width: 20px; height: 20px; }
+.daily-body { display: flex; gap: 14px; align-items: center; margin-top: 6px; }
+.daily-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.card-daily .card-main, #l-daily-info .card-main { font-size: 18px; }
+.chips { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 999px;
+  background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; color: var(--soft);
+}
+.chip-done { color: var(--dim); }
+.chip-done span { text-decoration: line-through; text-decoration-color: rgba(135, 147, 166, 0.6); }
+.goals-list .goal { display: flex; gap: 10px; align-items: center; }
+.goal-body { flex: 1; min-width: 0; }
+
+/* Ladder */
+.ladder-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.lcard { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.lcard-wide { grid-column: 1 / -1; border-left: 4px solid var(--accent); }
+.lcard-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
+.lcard h3 { margin: 0; display: flex; align-items: center; gap: 10px; font-family: var(--head); font-size: 17px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gold); }
+.lcard-hint { margin: 0; font-size: 13px; color: var(--dim); }
+.pick { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+.pick select {
+  min-height: 36px; padding: 4px 10px; border-radius: 6px; font: 600 13px var(--body);
+  background: var(--panel); color: var(--text); border: 1px solid var(--border);
+}
+.pick select:disabled { opacity: 0.7; }
+.lstats { margin-top: 8px; }
+.clock.soon { color: #e05a4f; }
+.late-title { margin: 14px 0 0; font-family: var(--head); font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+.ltable-empty { padding: 8px 0; }
+.board td.rank { width: 48px; }
+.medal {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
+  font-size: 13px; color: #1a0f00; font-weight: 700;
+}
+.medal-1 { background: var(--gold); }
+.medal-2 { background: var(--silver); }
+.medal-3 { background: var(--bronze); }
+.who { font-weight: 600; overflow-wrap: anywhere; }
+.flag { font-family: 'Twemoji Country Flags', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif; }
+.who-meta { font-size: 12px; font-weight: 400; color: var(--dim); margin-top: 2px; }
+
+@media (max-width: 640px) {
+  .ladder-grid { grid-template-columns: 1fr; }
+  .lcard { padding: 14px; }
+  .icon-big { width: 48px; height: 48px; }
+  .icon-big .icon { width: 34px; height: 34px; }
+}

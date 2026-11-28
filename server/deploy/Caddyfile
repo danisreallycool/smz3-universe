@@ -102,10 +102,6 @@ smz3.com, www.smz3.com {
 		}
 		encode zstd gzip
 		import play
-		handle /ladder {
-			rewrite * /
-			import app
-		}
 		handle /api/* {
 			import app
 		}
@@ -115,6 +111,12 @@ smz3.com, www.smz3.com {
 		handle {
 			header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 			root * /srv/smz3-site
+			# the site's own routes (frontends/site/site.js) are one page; anything else is a file or a 404
+			@route path /games /downloads /credits /rankings /ladder /ladder/*
+			rewrite @route /index.html
+			header @route Cache-Control no-cache
+			@page path / /index.html
+			header @page Cache-Control no-cache
 			try_files {path} {path}/index.html =404
 			file_server
 		}
