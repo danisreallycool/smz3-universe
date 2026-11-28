@@ -70,11 +70,16 @@ img { display: block; }
 
 /* Header */
 .bar { border-bottom: 1px solid var(--border); background: var(--panel-2); }
-.bar-in { padding-top: 14px; padding-bottom: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.bar-in { padding-top: 10px; padding-bottom: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.menu { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; }
+.menu-btn { display: none; }
 .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; text-decoration: none; color: var(--accent); }
 .brand img { width: 36px; height: 36px; }
 .brand span { font-family: var(--head); font-weight: 700; font-size: 24px; }
-.nav { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.nav { display: flex; gap: 8px; margin-left: auto; flex: none; }
+.nav .btn { min-height: 40px; padding: 8px 14px; }
+.btn-icon { width: 40px; padding: 0 !important; }
+.btn-icon svg { width: 20px; height: 20px; }
 
 /* Main */
 .main { flex: 1 0 auto; width: 100%; padding-top: 48px; padding-bottom: 64px; display: flex; flex-direction: column; gap: 40px; }
@@ -129,10 +134,10 @@ img { display: block; }
 .goal-bar::-moz-progress-bar { background: var(--blue); border-radius: 3px; }
 
 /* Section links in the header; with JS they show one panel at a time, without it every panel stays on the page. */
-.sections-nav { display: flex; flex-wrap: wrap; gap: 4px; }
+.sections-nav { display: flex; flex-wrap: nowrap; gap: 2px; }
 .sections-nav a {
-  display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: 6px; text-decoration: none;
-  font-family: var(--head); font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--tab);
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 9px; border-radius: 6px; text-decoration: none; white-space: nowrap;
+  font-family: var(--head); font-size: 14px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--tab);
 }
 .sections-nav a[aria-current] { color: var(--gold); box-shadow: inset 0 -3px 0 var(--accent); border-radius: 6px 6px 0 0; }
 
@@ -228,6 +233,21 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .foot-name { font-family: var(--head); color: var(--accent); }
 .foot-legal { margin-left: auto; }
 
+/* Below the width the one-line header needs, the sections fold into a menu under the bar */
+@media (max-width: 1060px) {
+  .menu-btn {
+    display: inline-flex; align-items: center; gap: 8px; margin-left: auto; min-height: 44px; padding: 0 14px; cursor: pointer;
+    border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text);
+    font-family: var(--head); font-size: 14px; letter-spacing: 0.05em; text-transform: uppercase;
+  }
+  .menu-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .menu { display: none; flex-basis: 100%; flex-direction: column; align-items: stretch; gap: 10px; padding-bottom: 6px; }
+  .menu.open { display: flex; }
+  .sections-nav { flex-direction: column; }
+  .sections-nav a[aria-current] { box-shadow: none; border-radius: 6px; background: rgba(255, 255, 255, 0.05); }
+  .nav { margin-left: 0; }
+}
+
 @media (max-width: 640px) {
   .wrap { padding-left: 16px; padding-right: 16px; }
   .main { padding-top: 32px; padding-bottom: 48px; gap: 32px; }
@@ -235,9 +255,6 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
   .hero-title img { width: 72px; height: 72px; }
   .hero-sub { font-size: 15px; }
   .panel { padding: 16px; }
-  .sections-nav { width: 100%; justify-content: center; }
-  .sections-nav a { padding: 0 8px; font-size: 14px; }
-  .nav { margin-left: 0; }
   .foot-legal { margin-left: 0; }
   .foot-in { gap: 0 14px; font-size: 12px; }
   .foot-in a, .foot-in span { min-height: 26px; }

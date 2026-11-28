@@ -171,6 +171,12 @@
   });
   window.addEventListener('popstate', () => show(parse(location), false));
 
+  // the narrow-screen menu: the button opens it, and following any of its links closes it
+  const menu = $('site-menu'), menuBtn = document.querySelector('.menu-btn');
+  const setMenu = open => { menu.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+  menuBtn.addEventListener('click', () => setMenu(!menu.classList.contains('open')));
+  menu.addEventListener('click', e => { if (e.target.closest('a')) setMenu(false); });
+
   // ---------- today: the daily and the world goals of one game ----------
   let todayGame = 'smz3';
   function drawTodayGames() {
