@@ -10,7 +10,7 @@ src, dst = sys.argv[1], sys.argv[2]
 size = int(sys.argv[3]) if len(sys.argv) > 3 else 128
 im = Image.open(src).convert("RGB").crop((100, 100, 924, 924)).resize((size * 4, size * 4), Image.LANCZOS)
 mask = Image.new("L", im.size, 0)
-ImageDraw.Draw(mask).rounded_rectangle((0, 0, im.size[0] - 1, im.size[1] - 1), radius=int(im.size[0] * 0.13), fill=255)
+ImageDraw.Draw(mask).rounded_rectangle((0, 0, im.size[0] - 1, im.size[1] - 1), radius=int(im.size[0] * 0.2), fill=255)
 im = im.resize((size, size), Image.LANCZOS).convert("RGBA")
 im.putalpha(mask.resize((size, size), Image.LANCZOS))
 if dst.endswith(".png"):
