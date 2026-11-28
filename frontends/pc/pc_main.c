@@ -2130,7 +2130,8 @@ static void race_draw(int64_t go_in, float gx, float gw, int ww, int wh, int one
     if (!(rg.draft && r->state == RACE_RUNNING && go_in <= -6000 && !rg.card)) g_side_goal[0] = 0;
     if (rg.back && r->state == RACE_PAUSED) {   /* back in a paused race: the others come back too */
         int in = 0, back = 0;
-        for (int i = 0; i < r->n; i++) if (!r->p[i].left) { in++; back += r->p[i].back; }
+        const SmzRacePlayer *me = smz_race_me(r);   /* this player is back already, before the server says so */
+        for (int i = 0; i < r->n; i++) if (!r->p[i].left) { in++; back += r->p[i].back || &r->p[i] == me; }
         char m[64], when[24];
         smz_race_when(r->resume_at, when, sizeof when);
         snprintf(m, sizeof m, "Waiting for the others: %d of %d back", back, in);

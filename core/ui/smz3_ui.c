@@ -666,7 +666,7 @@ static void race_input(SmzUi *u, UiButton b)
     switch (u->screen) {
     case UI_RACE_SIZE: {
         int k = *c - paused_row(u);   /* -1: the paused race */
-        if (k < 0) { u->action = ACT_RACE_RESUME; break; }
+        if (k < 0) { if (u->race.paused_resume < 0) u->race.started = 0; u->action = ACT_RACE_RESUME; break; }   /* a crash rejoin may start again if its last start never opened the game */
         u->race.size = 8; u->screen = UI_RACE_WAY; *c = 0;
         break;
     }
@@ -2453,7 +2453,7 @@ static void race_draw(SmzUi *u)
                 snprintf(buf, sizeof buf, "Paused race %s", u->race.paused_code);
                 snprintf(note, sizeof note, "goes on %s", when);
             }
-            race_row(u, 0, 52, buf, note, C_GOLD);
+            race_row(u, 0, 52, buf, note, u->race.cursor == 0 ? C_TEXT : C_GOLD);   /* gold on the gold highlight is unreadable */
         }
         race_row(u, p, 52 + 34 * p, "New race", "2 to 8 players", C_TEXT);
     }
