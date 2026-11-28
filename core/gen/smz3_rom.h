@@ -18,6 +18,10 @@ int smz_ips_apply(uint8_t *rom, const uint8_t *ips, size_t len);
 int smz_ips_apply_sm(uint8_t *rom, const uint8_t *ips, size_t len);
 
 void smz_rom_checksum(uint8_t *rom);
+/* Super Metroid's default button bindings set to shot Y, jump B, dash A and item cancel X at the four places its code loads
+ * them, in the combined ROM (combined 1) or in a standalone Super Metroid LoROM (combined 0). A site that does not hold the
+ * expected code is left as it is; a save keeps the bindings the player set in it. */
+void smz_rom_sm_default_controls(uint8_t *rom, int combined);
 /* Hooks the item shortcuts use (core/ui/smz3_shortcuts.h): once a frame each game checks a request bit the host sets and
  * calls its own refresh routine (SM beam tiles and palette, ALttP Y item icon). 0 when written, -1 when the ROM is not the
  * expected one (then it is left as it was). */

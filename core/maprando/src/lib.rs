@@ -6,7 +6,7 @@ mod horizon;
 
 use anyhow::{Context, Result, bail};
 use maprando::customize::{
-    ControllerConfig, CustomizeSettings, DoorTheme, FlashingSetting, ItemDotChange, MapTheme, MusicSettings,
+    ControllerButton, ControllerConfig, CustomizeSettings, DoorTheme, FlashingSetting, ItemDotChange, MapTheme, MusicSettings,
     PaletteTheme, ShakingSetting, StatuesHallwayAudio, StatuesHallwayTiling, TileTheme,
 };
 use maprando::difficulty::{get_full_global, get_link_difficulty_length};
@@ -265,7 +265,14 @@ fn customize() -> CustomizeSettings {
         disable_beeping: false,
         shaking: ShakingSetting::Vanilla,
         flashing: FlashingSetting::Vanilla,
-        controller_config: ControllerConfig::default(),
+        // The app's Super Metroid layout (smz_rom_sm_default_controls in core/gen/smz3_rom.c sets it on every SM ROM too).
+        controller_config: ControllerConfig {
+            shot: ControllerButton::Y,
+            jump: ControllerButton::B,
+            dash: ControllerButton::A,
+            item_cancel: ControllerButton::X,
+            ..ControllerConfig::default()
+        },
     }
 }
 

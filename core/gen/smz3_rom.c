@@ -82,6 +82,28 @@ void smz_rom_checksum(uint8_t *rom)
     rom[checksum_at] = (uint8_t)checksum; rom[checksum_at + 1] = (uint8_t)(checksum >> 8);
 }
 
+void smz_rom_sm_default_controls(uint8_t *rom, int combined)
+{
+    static const uint32_t SITES[4] = {0x81B31A, 0x82F22C, 0x8BBC4A, 0x918845};
+    for (int k = 0; k < 4; k++) {
+        uint32_t bank = (SITES[k] >> 16) - 0x80, addr = SITES[k] & 0xFFFF;
+        uint32_t at = combined ? bank * 0x10000 + addr : bank * 0x8000 + addr - 0x8000;
+        for (uint32_t i = at; i < at + 0x50; i++) {
+            if (rom[i] != 0xA9 || rom[i + 3] != 0x8D || rom[i + 5] != 0x09) continue;   /* LDA #imm16 ; STA $09xx */
+            uint16_t v;
+            switch (rom[i + 4]) {
+            case 0xB2: v = 0x4000; break;   /* shot */
+            case 0xB4: v = 0x8000; break;   /* jump */
+            case 0xB6: v = 0x0080; break;   /* dash */
+            case 0xB8: v = 0x0040; break;   /* item cancel */
+            default: continue;
+            }
+            rom[i + 1] = (uint8_t)v;
+            rom[i + 2] = (uint8_t)(v >> 8);
+        }
+    }
+}
+
 int smz_rom_shortcut_hooks(uint8_t *rom)
 {
     /* Combined ROM offsets: SM bank B, address A at (B - 0x80) * 0x10000 + A; ALttP bank B at 0x400000 + B * 0x10000 + A. */

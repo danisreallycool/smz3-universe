@@ -7,6 +7,7 @@
 #include "smz3_state.h"
 #include "smz3_bps.h"
 #include "smz3_romsetup.h"
+#include "smz3_rom.h"
 
 size_t smz_mode_rom_size(int mode) { return mode == SMZ_MODE_SM ? SMZ_SM_ROM_SIZE : mode == SMZ_MODE_Z3 ? 0x200000 : 0x600000; }
 
@@ -290,6 +291,7 @@ int smz_sm_generate(char *json, size_t json_cap, const uint8_t *sm, const uint8_
         if (samus_rdc && sprite_apply(rom_out, samus_rdc, samus_len)) return -6;
         smz_sm_hash_text(rom_out, SMZ_SM_ROM_SIZE, words, sizeof words);
     }
+    smz_rom_sm_default_controls(rom_out, 0);   /* crate, server BPS or offline set: Map Rando's ROM gets it here too */
     const char *diff = strstr(json, "\"diff\":[");
     if (diff && !strstr(json, "\"hash\":\"")) {
         snprintf(add, sizeof add, "\"Hash: %s\"%s", words, diff[8] == ']' ? "" : ",");
