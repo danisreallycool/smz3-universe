@@ -40,7 +40,7 @@
   // A goal's sprite key ("boss/kraid") or a line of text ("Defeat Kholdstare", "Start with Titan's Mitt") -> an icon key.
   const SPRITE_ICONS = {
     'boss/goldentorizo': 'goldentorizo', 'metroid/etank': 'energy-tank', 'metroid/missile': 'missile', 'zelda/rupee': 'rupee',
-    'zelda/heart': 'heart', 'shared/items': 'chest', 'shared/portal': 'portal', 'shared/daily': 'daily',
+    'zelda/heart': 'heart', 'shared/items': 'chest', 'shared/portal': 'portal', 'shared/daily': 'daily', 'metroid/metroid': 'metroid',
   };
   const WORDS = [   // the first that the text contains wins, so the longer names come first
     ['mother brain', 'motherbrain'], ['spore spawn', 'sporespawn'], ['golden torizo', 'goldentorizo'], ['bomb torizo', 'goldentorizo'],

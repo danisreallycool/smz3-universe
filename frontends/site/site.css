@@ -37,10 +37,10 @@ body {
 }
 /* The wallpaper is its own fixed layer (iOS ignores background-attachment: fixed), so it stays put while the page scrolls.
    The art keeps its own size (wider only on screens past 1920px) and starts 436px down, so every width shows the same
-   slice; it is 1242px tall, so below 806px the shade turns into the page color instead of a hard edge. */
+   slice. It is 1242px tall, so the art ends 806px down; the shade turns into the page color over its last 66px. */
 body::before {
   content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  background: linear-gradient(rgba(11, 17, 24, 0.55), rgba(11, 17, 24, 0.85) 640px, var(--bg) 806px),
+  background: linear-gradient(rgba(11, 17, 24, 0.5), rgba(11, 17, 24, 0.66) 740px, var(--bg) 806px),
     url(/bg.webp) center -436px / max(1920px, 100vw) auto no-repeat, var(--bg);
 }
 
