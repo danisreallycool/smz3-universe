@@ -71,6 +71,10 @@ int smz_race_mark_settings(char *json, size_t cap, const char *room_settings);
 int smz_race_apply_start(uint8_t *rom, const char *settings);
 /* A JSON string with quotes and escapes, for the requests (out gets at most cap bytes). */
 void smz_race_quote(const char *s, char *out, size_t cap);
+/* The server keeps 12 chat lines a minute per player and drops the rest without a word (race.js CHAT_PER_MIN), so the
+ * host asks first: 1 and the line is counted at now (ms, any steady clock), 0 when it would be dropped. sent starts zeroed. */
+#define SMZ_RACE_CHAT_PER_MIN 12
+int smz_race_chat_fits(int64_t sent[SMZ_RACE_CHAT_PER_MIN], int64_t now);
 
 /* Rival news for items: the major items picked up since the race began (not counts like hearts, tanks or ammo). The host
  * keeps one per race, zeroed when the race starts; the first call takes the inventory as it is (the starting items). */

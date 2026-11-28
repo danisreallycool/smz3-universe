@@ -225,9 +225,10 @@ void race_event(const char *text)
 
 int race_chat(const char *text)
 {
+    static int64_t sent[SMZ_RACE_CHAT_PER_MIN];
     pthread_mutex_lock(&mu);
-    int ok = nc < 3;
-    if (ok) snprintf(chats[nc++], sizeof chats[0], "%s", text);
+    int ok = nc >= 3 ? 0 : smz_race_chat_fits(sent, mono_ms()) ? 1 : -1;
+    if (ok > 0) snprintf(chats[nc++], sizeof chats[0], "%s", text);
     pthread_mutex_unlock(&mu);
     return ok;
 }

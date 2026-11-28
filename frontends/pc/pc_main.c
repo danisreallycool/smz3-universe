@@ -1652,11 +1652,13 @@ static void daily_say(const char *text)
 static void race_say(const char *text)
 {
     if (!text[0] || rg.chat_off) return;
+    int sent = rg.daily ? 1 : race_chat(text);
     if (rg.daily) daily_say(text);
-    else if (!race_chat(text)) {
+    else if (sent <= 0) {
+        const char *why = sent < 0 ? "Chat limit: 12 lines a minute" : "Too fast: wait a moment";
         sfx_play(SFX_BACK);
-        note("Too fast: wait a moment");
-        snprintf(rg.chat_err, sizeof rg.chat_err, "Too fast: wait a moment");   /* the note is hidden under the tracker */
+        note(why);
+        snprintf(rg.chat_err, sizeof rg.chat_err, "%s", why);   /* the note is hidden under the tracker */
         rg.chat_err_until = SDL_GetTicks() + 2500;
         return;
     }
@@ -2124,6 +2126,7 @@ static void toggle_fullscreen(void);
 static int g_menu_quit;   /* Quit picked in the options */
 static int g_quit_ask;    /* Quit picked in the menu, waiting for A (quit) or B (stay) */
 static char g_err_box[200];   /* a run that could not be made: shown until A or B */
+static int g_race_to_runs;    /* a race left through "Save and go to the run list": the run list, not the start menu */
 
 static void play(int slot, int game_save_only)
 {
@@ -2276,6 +2279,7 @@ static void play(int slot, int game_save_only)
         online_profile(rg.me, rg.country);
     }
     int chat_tab = rg.on ? TAB_COUNT : daily ? TAB_COUNT + 1 : -1;
+    int key_typed = 0;   /* SDL sends a key's text after the key: a W that switched to CHAT must not type there */
     int64_t go_in = 0;   /* ms to the race's start, by the server's clock */
     if (getenv("SMZ3_DONE")) { done_popup = 1; finished = 1; final_ms = atoll(getenv("SMZ3_DONE")); }   /* test hook: the run-complete card */
     int vpanel = getenv("SMZ3_VIDEO") != NULL, vrow = 0, vchanges = 0;   /* the video panel over the game: open, row, changes made (for its sound) */
@@ -2338,6 +2342,7 @@ static void play(int slot, int game_save_only)
             else if (win2 && dual_event(&e, win2, ren2)) continue;
             else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 SDL_Keycode k = e.key.keysym.sym;
+                key_typed = 0;
                 if (exit_at) continue;
                 if (rg.card) { if (k == SDLK_RETURN || k == SDLK_SPACE) { if (race_card_a()) exit_at = SDL_GetTicks(); } else if (k == SDLK_ESCAPE) { rg.card = 0; exit_at = SDL_GetTicks(); } continue; }
                 if (rg.pick) {
@@ -2366,12 +2371,12 @@ static void play(int slot, int game_save_only)
                     continue;
                 }
                 int own_key = (k == pad_key(PA_TRACKER) || k == pad_key(PA_LEAVE)) && !(k >= 32 && k < 127) && k != SDLK_RETURN && k != SDLK_KP_ENTER && k != SDLK_BACKSPACE;
-                if (show && tab == chat_tab && !own_key && race_chat_key(k)) continue;   /* the tracker and leave keys act first, unless they are letters */
+                if (show && tab == chat_tab && !own_key && race_chat_key(k)) { key_typed = 1; continue; }   /* the tracker and leave keys act first, unless they are letters */
                 if (!show && !leaving && sc_key_press(k)) continue;   /* an item shortcut; it acts only in normal play */
                 if (k == SDLK_o && show && !leaving) { settings_open(); continue; }
                 if (leaving) {
                     if (k == SDLK_p && rg.on && race_can_pause(go_in)) { rg.pick = 1; rg.pick_i = 1; }
-                    else if (k == SDLK_RETURN) exit_at = SDL_GetTicks();
+                    else if (k == SDLK_RETURN) { exit_at = SDL_GetTicks(); g_race_to_runs = rg.on && !race_leaving_abandons(); }
                     leaving = 0;
                     continue;
                 }
@@ -2403,7 +2408,7 @@ static void play(int slot, int game_save_only)
                     else if (k == SDLK_PAGEUP && tab != TAB_MAP) scroll = scroll > checks_rows(wh_now) ? scroll - checks_rows(wh_now) : 0;
                 }
             } else if (e.type == SDL_TEXTINPUT) {
-                if (show && tab == chat_tab && !rg.chat_off) race_typed(e.text.text);
+                if (show && tab == chat_tab && !rg.chat_off && key_typed) race_typed(e.text.text);
             } else if (pcode >= 0) {
                 int b = pcode;
                 if (exit_at) continue;
@@ -2451,7 +2456,7 @@ static void play(int slot, int game_save_only)
                 if (show && b == SDL_CONTROLLER_BUTTON_START && !leaving) { settings_open(); continue; }
                 if (leaving) {
                     if (b == SDL_CONTROLLER_BUTTON_Y && rg.on && race_can_pause(go_in)) { rg.pick = 1; rg.pick_i = 1; }
-                    else if (b == SDL_CONTROLLER_BUTTON_A) exit_at = SDL_GetTicks();
+                    else if (b == SDL_CONTROLLER_BUTTON_A) { exit_at = SDL_GetTicks(); g_race_to_runs = rg.on && !race_leaving_abandons(); }
                     leaving = 0;
                     continue;
                 }
@@ -3401,7 +3406,11 @@ static void window_main(int start_slot)
                 web_store_save();   /* the run's save and states into IndexedDB now, not at the next timer */
 #endif
                 menumusic_set(ui.menu_music);
-                if (pending_play == RACE_SLOT - 1) { race_forget(); ui_race_end(&ui); race_paused_show(); }   /* a race is played once, or kept paused */
+                if (pending_play == RACE_SLOT - 1) {   /* a race is played once, or kept paused */
+                    race_forget(); ui_race_end(&ui); race_paused_show();
+                    if (g_race_to_runs) ui_idle(&ui);
+                }
+                g_race_to_runs = 0;
                 pending_play = -1;
                 launch_at = 0;
                 instant = 0;

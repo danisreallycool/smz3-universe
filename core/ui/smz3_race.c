@@ -298,3 +298,13 @@ int smz_race_item_news(SmzRaceItems *r, const int *inventory, int count, char (*
     r->ready = 1;
     return n;
 }
+
+int smz_race_chat_fits(int64_t sent[SMZ_RACE_CHAT_PER_MIN], int64_t now)
+{
+    int oldest = 0;
+    for (int i = 1; i < SMZ_RACE_CHAT_PER_MIN; i++) if (sent[i] < sent[oldest]) oldest = i;
+    /* 65 s, not 60: the server counts arrivals, and a poll can bring an older line late */
+    if (sent[oldest] && now - sent[oldest] < 65000) return 0;
+    sent[oldest] = now ? now : 1;
+    return 1;
+}

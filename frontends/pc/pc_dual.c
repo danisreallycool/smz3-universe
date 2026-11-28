@@ -67,6 +67,8 @@ static const char *const PHRASES[] = {"Good luck!", "GG", "Nice!", "Close one!",
 static int chat_off, n_muted;
 static char muted[RACE_MAX][12];
 static char chat_pid[RACE_LINES][12];   /* the players the tab offered to mute, by HIT_MUTE's arg */
+static char chat_why[40];               /* why the last phrase was not sent, shown until chat_why_until */
+static Uint32 chat_why_until;
 static struct { SDL_FingerID id; float x, y; } finger[2];
 static int n_fingers, pinching;
 static float pinch_dist;
@@ -702,6 +704,7 @@ static void page_chat(float top)
     add_hit(W - 12 * u - ow, y, ow, 24 * u, HIT_CHAT_OFF, 0);
     y += 34 * u;
     if (!r && F.daily && online_now_ms() >= F.daily->closes_at) y = wrapped(x, y, w, 14 * u, DIM, "The window has closed: the chat is over.") + 6 * u;
+    if (SDL_GetTicks() < chat_why_until) y = wrapped(x, y, w, 14 * u, AMBER, chat_why) + 6 * u;
     for (int i = nl - 1; i >= 0; i--) {   /* newest first */
         const SmzRaceLine *l = &lines[i];
         if (l->kind == RACE_LINE_CHAT && (chat_off || is_muted(l->pid))) continue;
@@ -977,7 +980,12 @@ static void do_hit(const Hit *h)
     case HIT_CONFIG: config_tap(h->arg); break;
     case HIT_FIN_MENU: case HIT_FIN_BACK: action = DUAL_MENU; break;
     case HIT_FIN_CREDITS: action = DUAL_CREDITS; break;
-    case HIT_PHRASE: if (F.race) race_chat(PHRASES[h->arg]); else if (F.say) F.say(SMZ_DAILY_PHRASE[h->arg]); break;
+    case HIT_PHRASE:
+        if (F.race) {
+            int sent = race_chat(PHRASES[h->arg]);
+            if (sent <= 0) { snprintf(chat_why, sizeof chat_why, "%s", sent < 0 ? "Chat limit: 12 lines a minute" : "Too fast: wait a moment"); chat_why_until = SDL_GetTicks() + 2500; }
+        } else if (F.say) F.say(SMZ_DAILY_PHRASE[h->arg]);
+        break;
     case HIT_CHAT_OFF: chat_off = !chat_off; break;
     case HIT_MUTE:
         if (h->arg < RACE_LINES) {
