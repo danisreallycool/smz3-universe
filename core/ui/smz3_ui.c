@@ -1195,8 +1195,9 @@ static void world_tab(SmzUi *u)
         else text(u, UI_W - 8, 58, C_DIM, 2, "You did not count");
     } else {
         int64_t left = u->world.ends_at - (int64_t)time(NULL) * 1000;
-        int days = left > 0 ? (int)((left + 86399999) / 86400000) : 0;
-        snprintf(s, sizeof s, "%d day%s left", days, days == 1 ? "" : "s");
+        int days = left > 0 ? (int)(left / 86400000) : 0;   /* whole days, as the monthly seed counts them */
+        if (days) snprintf(s, sizeof s, "%d day%s left", days, days == 1 ? "" : "s");
+        else snprintf(s, sizeof s, "Ends today");
         if (u->world.counted) {
             snprintf(s + strlen(s), sizeof s - strlen(s), "  %d if met", u->world.gems_if_met);
             rupeergy(u, UI_W - 16, 57);
@@ -2246,6 +2247,11 @@ static void daily_row(SmzUi *u, int x, int y, int w)
         snprintf(s, sizeof s, "%s, ~%d min", d->difficulty[0] ? d->difficulty : "Open", d->est_min);   /* the estimate stays whole on a narrow card */
         if ((int)strlen(s) > room) snprintf(s, sizeof s, "~%d min", d->est_min);
     }
+    if (d->state == DAILY_DONE && (int)strlen(s) > room) {   /* the time stays whole: "Finished in" goes first */
+        long long secs = d->time_ms / 1000;
+        snprintf(s, sizeof s, "%lld:%02lld:%02lld", secs / 3600, secs / 60 % 60, secs % 60);
+        if ((int)strlen(s) + 5 <= room) { memmove(s + 5, s, strlen(s) + 1); memcpy(s, "Done ", 5); }
+    }
     if (room >= 0 && room < (int)sizeof s) s[room] = 0;
     text(u, sx, y + 28, d->state == DAILY_DONE ? C_GREEN : d->state == DAILY_FAILED || d->state == DAILY_LATE ? C_WARN : C_DIM, 0, s);
     if (!narrow && left > 0 && d->players_now >= 0 && sx + (int)strlen(s) * 7 + 80 < x + w) {
@@ -2268,9 +2274,10 @@ static void world_list_row(SmzUi *u, int x, int y, int w)
     if (u->world.loaded == 0) { text(u, tx, y + 23, C_DIM, 0, "Connecting..."); return; }
     if (u->world.loaded < 0) { text(u, tx, y + 23, C_DIM, 0, w < 280 ? "Offline" : "Offline: the goals need the server"); return; }
     int64_t left = u->world.ends_at - now_ms();
-    int days = left > 0 ? (int)((left + 86399999) / 86400000) : 0;
-    snprintf(s, sizeof s, left > 0 ? "%d day%s" : "Ended", days, days == 1 ? "" : "s");
-    if (left > 0 && w >= 280) strcat(s, " left");
+    int days = left > 0 ? (int)(left / 86400000) : 0;   /* whole days, as the monthly seed counts them */
+    if (left <= 0) snprintf(s, sizeof s, "Ended");
+    else if (!days) snprintf(s, sizeof s, w >= 280 ? "Ends today" : "Today");
+    else snprintf(s, sizeof s, w >= 280 ? "%d day%s left" : "%d day%s", days, days == 1 ? "" : "s");
     text(u, x + w - 6, y + 3, C_TEXT, 2, s);
     int col = (w - 16) / 4;
     for (int i = 0; i < u->world.n && i < 4; i++) {

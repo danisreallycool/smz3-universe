@@ -1626,7 +1626,7 @@ index 0000000..7a8b88d
 +{
 +    long long now = (long long)time(NULL) * 1000;
 +    long long left = endMs - now;
-+    return left <= 0 ? 0 : (int)((left + 86399999) / 86400000);
++    return left <= 0 ? 0 : (int)(left / 86400000);
 +}
 +
 +// True when both seeds came
