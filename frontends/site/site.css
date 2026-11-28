@@ -178,6 +178,14 @@ img { display: block; }
 }
 @keyframes game-bob { 50% { transform: translateY(-6px); } }
 
+/* What is this? */
+.about-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.about-block { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.about-wide { grid-column: 1 / -1; }
+.about-block h3 { margin: 0; display: flex; align-items: center; gap: 10px; font-family: var(--head); font-size: 18px; color: var(--gold); }
+.about-block p { margin: 0; color: var(--soft); max-width: 72ch; }
+.about-links { margin: 0; padding-left: 18px; color: var(--soft); display: flex; flex-direction: column; gap: 6px; }
+
 /* Downloads */
 .plat {
   display: flex; flex-wrap: wrap; align-items: center; gap: 12px;

@@ -114,7 +114,7 @@
 
   // ---------- routes ----------
   const panels = [...document.querySelectorAll('.panels > .panel')];
-  const PANEL_OF = { '': 'games', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'faq', credits: 'credits' };
+  const PANEL_OF = { '': 'games', about: 'about', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'faq', credits: 'credits' };
 
   function parse(loc) {
     const parts = loc.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
@@ -150,7 +150,7 @@
     });
     const g = r.game && gameOf(r.game);
     document.title = r.panel === 'ladder' ? (g ? g.name + ' ladder' : 'Ladder') + ' · SMZ3 Universe'
-      : r.home ? 'SMZ3 Universe' : (r.panel === 'faq' ? 'FAQ' : r.panel[0].toUpperCase() + r.panel.slice(1)) + ' · SMZ3 Universe';
+      : r.home ? 'SMZ3 Universe' : (r.panel === 'faq' ? 'FAQ' : r.panel === 'about' ? 'What is this?' : r.panel[0].toUpperCase() + r.panel.slice(1)) + ' · SMZ3 Universe';
     if (r.panel === 'ladder') showLadder();
     if (scroll) window.scrollTo(0, 0);
   }
