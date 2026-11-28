@@ -470,8 +470,10 @@ module.exports = function race(ctx) {
           if (room.state === 'open' || room.state === 'closed') dropPlayer(room, me);
           else if (room.state === 'running' || room.state === 'paused') {
             me.left = true;
-            if (room.vote) room.vote = null;
             note(room, 'system', me.pid, me.name + ' left the race');
+            // the asker gone takes the ask along; anyone else gone leaves it to those still racing
+            if (room.vote && room.vote.by === me.pid) room.vote = null;
+            else if (room.vote) maybePause(room);
             settle(room);
           }
           return { room: view(room) };
@@ -515,6 +517,7 @@ module.exports = function race(ctx) {
         }
         case 'pause': {   // asks the others to stop until resumeAt (server time); only the Full game, before any finish
           if (room.state !== 'running' || room.format !== 'full' || me.left || now < room.goAt || room.players.some(q => q.timeMs != null)) return fail(res, 409, 'not now');
+          if (room.vote) return fail(res, 409, 'a pause vote is open');   // a second ask would wipe the yes already given
           const at = Number(b.resumeAt), first = room.firstPauseAt || now;
           if (!Number.isFinite(at) || at < now + 60000 || at > first + PAUSE_KEEP_MS) return fail(res, 400, 'invalid time');
           room.vote = { by: me.pid, resumeAt: at, yes: [me.pid], at: now };
