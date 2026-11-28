@@ -51,6 +51,7 @@ const LIVE_S = 6 * 3600;            // a running race's key, renewed on every ch
 const DONE_S = 3600;                // a finished race stays readable for its results
 const RETURN_MS = 2 * 60 * 1000;    // a dropped player can come back for this long; then out, and the last one left wins
 const AWAY_MS = 15 * 1000;          // no poll for this long: shown as away
+const SOLO_GRACE_MS = 30 * 1000;    // after goAt: a device still loading its game may not have polled in the countdown
 const OUTAGE_MS = 5 * 60 * 1000;    // a server back after longer cancels the races it was running
 const PAUSE_KEEP_MS = 7 * 24 * 3600 * 1000;   // a paused race is cancelled this long after its first pause
 const BACK_WAIT_MS = 10 * 60 * 1000;          // from the resume time, the players back wait this long for the rest
@@ -62,6 +63,8 @@ const MIN_MS = { smz3: { full: 60 * MIN, half: 45 * MIN, sprint: 30 * MIN }, sm:
   z3: { full: 50 * MIN, half: 25 * MIN, sprint: 15 * MIN } };
 const minMs = room => room.format === 'draft' ? Math.max(DRAFT_MIN_MS, ((room.draft || {}).estimateMin || 0) * MIN * DRAFT_SHARE)
   : (MIN_MS[room.game || 'smz3'] || MIN_MS.smz3)[room.format] || MIN_MS.smz3.full;
+// A Full game finish showing fewer checks than this is held for review (smz3check alone asks 12, or 10 in Super Metroid).
+const FULL_MIN_CHECKS = { smz3: 40, sm: 20, z3: 30 };
 const LOG_KEEP = 200;
 const CHAT_LEN = 80, CHAT_PER_MIN = 12, EVENT_LEN = 40;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -179,7 +182,8 @@ module.exports = function race(ctx) {
     for (const p of left) if (p.timeMs == null && now - p.lastSeen > RETURN_MS) { p.left = true; note(room, 'system', p.pid, p.name + ' left the race'); changed = true; }
     const still = inRace(room).filter(p => p.timeMs == null);
     // the one still playing hears it: the win comes once the others' time to come back is over
-    const here = still.filter(p => now - p.lastSeen <= AWAY_MS), solo = !done.length && here.length === 1 && still.length > 1;
+    const here = still.filter(p => now - p.lastSeen <= AWAY_MS), solo = !done.length && here.length === 1 && still.length > 1
+      && now >= (room.goAt || room.startAt) + SOLO_GRACE_MS;
     // every 30 s, as the hosts show a line for a few seconds only
     if (solo && (!room.soloAt || now - room.soloAt >= 30000)) {
       const ms = Math.max(0, ...still.filter(p => !here.includes(p)).map(p => p.lastSeen + RETURN_MS - now)), s = Math.ceil(ms / 1000);
@@ -482,6 +486,9 @@ module.exports = function race(ctx) {
           // a Draft's goal may open no check at all (enemies, rupees), so its finish is trusted: only the time is checked
           const verdict = room.format === 'draft' ? {} : await new Promise(done => verifyProof('race', room.settings, { proof: b.proof }, timeMs, (err, v) => done(err ? { err } : v)));
           if (verdict.err) { console.log('race finish refused', room.id, timeMs, verdict.err); return fail(res, 400, 'not accepted'); }   // the finish doesn't count
+          const fewest = room.format === 'full' ? FULL_MIN_CHECKS[room.game || 'smz3'] : 0;
+          if (!verdict.suspect && fewest && Number.isInteger(verdict.checks) && verdict.checks < fewest)
+            Object.assign(verdict, { suspect: true, reason: verdict.checks + ' checks in a Full game' });
           me.timeMs = timeMs; me.progress = 100;
           room.vote = null;   // no pause after the first finish
           if (verdict.suspect) { me.held = verdict.reason; console.log('race finish held', room.id, timeMs, verdict.reason); }   // counts for the race; its ladder entry waits for a review

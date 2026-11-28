@@ -209,7 +209,7 @@ function verifyProof(game, kind, period, b, timeMs, done, preset, must) {
     let v;
     try { v = JSON.parse(out); } catch (e) { return done('proof check failed'); }
     if (!v.ok) return done('proof refused: ' + v.reason);
-    const verdict = { suspect: !!v.suspect, reason: v.reason };
+    const verdict = { suspect: !!v.suspect, reason: v.reason, checks: v.checks };
     if (typeof v.smBits === 'string') return mapRandoLogic(settings, v.smBits, verdict, done);
     done(null, verdict);
   }, must);
