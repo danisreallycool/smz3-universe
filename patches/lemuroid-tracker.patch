@@ -14690,7 +14690,7 @@ index 0000000..2f7dfb0
 +        val mine = me()
 +        val title = if (cancelled) "RACE CANCELLED" else if (first()) "VICTORY" else if (draw) "DRAW" else mine?.optInt("place")?.takeIf { it > 0 }?.let { "${ordinal(it).uppercase()} PLACE" } ?: "DEFEAT"
 +        val win = title == "VICTORY"
-+        val head = if (cancelled && endWhy.isNotEmpty()) endWhy else when (format) { "sprint" -> "Sprint"; "half" -> "Half"; "draft" -> "Online draft"; else -> "Full game" } +
++        val head = if (cancelled && endWhy.isNotEmpty()) endWhy else when (format) { "sprint" -> "Sprint"; "half" -> "Half"; "draft" -> "Draft"; else -> "Full game" } +
 +            if (running) ": the race goes on" else if (pauses > 0) ", $pauses pause${if (pauses > 1) "s" else ""}" else ""
 +        val winner = sorted().firstOrNull { it.optInt("place") == 1 }
 +        val big = when {
