@@ -44,6 +44,7 @@ const DRAFT_MIN_MS = 60 * 1000;     // a Draft finish this soon can't be real, n
 const DRAFT_SHARE = 0.2;
 const DRAFT_POOL = 6;               // Drafts made and checked ahead, so closing a room doesn't wait for the generator
 const ROOM_MS = 3600 * 1000;        // a room that never gets going
+const OPEN_PER_NET = 3;              // open rooms one address (an IPv6 /64) may have at once
 const IDLE_LIST_MS = 60 * 1000;     // an open room whose creator stopped asking is no longer listed
 const IDLE_ROOM_MS = 3 * 60 * 1000; // ... and once nobody in a room that has not started has asked for this long, it is gone
 const LIVE_S = 6 * 3600;            // a running race's key, renewed on every change and poll
@@ -103,6 +104,17 @@ module.exports = function race(ctx) {
     db.results = db.results.slice(-2000);
     fs.writeFileSync(FILE + '.tmp', JSON.stringify(db));
     fs.renameSync(FILE + '.tmp', FILE);
+  }
+
+  // The rooms one address block made that are still open with their creator around; the others leave its set.
+  async function openBy(key) {
+    let n = 0;
+    for (const id of await r.cmd('SMEMBERS', key) || []) {
+      const room = await load(id), creator = room && room.state === 'open' && room.players.find(q => q.pid === room.creator);
+      if (creator && clock() - creator.lastSeen <= IDLE_LIST_MS) n++;
+      else if (!room || room.state !== 'open') await r.cmd('SREM', key, id);
+    }
+    return n;
   }
 
   // One change at a time per room.
@@ -318,7 +330,7 @@ module.exports = function race(ctx) {
     if (req.method === 'GET' && p === '/api/race/open') {
       const game = gameOf(url.searchParams.get('game'));
       if (!game) { fail(res, 400, 'unknown game'); return true; }
-      r.cmd('ZRANGE', K('open'), '0', '49').then(async ids => {
+      r.cmd('ZREVRANGE', K('open'), '0', '49').then(async ids => {   // the newest: old spam cannot push new rooms off the list
         const rooms = [];
         for (const id of ids || []) {
           const room = await load(id);
@@ -349,11 +361,17 @@ module.exports = function race(ctx) {
         if (!okVersion(b.version)) return fail(res, 409, 'version', { need: VERSION });
         if (limited('rc', ip, 30)) return fail(res, 429, 'slow down');
         const size = 8;   // one kind of race: 1 vs 1 or multi is settled by who is in when it starts (duel)
-        newCode().then(code => {
-          const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b);
-          const room = { id, code, game: game === 'smz3' ? undefined : game, public: !!b.public, mode: b.format === 'draft' ? 'draft' : 'championship', format: b.format, size, version: String(b.version || ''), creator: me.pid,
-            state: 'open', createdAt: clock(), players: [me], seq: 0, log: [] };
-          return r.cmd('SET', K('code:' + code), id, 'PX', ROOM_MS).then(() => store(room)).then(() => send(res, 200, { token: tokenOf(id, me.pid), id, code }));
+        const mine = K('by:' + hmac('net:' + limits.net(ip)).slice(0, 16));
+        openBy(mine).then(n => {
+          if (n >= OPEN_PER_NET) return fail(res, 429, 'too many open rooms');
+          return newCode().then(code => {
+            const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b);
+            const room = { id, code, game: game === 'smz3' ? undefined : game, public: !!b.public, mode: b.format === 'draft' ? 'draft' : 'championship', format: b.format, size, version: String(b.version || ''), creator: me.pid,
+              state: 'open', createdAt: clock(), players: [me], seq: 0, log: [] };
+            return r.cmd('SET', K('code:' + code), id, 'PX', ROOM_MS).then(() => store(room))
+              .then(() => r.cmd('SADD', mine, id)).then(() => r.cmd('PEXPIRE', mine, String(ROOM_MS)))
+              .then(() => send(res, 200, { token: tokenOf(id, me.pid), id, code }));
+          });
         }).catch(() => fail(res, 503, 'race server unavailable'));
         return;
       }
