@@ -3287,10 +3287,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..4d7cd4b
+index 0000000..f10c069
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6823 @@
+@@ -0,0 +1,6824 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -8424,7 +8424,8 @@ index 0000000..4d7cd4b
 +static void raceBackCount(int *back, int *in)
 +{
 +    *back = *in = 0;
-+    for (int i = 0; i < rg.room.n; i++) if (!rg.room.p[i].left) { (*in)++; *back += rg.room.p[i].back; }
++    const SmzRacePlayer *me = rg.back ? smz_race_me(&rg.room) : NULL;   // this console sent "back": it counts before the server says so
++    for (int i = 0; i < rg.room.n; i++) if (!rg.room.p[i].left) { (*in)++; *back += rg.room.p[i].back || &rg.room.p[i] == me; }
 +}
 +
 +// A Draft's goal over the game, the same for everyone, from the 3, 2, 1 to a few seconds after the start.
