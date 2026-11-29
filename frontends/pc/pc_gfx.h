@@ -20,6 +20,9 @@ void gfx_backdrop_ui(float k, float ox, float oy);
 void gfx_quad(const float *xy, const SDL_Color *c);   /* four corners, each with its own colour */
 void gfx_chamfer(float x, float y, float w, float h, float cut, SDL_Color c);   /* a box with its corners cut off */
 void gfx_logo(float x, float y, float size, float alpha);
+/* The controller drawing of the controller setup, w wide at (x, y); its height is w * gfx_padart_aspect(). */
+void gfx_padart(float x, float y, float w);
+float gfx_padart_aspect(void);
 /* Opacity for everything drawn after it, 0..1 (a fading note); set it back to 1. */
 void gfx_fade(float a);
 void gfx_rect(float x, float y, float w, float h, SDL_Color c);

@@ -65,7 +65,7 @@ Z3GEN := $(notdir $(basename $(wildcard $(CORE)/z3gen/*.c)))
 GEN := smz3_generate smz3_fill smz3_world smz3_world_gen smz3_rng smz3_patch smz3_rom smz3_text smz3_sprite smz3_hints smz3_itemopts smz3_plando smz3_md5 smz3_romsetup smz3_romderived smz3_dungeonmaps smz3_goalicons
 SRC := $(addprefix $(CORE)/gen/,$(addsuffix .c,$(GEN))) $(addprefix $(CORE)/smgen/,$(addsuffix .c,$(SMGEN))) $(addprefix $(CORE)/z3gen/,$(addsuffix .c,$(Z3GEN))) $(CORE)/smz3_state.c $(CORE)/smz3_locations.c $(CORE)/smz3_inventory.c \
        $(CORE)/common/smz3_bps.c $(CORE)/ui/smz3_ui.c $(CORE)/ui/smz3_ui_opts.c $(CORE)/ui/smz3_run.c $(CORE)/ui/smz3_host.c $(CORE)/ui/smz3_tracker.c $(CORE)/ui/smz3_goal.c $(CORE)/ui/smz3_daily.c $(CORE)/ui/smz3_race.c $(CORE)/ui/smz3_shortcuts.c $(CORE)/ui/smz3_counters.c $(CORE)/ui/smz3_wgnotice.c $(CORE)/ui/smz3_discovery.c $(CORE)/ui/smz3_runlogic.c $(CORE)/ui/smz3_proof.c $(CORE)/ui/smz3_preview.c $(CORE)/ui/smz3_rewind.c $(CORE)/ui/smz3_sm.c $(CORE)/ui/smz3_z3.c $(CORE)/ui/smz3_smmap.c $(CORE)/ui/smz3_json.c $(CORE)/ui/smz3_romm.c $(CORE)/ui/smz3_sync.c $(CORE)/ui/smz3_route.c \
-       $(wildcard pc_*.c) font_data.c $(OUT)/ips_data.c $(OUT)/sm_ips_data.c $(OUT)/z3_ips_data.c $(OUT)/map_data.c $(OUT)/logo_data.c $(OUT)/music_data.c
+       $(wildcard pc_*.c) font_data.c $(OUT)/ips_data.c $(OUT)/sm_ips_data.c $(OUT)/z3_ips_data.c $(OUT)/map_data.c $(OUT)/logo_data.c $(OUT)/padart_data.c $(OUT)/music_data.c
 SRC += $(CORE)/state/smz3_statecvt.c
 ifdef WEB
 SRC += $(WEBDIR)/web.c $(WEBDIR)/web_audio.c
@@ -113,6 +113,10 @@ $(OUT)/map_data.c: $(ROOT)/tools/gen_pc_assets.py $(ROOT)/vendor/Lemuroid/lemuro
 $(OUT)/logo_data.c: $(ROOT)/tools/gen_pc_logo.py $(ROOT)/assets/logo.png
 	mkdir -p $(OUT)
 	python3 $< $(ROOT)/assets/logo.png $@
+
+$(OUT)/padart_data.c: $(ROOT)/tools/gen_pc_padart.py $(ROOT)/assets/ui/snes_pad.png
+	mkdir -p $(OUT)
+	python3 $< $(ROOT)/assets/ui/snes_pad.png $@
 
 $(OUT)/music_data.c: $(ROOT)/tools/gen_pc_music.py $(ROOT)/assets/music/smz3_intro.mp3
 	mkdir -p $(OUT)
@@ -169,6 +173,9 @@ clean:
 	rm -rf $(OUT)
 .PHONY: all clean
 $(OUT)/o/logo_data.o: $(OUT)/logo_data.c
+	@mkdir -p $(OUT)/o
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+$(OUT)/o/padart_data.o: $(OUT)/padart_data.c
 	@mkdir -p $(OUT)/o
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 $(OUT)/o/music_data.o: $(OUT)/music_data.c

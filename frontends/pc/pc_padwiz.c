@@ -27,7 +27,7 @@ static SDL_Keycode kgot[STEPS];
 static SDL_JoystickID dev = -1;
 static SDL_Joystick *opened[MAX_JS];
 static Sint16 rest[16];
-static Uint32 opened_at, done_at;
+static Uint32 opened_at, done_at, started_at;
 
 void padwiz_init(const PadWizHooks *hooks) { hk = *hooks; }
 int padwiz_active(void) { return mode != W_OFF; }
@@ -181,11 +181,13 @@ static void start(int m, SDL_JoystickID id)
     memset(got, 0, sizeof got);
     for (int i = 0; i < STEPS; i++) kgot[i] = SDLK_UNKNOWN;
     msg[0] = 0;
+    started_at = SDL_GetTicks();
     take_rest();
 }
 
 static void take(const char *in)
 {
+    if (SDL_GetTicks() - started_at < 350) return;   /* the press that started it (a browser sends it after the pad appears) */
     for (int j = 0; j < step; j++) {
         if (strcmp(got[j], in)) continue;
         if (j == step - 1 && in[0] != 'b') return;   /* the stick or hat of the last step, still held */
@@ -210,8 +212,8 @@ static void key(SDL_Keycode k)
 {
     if (mode == W_DONE) { if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_ESCAPE || k == SDLK_SPACE) close_wiz(); return; }
     if (mode == W_INTRO) {
-        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) start(W_KEYS, -1);
-        else if (k == SDLK_ESCAPE) close_wiz();
+        if (k == SDLK_ESCAPE) close_wiz();
+        else if (k != SDLK_UNKNOWN) start(W_KEYS, -1);
         return;
     }
     if (k == SDLK_ESCAPE) close_wiz();
@@ -227,7 +229,7 @@ int padwiz_event(const SDL_Event *e)
     switch (e->type) {
     case SDL_JOYDEVICEADDED:
         open_js(e->jdevice.which);
-        if (mode == W_INTRO) snprintf(msg, sizeof msg, "Found %.40s: press any button on it", SDL_JoystickNameForIndex(e->jdevice.which) ? SDL_JoystickNameForIndex(e->jdevice.which) : "a controller");
+        if (mode == W_INTRO) start(W_PAD, SDL_JoystickGetDeviceInstanceID(e->jdevice.which));   /* a browser shows a pad on its first press */
         return 1;
     case SDL_JOYDEVICEREMOVED:
         for (int i = 0; i < MAX_JS; i++)
@@ -268,9 +270,7 @@ void padwiz_click(int x, int y)
 {
     if (mode == W_OFF || SDL_GetTicks() - opened_at < 300) return;
     if (mode == W_INTRO) {
-        if (in_box(x, y, 20, 188, 88, 22)) snprintf(msg, sizeof msg, "Press any button on your controller");
-        else if (in_box(x, y, 116, 188, 88, 22)) start(W_KEYS, -1);
-        else if (in_box(x, y, 212, 188, 88, 22)) close_wiz();
+        if (in_box(x, y, 116, 192, 88, 20)) close_wiz();
     } else if (mode == W_DONE) { if (SDL_GetTicks() - done_at > 400) close_wiz(); }
     else if (in_box(x, y, 20, 200, 80, 18)) back_step();
     else if (in_box(x, y, 120, 200, 80, 18) && step == SELECT_STEP) skip_step();
@@ -298,33 +298,31 @@ static void button(float x, float y, float w, float h, const char *label, int on
     text(x + w / 2, y + (h - 9) / 2, 9, on ? 0xE8ECF2 : 0x5A6678, 1, label);
 }
 
-/* An SNES pad around (cx, cy) with the part of step hl lit (-1: none) */
-static void draw_pad(float cx, float cy, int hl)
+/* Where each step's part sits on the drawing (fractions of its size) and how big a ring it gets (fraction of its width) */
+static const struct { float x, y, r; } SPOT[STEPS] = {
+    {.217f, .393f, .032f}, {.217f, .651f, .032f}, {.157f, .521f, .032f}, {.277f, .521f, .032f},
+    {.790f, .695f, .045f}, {.881f, .521f, .045f}, {.698f, .521f, .045f}, {.790f, .351f, .045f},
+    {.213f, .035f, .075f}, {.787f, .035f, .075f}, {.424f, .580f, .040f}, {.526f, .580f, .040f},
+};
+
+static void ring(float cx, float cy, float r, SDL_Color c)
 {
-    int lit = SDL_GetTicks() / 300 % 2 ? 0xF2A33A : 0xFFE7A8;
-    rect(cx - 70, cy - 33, 40, 9, hl == 8 ? lit : 0x8A8C96);
-    rect(cx + 30, cy - 33, 40, 9, hl == 9 ? lit : 0x8A8C96);
-    disc(cx - 42, cy, 30, 0xB8BAC4);
-    disc(cx + 42, cy, 30, 0xB8BAC4);
-    rect(cx - 42, cy - 30, 84, 61, 0xB8BAC4);
-    float dx = cx - 44, dy = cy;
-    rect(dx - 4, dy - 13, 8, 26, 0x30323A);
-    rect(dx - 13, dy - 4, 26, 8, 0x30323A);
-    if (hl == 0) rect(dx - 4, dy - 13, 8, 9, lit);
-    if (hl == 1) rect(dx - 4, dy + 4, 8, 9, lit);
-    if (hl == 2) rect(dx - 13, dy - 4, 9, 8, lit);
-    if (hl == 3) rect(dx + 4, dy - 4, 9, 8, lit);
-    static const struct { float x, y; int c; const char *l; } FACE[4] = {{0, 12, 0xE9C43B, "B"}, {12, 0, 0xD9413A, "A"}, {-12, 0, 0x3FA05A, "Y"}, {0, -12, 0x3B6FD9, "X"}};
-    for (int i = 0; i < 4; i++) {
-        float bx = cx + 44 + FACE[i].x, by = cy + FACE[i].y;
-        if (hl == 4 + i) disc(bx, by, 9, lit);
-        disc(bx, by, 6, FACE[i].c);
-        text(bx, by - 3.5f, 7, 0x10141C, 1, FACE[i].l);
+    for (int i = -(int)r; i <= (int)r; i++) {
+        float half = sqrtf(r * r - (float)i * i);
+        gfx_rect(cx - half, cy + i, half * 2, 1, c);
     }
-    rect(cx - 15, cy + 8, 12, 4, hl == 10 ? lit : 0x30323A);
-    rect(cx + 3, cy + 8, 12, 4, hl == 11 ? lit : 0x30323A);
-    text(cx - 9, cy + 14, 5, 0x50525A, 1, "SELECT");
-    text(cx + 9, cy + 14, 5, 0x50525A, 1, "START");
+}
+
+/* The controller drawing centred at (cx, cy), w wide, with the part of step hl lit (-1: none) */
+static void draw_pad(float cx, float cy, float w, int hl)
+{
+    float h = w * gfx_padart_aspect(), x = OX + (cx - w / 2) * K, y = OY + (cy - h / 2) * K;
+    gfx_padart(x, y, w * K);
+    if (hl < 0) return;
+    float t = (SDL_GetTicks() % 900) / 900.0f, pulse = 0.5f + 0.5f * sinf(t * 6.2832f);
+    float px = x + SPOT[hl].x * w * K, py = y + SPOT[hl].y * h * K, r = SPOT[hl].r * w * K;
+    ring(px, py, r * (1.25f + 0.25f * pulse), (SDL_Color){0xF2, 0xA3, 0x3A, (Uint8)(70 + 60 * pulse)});
+    ring(px, py, r * 1.05f, (SDL_Color){0xF2, 0xA3, 0x3A, (Uint8)(120 + 80 * pulse)});
 }
 
 void padwiz_draw(float k, float ox, float oy)
@@ -334,21 +332,18 @@ void padwiz_draw(float k, float ox, float oy)
     gfx_backdrop_ui(k, ox, oy);
     if (mode == W_INTRO) {
         text(160, 12, 14, 0xF2A33A, 1, "Set up your controller");
-        draw_pad(160, 72, -1);
-        text(160, 116, 8, 0xE8ECF2, 1, "Press any button on your controller");
-        text(160, 127, 8, 0xE8ECF2, 1, "to set it up button by button.");
-        text(160, 142, 8, 0x8793A6, 1, "Press Enter to set up the keyboard instead,");
-        text(160, 153, 8, 0x8793A6, 1, "or Esc to skip.");
-        if (msg[0]) text(160, 170, 8, 0x3FD08B, 1, msg);
-        button(20, 188, 88, 22, "Controller", 1);
-        button(116, 188, 88, 22, "Keyboard", 1);
-        button(212, 188, 88, 22, "Skip", 1);
+        draw_pad(160, 82, 210, -1);
+        text(160, 140, 9, 0xE8ECF2, 1, "Press any button on your controller,");
+        text(160, 152, 9, 0xE8ECF2, 1, "or any key to use the keyboard.");
+        text(160, 167, 8, 0x8793A6, 1, "Esc to skip");
+        if (msg[0]) text(160, 178, 8, 0x3FD08B, 1, msg);
+        button(116, 192, 88, 20, "Skip", 1);
         return;
     }
     if (mode == W_DONE) {
         text(160, 30, 18, 0x3FD08B, 1, "Done!");
         text(160, 56, 10, 0xE8ECF2, 1, dev >= 0 ? "Your controller is ready" : "Your keys are set");
-        draw_pad(160, 116, -1);
+        draw_pad(160, 112, 180, -1);
         text(160, 168, 8, 0x8793A6, 1, "Press A or Enter to continue");
         button(116, 188, 88, 22, "Continue", 1);
         return;
@@ -358,9 +353,9 @@ void padwiz_draw(float k, float ox, float oy)
     text(12, 10, 12, 0xF2A33A, 0, keys ? "Set up the keyboard" : "Set up your controller");
     snprintf(line, sizeof line, "%d / %d", step - first + 1, STEPS - first);
     text(308, 12, 9, 0x8793A6, 2, line);
-    draw_pad(160, 78, step);
+    draw_pad(160, 74, 190, step);
     snprintf(line, sizeof line, keys ? "Press a key for %s" : "Press %s", NAME[step]);
-    text(160, 124, 14, 0xE8ECF2, 1, line);
+    text(160, 124, 13, 0xF2A33A, 1, line);
     if (keys) text(160, 144, 8, 0x8793A6, 1, "The arrow keys are the D-pad");
     else {
         SDL_Joystick *js = SDL_JoystickFromInstanceID(dev);

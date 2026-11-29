@@ -190,6 +190,24 @@ void gfx_logo(float x, float y, float size, float alpha)
     SDL_RenderCopyF(R, logo, NULL, &d);
 }
 
+extern const int PC_PADART_W, PC_PADART_H;
+extern const unsigned char PC_PADART_RGBA[];
+
+float gfx_padart_aspect(void) { return (float)PC_PADART_H / PC_PADART_W; }
+
+void gfx_padart(float x, float y, float w)
+{
+    static SDL_Texture *art[2];
+    if (!art[S]) {
+        art[S] = SDL_CreateTexture(R, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, PC_PADART_W, PC_PADART_H);
+        SDL_UpdateTexture(art[S], NULL, PC_PADART_RGBA, PC_PADART_W * 4);
+        SDL_SetTextureBlendMode(art[S], SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(art[S], SDL_ScaleModeLinear);
+    }
+    SDL_FRect d = {x, y, w, w * PC_PADART_H / PC_PADART_W};
+    SDL_RenderCopyF(R, art[S], NULL, &d);
+}
+
 static SDL_Color col4(int r, int g, int b, float a) { return (SDL_Color){(Uint8)r, (Uint8)g, (Uint8)b, (Uint8)(255 * (a < 0 ? 0 : a > 1 ? 1 : a))}; }
 
 /* A box with its corners cut off, filled in rows of one pixel. */
