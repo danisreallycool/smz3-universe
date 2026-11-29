@@ -22,7 +22,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
 
 body {
   margin: 0;
@@ -209,7 +209,8 @@ img { display: block; }
 .plat-name { font-family: var(--head); font-size: 18px; color: var(--text); }
 .plat-file { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
 .plat-links { display: flex; flex-wrap: wrap; gap: 8px; }
-.plat-links .btn { min-width: 96px; }
+.plat-links .btn { min-width: 96px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.btn-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .plat-help { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 0 16px; margin-top: -4px; }
 .plat-help summary { cursor: pointer; padding: 12px 0; font-weight: 600; list-style: none; display: flex; gap: 10px; }
 .plat-help summary::-webkit-details-marker { display: none; }
