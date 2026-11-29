@@ -1194,7 +1194,7 @@ index b4a1df8..3811237 100644
      SYSTEMS(MainRoute.SYSTEMS, R.string.title_systems, Icons.Filled.VideogameAsset, Icons.Outlined.VideogameAsset),
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/DailyChallenge.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/DailyChallenge.kt
 new file mode 100644
-index 0000000..04ae4c3
+index 0000000..547431d
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/DailyChallenge.kt
 @@ -0,0 +1,201 @@
@@ -2745,7 +2745,7 @@ index 0000000..ec2d986
 +private fun Color.toArgb(): Int = android.graphics.Color.argb((alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/OnlineLadder.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/OnlineLadder.kt
 new file mode 100644
-index 0000000..0d253d2
+index 0000000..15da9c3
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/OnlineLadder.kt
 @@ -0,0 +1,309 @@
@@ -3883,7 +3883,7 @@ index b3a4e58..2eeede2 100644
          if (activity.isBusy()) {
              activity.activity().displayToast(R.string.game_interactory_busy)
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
-index 6d06420..cc10c8a 100644
+index 6d06420..f1b3c41 100644
 --- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
 @@ -21,6 +21,7 @@ import com.swordfish.lemuroid.app.shared.ImmersiveActivity
@@ -3894,12 +3894,13 @@ index 6d06420..cc10c8a 100644
  import com.swordfish.lemuroid.app.shared.input.InputDeviceManager
  import com.swordfish.lemuroid.app.shared.rumble.RumbleManager
  import com.swordfish.lemuroid.app.shared.settings.ControllerConfigsManager
-@@ -87,13 +88,21 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -87,13 +88,22 @@ abstract class BaseGameActivity : ImmersiveActivity() {
      private lateinit var baseGameScreenViewModel: BaseGameScreenViewModel
  
      private val startGameTime = System.currentTimeMillis()
 +    private var dailyOverlay: com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3DailyOverlay? = null
 +    private var raceOverlay: com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3RaceOverlay? = null
++    private var worldGoalNotice: com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3WorldGoalNotice? = null
      private var finishTriggered = false
 +    private var touchControlsShown = false
  
@@ -3916,16 +3917,17 @@ index 6d06420..cc10c8a 100644
          systemCoreConfig = intent.getSerializableExtra(EXTRA_SYSTEM_CORE_CONFIG) as SystemCoreConfig
          system = GameSystem.findById(game.systemId)
  
-@@ -126,6 +135,8 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -126,6 +136,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
          }
 +        dailyOverlay = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3DailyOverlay(this) { baseGameScreenViewModel.requestFinish() }.also { it.start() }
 +        raceOverlay = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3RaceOverlay(this) { baseGameScreenViewModel.requestFinish() }.also { it.start() }
++        worldGoalNotice = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3WorldGoalNotice(this).also { it.start() }
  
          lifecycleScope.launch {
              baseGameScreenViewModel.loadGame(
-@@ -141,10 +152,14 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -141,10 +154,14 @@ abstract class BaseGameActivity : ImmersiveActivity() {
              this,
              object : OnBackPressedCallback(true) {
                  override fun handleOnBackPressed() {
@@ -3941,7 +3943,7 @@ index 6d06420..cc10c8a 100644
  
          initialiseFlows()
      }
-@@ -152,10 +167,36 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -152,10 +169,36 @@ abstract class BaseGameActivity : ImmersiveActivity() {
      @Composable
      abstract fun GameScreen(viewModel: BaseGameScreenViewModel)
  
@@ -3978,7 +3980,7 @@ index 6d06420..cc10c8a 100644
      }
  
      private fun setUpExceptionsHandler() {
-@@ -204,19 +245,22 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -204,19 +247,22 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                      baseGameScreenViewModel.retroGameView.retroGameView?.getAvailableDisks() ?: 0,
                  )
                  this.putExtra(GameMenuContract.EXTRA_GAME, game)
@@ -4004,7 +4006,7 @@ index 6d06420..cc10c8a 100644
              }
          startActivityForResult(intent, DIALOG_REQUEST)
          overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-@@ -244,7 +288,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -244,7 +290,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                              it.currentTiltConfiguration,
                              it.tiltConfigurations,
                          )
@@ -4013,7 +4015,7 @@ index 6d06420..cc10c8a 100644
                      is GameViewModelSideEffects.UiEffect.SuccessfulFinish -> performSuccessfulActivityFinish()
                      is GameViewModelSideEffects.UiEffect.FailureFinish -> performErrorFinish(it.message)
                      is GameViewModelSideEffects.UiEffect.SaveQuickSave -> performSaveQuickSave()
-@@ -262,11 +306,57 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -262,11 +308,57 @@ abstract class BaseGameActivity : ImmersiveActivity() {
          baseGameScreenViewModel.loadQuickSave()
      }
  
@@ -4071,7 +4073,7 @@ index 6d06420..cc10c8a 100644
          val handled = baseGameScreenViewModel.sendMotionEvent(event)
          if (handled) {
              return true
-@@ -331,6 +421,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -331,6 +423,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
  
      private fun finishAndExitProcess() {
          onFinishTriggered()
@@ -4079,7 +4081,7 @@ index 6d06420..cc10c8a 100644
          GlobalScope.launch {
              delay(animationDuration().toLong())
              GameService.requestTermination()
-@@ -343,7 +434,13 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -343,7 +436,13 @@ abstract class BaseGameActivity : ImmersiveActivity() {
          finishTriggered = true
      }
  
@@ -4093,7 +4095,7 @@ index 6d06420..cc10c8a 100644
          if (!finishTriggered && !isFinishing && !isChangingConfigurations) {
              baseGameScreenViewModel.requestBackgroundSave()
          }
-@@ -351,6 +448,21 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -351,6 +450,22 @@ abstract class BaseGameActivity : ImmersiveActivity() {
      }
  
      override fun onDestroy() {
@@ -4112,10 +4114,11 @@ index 6d06420..cc10c8a 100644
 +        com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Tracker.onDailyResult = null
 +        dailyOverlay?.stop()
 +        raceOverlay?.stop(!isChangingConfigurations)
++        worldGoalNotice?.stop()
          if (!isChangingConfigurations) {
              GameService.requestTermination()
          }
-@@ -381,7 +493,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -381,7 +496,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
              if (data?.getBooleanExtra(GameMenuContract.RESULT_QUIT, false) == true) {
@@ -4124,7 +4127,7 @@ index 6d06420..cc10c8a 100644
              }
              if (data?.hasExtra(GameMenuContract.RESULT_CHANGE_DISK) == true) {
                  val index = data.getIntExtra(GameMenuContract.RESULT_CHANGE_DISK, 0)
-@@ -397,16 +509,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -397,16 +512,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
              if (data?.hasExtra(GameMenuContract.RESULT_ENABLE_FAST_FORWARD) == true) {
@@ -7837,10 +7840,10 @@ index 0000000..a5aaa3c
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
 new file mode 100644
-index 0000000..7bdbc27
+index 0000000..ba89ed0
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,304 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -7993,6 +7996,10 @@ index 0000000..7bdbc27
 +    @JvmStatic external fun countersLoad(text: String?)
 +    @JvmStatic external fun countersTick(wram: ByteArray, sram: ByteArray, game: Int, items: Int)
 +    @JvmStatic external fun countersText(): String
++    /** The world goal notice (smz3_wgnotice.h): the goals from an /api/goals answer (null: none), and after a counters tick
++     *  the goal the run just added to, as {title, sprite, added, total, target}, or null. */
++    @JvmStatic external fun wgLoad(json: String?)
++    @JvmStatic external fun wgCheck(): Array<String>?
 +    /** A rewind screen sound (open, tick back, tick forward, play, cancel) as mono PCM at [rate]. */
 +    @JvmStatic external fun rewindSound(kind: Int, rate: Int): ShortArray
 +    @JvmStatic external fun version(): String
@@ -8221,10 +8228,10 @@ index 0000000..0574a4b
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
 new file mode 100644
-index 0000000..a1fa6bd
+index 0000000..32a9f92
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1497 @@
+@@ -0,0 +1,1499 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -9302,6 +9309,8 @@ index 0000000..a1fa6bd
 +        column.addView(label(13f, Role.DIM).apply { text = "ONLINE RACES"; setPadding(0, dp(18), 0, 0) })
 +        spinRow("News and chat over the game", { if (Smz3RaceNews.shown(context)) "Shown" else "Hidden" }) { Smz3RaceNews.set(context, !Smz3RaceNews.shown(context)) }
 +        column.addView(label(12f, Role.DIM).apply { text = "The rivals' bosses, crystals and chat lines for a few seconds, on every screen layout. The CHAT tab keeps them all."; setPadding(0, dp(6), 0, 0) })
++        spinRow("World goal notices", { if (Smz3WorldGoalNotices.shown(context)) "On" else "Off" }) { Smz3WorldGoalNotices.set(context, !Smz3WorldGoalNotices.shown(context)) }
++        column.addView(label(12f, Role.DIM).apply { text = "A few seconds top right each time this run adds to one of the month's world goals."; setPadding(0, dp(6), 0, 0) })
 +        column.addView(label(13f, Role.DIM).apply { text = "DAILY CHALLENGE  (the strip over the tabs)"; setPadding(0, dp(18), 0, 0) })
 +        val daily = com.swordfish.lemuroid.app.mobile.feature.runs.DailyChallenge
 +        daily.SHOW_TITLES.forEachIndexed { i, title ->
@@ -10514,10 +10523,10 @@ index 0000000..f2da9c3
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
 new file mode 100644
-index 0000000..525eb68
+index 0000000..c0c857c
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,505 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -10718,6 +10727,7 @@ index 0000000..525eb68
 +                    val w = view.readMemory(GLRetroView.MEMORY_SYSTEM_RAM, 0, WRAM_SIZE)
 +                    val sr = view.readMemory(GLRetroView.MEMORY_SAVE_RAM, 0, SRAM_SIZE)
 +                    Smz3Native.countersTick(w, sr, lastGame, -1)   // an enemy's death lasts less than the full read's 500 ms
++                    Smz3WorldGoalNotice.check(context)
 +                    if (Smz3Native.summarize(w, sr)[0] == 3) break
 +                }
 +                // rewinding: the picture is a past frame, so nothing is read; the clock's time is counted on the read after
@@ -10826,8 +10836,10 @@ index 0000000..525eb68
 +                if (slotNow != countersSlot) {   // the world goal counters belong to the run
 +                    countersSlot = slotNow
 +                    Smz3Native.countersLoad(slotNow?.let { runCatching { RunStore.goalsFile(context, it).readText() }.getOrNull() })
++                    Smz3WorldGoalNotice.reload(context, slotNow?.let { RunStore.mode })
 +                }
 +                Smz3Native.countersTick(wram, sram, if (started) s[0] else 0, if (started) s[2] + s[4] else -1)
++                Smz3WorldGoalNotice.check(context)
 +                if (mapRando) Smz3Native.gameMapUpdate(wram, sram)
 +                val help = Smz3Help.current()
 +                if (slotNow != discoverySlot) {
@@ -13955,7 +13967,7 @@ index 0000000..a8c4787
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
 new file mode 100644
-index 0000000..2f7dfb0
+index 0000000..a602b92
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceOverlay.kt
 @@ -0,0 +1,764 @@
@@ -14824,7 +14836,7 @@ index ed9b150..d5a49e9 100644
  </manifest>
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/AppUpdate.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/AppUpdate.kt
 new file mode 100644
-index 0000000..fa51cc8
+index 0000000..6bf54b9
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/AppUpdate.kt
 @@ -0,0 +1,108 @@
@@ -15087,7 +15099,7 @@ index 09b87ea..4091294 100644
              LemuroidSettingsMenuLink(
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/MapRando.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/MapRando.kt
 new file mode 100644
-index 0000000..89c8b19
+index 0000000..1f7a621
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/MapRando.kt
 @@ -0,0 +1,89 @@
@@ -15248,7 +15260,7 @@ index 0000000..e470c29
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/CloudSync.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/CloudSync.kt
 new file mode 100644
-index 0000000..863fb07
+index 0000000..72342ba
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/CloudSync.kt
 @@ -0,0 +1,448 @@
@@ -16332,3 +16344,117 @@ index f9be1c1..6a53ef0 100644
 +        options = listOf(com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Box.Option(actionLabel) { action() })
 +    }.show()
  }
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3WorldGoalNotice.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3WorldGoalNotice.kt
+new file mode 100644
+index 0000000..bd755f1
+--- /dev/null
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3WorldGoalNotice.kt
+@@ -0,0 +1,108 @@
++package com.swordfish.lemuroid.app.shared.game.viewmodel
++
++import android.app.Activity
++import android.content.Context
++import android.graphics.Color
++import android.graphics.drawable.BitmapDrawable
++import android.os.Handler
++import android.os.Looper
++import android.text.SpannableStringBuilder
++import android.text.Spanned
++import android.text.style.ForegroundColorSpan
++import android.view.Gravity
++import android.view.View
++import android.view.ViewGroup
++import android.widget.FrameLayout
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.TextView
++import com.swordfish.lemuroid.app.mobile.feature.runs.OnlineLadder
++
++/** Options (the tracker's CONFIG tab): the "your run added to a world goal" notice over the game; on by default. */
++object Smz3WorldGoalNotices {
++    private var on: Boolean? = null
++    private fun prefs(context: Context) = context.getSharedPreferences("smz3_world_goal_notices", Context.MODE_PRIVATE)
++    fun shown(context: Context): Boolean = on ?: prefs(context).getBoolean("on", true).also { on = it }
++    fun set(context: Context, value: Boolean) { on = value; prefs(context).edit().putBoolean("on", value).apply() }
++}
++
++/**
++ * The month's world goals the run being played adds to (core/ui/smz3_wgnotice.h): each one shows top right for four
++ * seconds, where a race shows its rivals' news, with the goal's icon from the World goals screen. A newer one replaces it.
++ */
++class Smz3WorldGoalNotice(private val activity: Activity) {
++    companion object {
++        @Volatile private var host: Smz3WorldGoalNotice? = null
++        @Volatile private var generation = 0
++
++        /** A run starts (null [game]: none): its game's goals are read again; the old ones are dropped at once. */
++        fun reload(context: Context, game: String?) {
++            val mine = ++generation
++            Smz3Native.wgLoad(null)
++            if (game != null) Thread { OnlineLadder.goalsJson(context, game)?.let { if (mine == generation) Smz3Native.wgLoad(it) } }.start()
++        }
++
++        /** After each counters tick, on the tracker's thread. */
++        fun check(context: Context) {
++            val ev = Smz3Native.wgCheck() ?: return
++            if (Smz3WorldGoalNotices.shown(context)) host?.post(ev)
++        }
++    }
++
++    private val main = Handler(Looper.getMainLooper())
++    private var box: LinearLayout? = null
++    private var icon: ImageView? = null
++    private var line: TextView? = null
++    private val hide = Runnable { box?.visibility = View.GONE }
++
++    fun start() {
++        val d = activity.resources.displayMetrics.density
++        val pad = (8 * d).toInt()
++        val face = Smz3Box.face(activity)
++        val bar = View(activity).apply { setBackgroundColor(Color.rgb(0x4F, 0xC3, 0xF7)) }
++        icon = ImageView(activity).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
++        val head = TextView(activity).apply {
++            text = "WORLD GOAL"; typeface = face; textSize = 10f; setTextColor(Color.rgb(0x4F, 0xC3, 0xF7))
++        }
++        line = TextView(activity).apply { typeface = face; textSize = 14f; setTextColor(Color.rgb(0xE8, 0xEC, 0xF2)) }
++        val texts = LinearLayout(activity).apply {
++            orientation = LinearLayout.VERTICAL
++            addView(head); addView(line)
++        }
++        box = LinearLayout(activity).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            visibility = View.GONE
++            setBackgroundColor(Color.argb(217, 8, 11, 17))
++            addView(bar, LinearLayout.LayoutParams(maxOf(1, (3 * d).toInt()), ViewGroup.LayoutParams.MATCH_PARENT))
++            addView(icon, LinearLayout.LayoutParams((32 * d).toInt(), (32 * d).toInt()).apply { setMargins(pad + pad / 2, pad / 2, 0, pad / 2) })
++            addView(texts, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(pad + pad / 2, pad / 2, pad * 2, pad / 2) })
++        }
++        activity.addContentView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(pad, pad, pad, pad) })
++        host = this
++    }
++
++    fun stop() {
++        if (host === this) host = null
++        main.removeCallbacks(hide)
++    }
++
++    /** [ev]: title, sprite, added, total, target. */
++    private fun post(ev: Array<String>) = main.post {
++        val bmp = Smz3GoalIcon.icon(activity, ev[1].replace('/', '_'))
++        icon?.visibility = if (bmp != null) View.VISIBLE else View.GONE
++        icon?.setImageDrawable(bmp?.let { BitmapDrawable(activity.resources, it).apply { paint.isFilterBitmap = false } })
++        val t = SpannableStringBuilder(ev[0])
++        fun part(s: String, color: Int) {
++            val from = t.length
++            t.append(s)
++            t.setSpan(ForegroundColorSpan(color), from, t.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
++        }
++        part(" +${ev[2]}", Color.rgb(0x5B, 0xD4, 0x6A))
++        part(if (ev[4] != "0") "  ${ev[3]} / ${ev[4]}" else "  ${ev[3]}", Color.rgb(0x87, 0x93, 0xA6))
++        line?.text = t
++        box?.visibility = View.VISIBLE
++        main.removeCallbacks(hide)
++        main.postDelayed(hide, 4000)
++    }
++}

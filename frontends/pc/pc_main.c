@@ -38,6 +38,7 @@ static int web_poll_event(SDL_Event *e)
 #include "pc_sfx.h"
 #include "pc_menumusic.h"
 #include "smz3_counters.h"
+#include "smz3_wgnotice.h"
 #include "pc_gfx.h"
 #include "pc_help.h"
 #include "stb_image.h"
@@ -936,6 +937,54 @@ static void web_take_incoming(void)
 /* Quick states of a run, kept as runs/slotN.qK.state. */
 /* Returns 1 when it saved or loaded. */
 static SmzCounters g_goalc;   /* the world goal counters of the run being played */
+
+/* The notice when the run adds to a world goal: the month's goals are read once per game played, in the background. */
+static SmzWgNotice g_wg;
+static SmzWgEvent g_wg_ev;
+static Uint32 g_wg_until;
+static char g_wg_json[8192];
+static volatile int g_wg_ready;   /* 1: g_wg_json holds an answer to load */
+static void *wg_thread(void *arg)
+{
+    (void)arg;
+    if (online_goals_json(g_wg_json, sizeof g_wg_json)) g_wg_ready = 1;
+    return NULL;
+}
+
+static void wg_tick(void)
+{
+    if (g_wg_ready) { smz_wg_load(&g_wg, g_wg_json); g_wg_ready = 0; }
+    SmzWgEvent ev;
+    if (smz_wg_check(&g_wg, &g_goalc, &ev) && settings_wg_notices()) { g_wg_ev = ev; g_wg_until = SDL_GetTicks() + 4500; sfx_play(SFX_TICK); }
+}
+
+static float fit_text(char *out, size_t cap, const char *s, float px, float maxw);
+static SDL_Color C(int r, int g, int b);
+
+/* Top right of the game, under whatever note is already there: the goal's icon, then its title, what was added and the world's count. */
+static void wg_draw(float gx, float gw, int wh, float top)
+{
+    Uint32 now = SDL_GetTicks();
+    if (now >= g_wg_until) return;
+    float u = wh / 720.0f, a = g_wg_until - now < 400 ? (g_wg_until - now) / 400.0f : 1, icon = 40 * u, h = 56 * u;
+    char add[16], count[48], key[48], title[64];
+    snprintf(add, sizeof add, " +%u", g_wg_ev.added);
+    snprintf(count, sizeof count, "   %lld / %lld", g_wg_ev.total, g_wg_ev.target);
+    snprintf(key, sizeof key, "goal/%s", g_wg_ev.sprite);
+    float px = 20 * u, tp = fit_text(title, sizeof title, g_wg_ev.title, px, gw * 0.45f);
+    float tw = gfx_text_width(tp, title) + gfx_text_width(px, add) + gfx_text_width(px, count), w = tw + icon + 44 * u, x = gx + gw - w - 16 * u;
+    gfx_fade(a);
+    gfx_rect(x, top, w, h, (SDL_Color){0x08, 0x0B, 0x11, 235});
+    gfx_rect(x, top, 3 * u, h, (SDL_Color){0x4F, 0xC3, 0xF7, 255});
+    gfx_preview(key, x + 14 * u, top + (h - icon) / 2, icon, icon);
+    float tx = x + 26 * u + icon;
+    gfx_text(tx, top + 8 * u, 13 * u, C(0x4F, 0xC3, 0xF7), 0, "WORLD GOAL");
+    gfx_text(tx, top + 26 * u, tp, C(0xE8, 0xEC, 0xF2), 0, title);
+    tx += gfx_text_width(tp, title);
+    gfx_text(tx, top + 26 * u, px, C(0x5B, 0xD4, 0x6A), 0, add);
+    gfx_text(tx + gfx_text_width(px, add), top + 26 * u, px, C(0x87, 0x93, 0xA6), 0, count);
+    gfx_fade(1);
+}
 
 typedef struct { int slot, online; int64_t created; char text[640]; } GoalReport;
 static void *goals_report_thread(void *arg)
@@ -2354,6 +2403,9 @@ static void play(int slot, int game_save_only)
     static SmzTracker trk;
     smz_tracker_reset(&trk, run.play_ms, run.save_ms, run.save_zelda, run.save_metroid);
     smz_counters_load(&g_goalc, run.goals);
+    smz_wg_load(&g_wg, NULL);
+    g_wg_until = 0;
+    detach(wg_thread, NULL);
     Uint32 next_goals = SDL_GetTicks() + 300000;
     Uint32 next_ping = SDL_GetTicks() + 15000;   /* a ranked monthly or weekly run counts as played: soon, then every 4 minutes */
     smz_goal_from_settings(run.settings, &trk.goal);   /* a daily challenge or a Draft ends at its goal */
@@ -2845,6 +2897,7 @@ static void play(int slot, int game_save_only)
                 if (dead_bosses) smz_prepared_apply(dead_bosses, (uint8_t *)wram, wl, sram, sl);   /* the emulator's own RAM */
                 smz_tracker_tick(&trk, wram, wl, sram, sl, dt, fast ? ff : 1);
                 smz_counters_tick(&g_goalc, trk.started ? (int)trk.game : 0, wram, wl, sram, sl, (int)(trk.zelda_cleared + trk.metroid_cleared));
+                if (trk.started) wg_tick();
                 if (trk.save_changed && store_write(store_path("runs/slot%d.srm", slot + 1), sram, sl) == 0) sync_own(slot, SMZ_SYNC_SRM, sram, sl);
                 if (daily && trk.started && smz_daily_note_began(&dr, online_now_ms())) online_daily_save(&dr);   /* the clock starts with the game, as in the ladder */
                 if (rg.on && trk.started && ((trk.boss_mask & ~rg.bosses) || (trk.crystal_mask & 0x7F & ~rg.crystals))) {   /* news for the rivals */
@@ -3070,6 +3123,10 @@ static void play(int slot, int game_save_only)
         }
         if (rg.on && !rw_open) race_draw(go_in, gx, gw, ww, wh, !(show && tab == TAB_COUNT), show && !ren2);   /* no chat box over the CHAT tab; with two windows the game still shows it */
         if (daily && !rw_open) chat_notes(gx, gw, wh, hud_bottom ? hud_bottom + 8 * (wh / 720.0f) : 16 * (wh / 720.0f), !(show && tab == chat_tab), !(show && !ren2));
+        if (!rw_open && !show && !done_popup) {
+            float u = wh / 720.0f, top = 108 * u;   /* under the games' own status bar */
+            wg_draw(gx, gw, wh, top + (SDL_GetTicks() < rg.news_until ? 44 * u : 0));
+        }
         if (leaving) {
             int abandon = race_leaving_abandons(), pause = abandon && race_can_pause(go_in);
             float u = wh / 720.0f;

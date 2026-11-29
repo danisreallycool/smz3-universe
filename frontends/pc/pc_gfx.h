@@ -29,5 +29,7 @@ SDL_Color gfx_ui_color(int index);
 /* Gives the loader of sprite previews: key "link/<name>" or "samus/<name>" -> the bytes of its .pv file (malloc'd) or NULL. */
 void gfx_set_preview_loader(uint8_t *(*load)(const char *key, size_t *len));
 float gfx_ui(const SmzUi *u, int win_w, int win_h, float *ox, float *oy);
+/* A preview key's picture (as the menus name it: "goal/boss/kraid") fitted and centred in the box. */
+void gfx_preview(const char *key, float x, float y, float w, float h);
 
 #endif

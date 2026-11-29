@@ -4,6 +4,7 @@
 // goals met (a goal missed pays half). Each game has its own goals: SMZ3 draws from every group, ALttP from zelda and
 // shared, Super Metroid from metroid and shared.
 //   GET  /api/goals?install=&game=                   -> {month, game, endsAt, onlineOnly, goals, counted, gemsIfMet, last?, prev?}
+// Each goal: {key, title, sprite, target, total, min, perRun, mine}; perRun is what one run can add (none: no cap).
 //   POST /api/goals/report {install, run, online, counts, player?, country?} -> {ok}
 // prev is the month before: its goals, each with the install's share and rank and its top 10 ("name|CC|count;..." in top).
 // A report's game is its run id's first letter (z ALttP, m Super Metroid, else SMZ3). It carries a run's totals so far (not what changed): the server keeps the latest one per run, so a save state
@@ -164,7 +165,7 @@ module.exports = function goals(ctx) {
       const m = keyOf(game, monthOf(now)), mo = month(m, cat), t = totals(m, cat, daily.validInstall(install) ? install : null);
       const goals = mo.goals.map(g => {
         const c = cat.goals.find(x => x.key === g.key) || {};
-        return { key: g.key, title: c.title, sprite: spriteOf(c, game), target: g.target, total: t.all[g.key] || 0, min: c.min, mine: t.mine[g.key] || 0 };
+        return { key: g.key, title: c.title, sprite: spriteOf(c, game), target: g.target, total: t.all[g.key] || 0, min: c.min, perRun: c.perRun, mine: t.mine[g.key] || 0 };
       });
       const p = payout(mo.goals, cat, t.mine, t.all), pm = db.months[prevMonth(m)];
       send(res, 200, { now, month: ymOf(m), game, endsAt: monthEnd(m), onlineOnly: !!cat.onlineOnly, goals, counted: p.counted, gemsIfMet: p.gemsIfMet,

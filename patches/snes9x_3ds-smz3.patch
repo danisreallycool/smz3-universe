@@ -3323,10 +3323,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..338d9ff
+index 0000000..7f003af
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6935 @@
+@@ -0,0 +1,7033 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3351,6 +3351,7 @@ index 0000000..338d9ff
 +#include "smz3_ui.h"
 +#include "smz3_preview.h"
 +#include "smz3_counters.h"
++#include "smz3_wgnotice.h"
 +#include "smz3_goalicons.h"
 +#include "smz3_romderived.h"
 +#include "smz3_rewind.h"
@@ -7788,6 +7789,92 @@ index 0000000..338d9ff
 +    snprintf(out, cap, "%s", where);
 +}
 +
++// ---- world goal notices: the run's part in a goal of the month, a few seconds in the top right corner of the game
++#define WGN_FILE SMZ_DIR "/wg_notices.txt"
++static SmzWgNotice wgn;
++static SmzWgEvent wgEv;
++static u64 wgUntil;
++static unsigned wgSeq;
++static bool wgAsked, wgLoaded;
++static int wgOn = -1;
++
++static bool wgNoticesOn()
++{
++    if (wgOn < 0) {
++        wgOn = 1;
++        if (FILE *f = fopen(WGN_FILE, "r")) { int v; if (fscanf(f, "%d", &v) == 1) wgOn = v != 0; fclose(f); }
++    }
++    return wgOn;
++}
++static void wgNoticesSet(bool on)
++{
++    wgOn = on;
++    if (!on) wgUntil = 0;
++    mkdir(SMZ_DIR, 0777);
++    if (FILE *f = fopen(WGN_FILE, "w")) { fprintf(f, "%d\n", on ? 1 : 0); fclose(f); }
++}
++static bool wgUp() { return wgUntil && osGetTime() < wgUntil; }
++static void wgReset() { smz_wg_load(&wgn, NULL); wgUntil = 0; wgAsked = wgLoaded = false; }
++
++// After a counters tick: the run's game's goals once they arrive, then a notice when the run added to one and none is up.
++static void wgAfterTick(const SmzCounters *c)
++{
++    if (!wgAsked && wgNoticesOn()) { wgAsked = true; smzOnlineRequestGoals(); }
++    if (wgAsked && !wgLoaded) {
++        static char json[8192];
++        int st = smzOnlineTakeGoals(json, sizeof json);
++        if (!st) return;
++        wgLoaded = true;
++        smz_wg_load(&wgn, st == 1 ? json : NULL);
++    }
++    SmzWgEvent ev;
++    if (!wgLoaded || wgUp() || !smz_wg_check(&wgn, c, &ev) || !wgNoticesOn()) return;   // off: the gains are still taken, so none shows later
++    wgEv = ev;
++    wgUntil = osGetTime() + 4000;
++    wgSeq++;
++    uiCueSound(UI_CUE_OPEN);
++}
++
++// A picture fit into a size x size box: whole steps up, nearest pixels down.
++static void cvIcon(const Preview *p, int x, int y, int size)
++{
++    if (!p) return;
++    int dw = p->w, dh = p->h;
++    if (dw > size || dh > size) { if (dw >= dh) { dh = dh * size / dw; dw = size; } else { dw = dw * size / dh; dh = size; } }
++    else { int k = size / dw < size / dh ? size / dw : size / dh; dw *= k; dh *= k; }
++    if (dw < 1) dw = 1;
++    if (dh < 1) dh = 1;
++    x += (size - dw) / 2; y += (size - dh) / 2;
++    for (int yy = 0; yy < dh; yy++)
++        for (int xx = 0; xx < dw; xx++) {
++            const unsigned char *s = p->rgba + ((size_t)(yy * p->h / dh) * p->w + (size_t)(xx * p->w / dw)) * 4;
++            if (s[3] >= 128) cvPut(x + xx, y + yy, s[0] << 16 | s[1] << 8 | s[2], 255);
++        }
++}
++
++// The notice, as the race news draws: the goal's icon, WORLD GOAL, then the title, +N and the world's count on one line.
++static void drawWgNotice(int top)
++{
++    if (!wgUp()) return;
++    enum { ICON = 32, PAD = 5, GAP = 6 };
++    char add[16], count[48], title[48];
++    snprintf(add, sizeof add, "+%u", wgEv.added);
++    snprintf(count, sizeof count, "%lld / %lld", wgEv.total, wgEv.target);
++    int aw = ui3dsGetStringWidth(add, 0, 0xffff, 15), nw = ui3dsGetStringWidth(count, 0, 0xffff, 15);
++    int room = cvW - 12 - (PAD * 2 + ICON + GAP) - aw - nw - GAP * 2;
++    ui3dsEllipsize(wgEv.title, title, sizeof title, room < 40 ? 40 : room, 15);
++    int line = ui3dsGetStringWidth(title, 0, 0xffff, 15) + GAP + aw + GAP + nw, lw = ui3dsGetStringWidth("WORLD GOAL", 0, 0xffff, 13);
++    int x0 = cvW - 6 - (PAD + ICON + GAP + (line > lw ? line : lw) + PAD), y1 = top + 38;
++    cvRect(x0, top, cvW - 6, y1, 0x080B11, 215);
++    cvRect(x0, top, x0 + 2, y1, 0x4FC3F7, 255);
++    if (wgEv.sprite[0]) { char key[48]; snprintf(key, sizeof key, "goal/%s", wgEv.sprite); cvIcon(getPreview(key), x0 + PAD, top + 3, ICON); }
++    int tx = x0 + PAD + ICON + GAP;
++    cvText(tx, top + 3, 13, 0x4FC3F7, 255, "WORLD GOAL");
++    tx += cvText(tx, top + 19, 15, 0xE8ECF2, 255, title) + GAP;
++    tx += cvText(tx, top + 19, 15, 0x5BD46A, 255, add) + GAP;
++    cvText(tx, top + 19, 15, 0x8793A6, 255, count);
++}
++
 +static void cardRender()
 +{
 +    float t = cardT(), dt = fminf(0.05f, fmaxf(0, t - cardLastT));
@@ -7846,6 +7933,7 @@ index 0000000..338d9ff
 +        cvButton(mx - (18 + ui3dsGetStringWidth("Back to the runs")) / 2.0f, by, "A", "Back to the runs", a);
 +    }
 +    if (t < 0.35f) cvRect(0, 0, cvW, CV_H, 0xFFFAEB, (int)(150 * (1 - t / 0.35f)));
++    drawWgNotice(6);   // a finished run can add to a goal under the card
 +}
 +
 +// ---- an online race in the game
@@ -8595,7 +8683,8 @@ index 0000000..338d9ff
 +{
 +    bool news = overlayNews(), chat = overlayChat();
 +    unsigned said = chat ? (unsigned)(rg.sayAt % 100000) + 1 : 0;
-+    if (!rg.on) return daily && (news || chat) ? (int)(((unsigned)(news ? rg.newsSeq % 1000 + 1 : 0) * 31 + said) << 1 | 1) : 0;   // the daily: only the news and chat
++    unsigned wgs = wgUp() ? wgSeq % 1000 + 1 : 0;
++    if (!rg.on) return (daily && (news || chat)) || wgs ? (int)((((unsigned)(news ? rg.newsSeq % 1000 + 1 : 0) * 31 + said) * 31 + wgs) << 1 | 1) : 0;   // the daily: only the news and chat
 +    int64_t go = raceGoIn();
 +    int count = go > 0 ? (int)((go + 999) / 1000) : go > -1000 && rg.room.state == RACE_RUNNING ? 0 : -1;
 +    if (count != rg.lastCount) {
@@ -8603,7 +8692,7 @@ index 0000000..338d9ff
 +        rg.lastCount = count;
 +    }
 +    bool waiting = rg.back && rg.room.state == RACE_PAUSED, asking = raceAsking(), goal = raceGoalUp(go);
-+    if (!rg.card && count < 0 && !news && !chat && !waiting && !asking && !goal) return 0;
++    if (!rg.card && count < 0 && !news && !chat && !waiting && !asking && !goal && !wgs) return 0;
 +    int back, in;
 +    raceBackCount(&back, &in);
 +    unsigned h = 1u + (unsigned)(count + 1);
@@ -8615,6 +8704,7 @@ index 0000000..338d9ff
 +    h = h * 31 + (waiting ? back * 16 + in + 1 : 0);
 +    h = h * 31 + (asking ? (rg.pick ? rg.pickI + 2 : 1) : 0);
 +    h = h * 31 + (goal ? 1 : 0);
++    h = h * 31 + wgs;
 +    h = h * 31 + (unsigned)rg.room.state;   // a card shown while running reads again once the race is over
 +    return (int)(h << 1 | 1);   // never 0; a shift, not h | 1, which loses a change in the last bit
 +}
@@ -8648,7 +8738,7 @@ index 0000000..338d9ff
 +{
 +    cvW = settings3DS.GameScreenWidth < CV_W ? settings3DS.GameScreenWidth : CV_W;
 +    memset(cv, 0, sizeof cv);
-+    if (!rg.on) { drawNews(); drawChatOver(); return; }
++    if (!rg.on) { drawNews(); drawChatOver(); drawWgNotice(overlayNews() ? 32 : 6); return; }
 +    float mx = cvW / 2.0f;
 +    if (rg.card) {   // the title, the format, every player with their time or how far they got, and the ways on
 +        const SmzRace *r = &rg.room;
@@ -8739,6 +8829,7 @@ index 0000000..338d9ff
 +    }
 +    drawNews();
 +    drawChatOver();
++    if (!rg.card) drawWgNotice(overlayNews() ? 32 : 6);
 +}
 +
 +static bool cardTexReady, cardTexFailed;
@@ -9295,6 +9386,7 @@ index 0000000..338d9ff
 +        deadBosses = smz_daily_prepared_bosses(r0.settings);
 +        dailyDoneMs = r0.game == 3 ? 1 : 0;   // finished before: its time was sent then
 +        smz_counters_load(&goalc, r0.goals);
++        wgReset();
 +        nextGoals = osGetTime() + 300000;
 +        nextPlaying = osGetTime() + 15000;   // a ranked monthly or weekly run counts as played: soon, then every 4 minutes
 +        nextHintAsk = newHintUntil = playersNoteUntil = nextBeat = nextPlayersNote = nextChatPoll = 0;
@@ -9599,8 +9691,10 @@ index 0000000..338d9ff
 +    raceLiveSave(false);
 +    if (tick || curSlot != gPlaySlot) { trackerUpdate(); debugTouches(); dirty = true; }
 +    static unsigned frames;
-+    if (++frames % 6 == 0 && curSlot >= 0 && curSlot == gPlaySlot && !goalsPending && !rwOpen && !pvOpen)   // ~100 ms: an enemy's death is short
++    if (++frames % 6 == 0 && curSlot >= 0 && curSlot == gPlaySlot && !goalsPending && !rwOpen && !pvOpen) {   // ~100 ms: an enemy's death is short
 +        smz_counters_tick(&goalc, trk.started ? (int)trk.game : 0, Memory.RAM, 0x20000, Memory.SRAM, 0x20000, (int)(trk.zelda_cleared + trk.metroid_cleared));
++        wgAfterTick(&goalc);
++    }
 +    runPendingState();
 +    if (barNoteUntil && now >= barNoteUntil) { barNoteUntil = 0; dirty = true; }
 +    if (chatNoteUntil && now >= chatNoteUntil) { chatNoteUntil = 0; dirty = true; }
@@ -9834,7 +9928,7 @@ index 0000000..338d9ff
 +// ---- the game menu while a run is played: what the Thor's game menu offers, drawn like the run menu (wallpaper, cut-corner
 +// rows, the amber cursor, the button legend) on the top screen. The bottom screen keeps the tracker and passes touches up.
 +
-+enum { PM_RESUME, PM_SAVE, PM_LOAD, PM_PAUSE, PM_OVERLAY, PM_RUNS, PM_RESTART, PM_MUTE, PM_SCREEN, PM_COLOURS, PM_ROW0, PM_ROW1, PM_BAR, PM_CONFIRM, PM_BUTTONS, PM_BTN, PM_ACT };
++enum { PM_RESUME, PM_SAVE, PM_LOAD, PM_PAUSE, PM_OVERLAY, PM_RUNS, PM_RESTART, PM_MUTE, PM_SCREEN, PM_COLOURS, PM_ROW0, PM_ROW1, PM_BAR, PM_CONFIRM, PM_WGOALS, PM_BUTTONS, PM_BTN, PM_ACT };
 +struct PauseRow { int id, arg; };
 +
 +#define PM_ROWS_SHOWN 7
@@ -9857,6 +9951,7 @@ index 0000000..338d9ff
 +    rows[n++] = {PM_BAR, 0};
 +    rows[n++] = {PM_CONFIRM, 0};
 +    if (rg.on || daily) rows[n++] = {PM_OVERLAY, 0};
++    rows[n++] = {PM_WGOALS, 0};
 +    if (settings3DS.isNew3DS) rows[n++] = {PM_BUTTONS, 0};   // ZL, ZR and the C-stick: an Old 3DS has none of them
 +    rows[n++] = {PM_RUNS, 0};   // last, as on the other systems' CONFIG tab
 +    return n;
@@ -9885,6 +9980,7 @@ index 0000000..338d9ff
 +    case PM_BAR: snprintf(label, cap, "Save bar"); snprintf(value, cap, "%s", inBar ? "Shown" : "Hidden"); break;
 +    case PM_CONFIRM: snprintf(label, cap, "Confirm save/load"); snprintf(value, cap, "%s", inConfirm ? "On" : "Off"); break;
 +    case PM_OVERLAY: snprintf(label, cap, "News and chat on game"); snprintf(value, cap, "%s", overlayShown() ? "Shown" : "Hidden"); break;
++    case PM_WGOALS: snprintf(label, cap, "World goal notices"); snprintf(value, cap, "%s", wgNoticesOn() ? "On" : "Off"); break;
 +    case PM_BUTTONS: snprintf(label, cap, "Buttons"); break;
 +    case PM_BTN:
 +        snprintf(label, cap, "%s", BTN_NAMES[r.arg]);
@@ -9913,6 +10009,7 @@ index 0000000..338d9ff
 +    case PM_BAR: return "SAVE, LOAD and fast forward under the shortcuts. The 3D slider up is fast forward too.";
 +    case PM_CONFIRM: return "SAVE and LOAD from the bar or a button ask first.";
 +    case PM_OVERLAY: return "The rivals' news and the chat over the game. The strip and the CHAT tab keep them.";
++    case PM_WGOALS: return "A notice over the game when this run adds to a world goal of the month.";
 +    case PM_BUTTONS: return "What ZL, ZR and the C-stick do in a run. A bound one no longer reaches the game.";
 +    case PM_BTN: return "A bound button no longer reaches the game.";
 +    default: return "";
@@ -10253,6 +10350,7 @@ index 0000000..338d9ff
 +            case PM_BAR: inBar = !inBar; inSave(); dirty = true; uiCueSound(UI_CUE_SELECT); break;
 +            case PM_CONFIRM: inConfirm = !inConfirm; inSave(); uiCueSound(UI_CUE_SELECT); break;
 +            case PM_OVERLAY: overlaySet(!overlayShown()); dirty = true; uiCueSound(UI_CUE_SELECT); break;
++            case PM_WGOALS: wgNoticesSet(!wgNoticesOn()); uiCueSound(UI_CUE_SELECT); break;
 +            case PM_BUTTONS: if (act == 1) { uiCueSound(UI_CUE_CONFIRM); buttonsMenu(slot); } break;
 +            }
 +        }

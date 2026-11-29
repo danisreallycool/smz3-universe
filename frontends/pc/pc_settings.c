@@ -37,7 +37,7 @@ static const char *const MM_SIZES[] = {"Small", "Medium", "Large"};
 static const char *const CORNERS[] = {"% and time", "% only", "Off"};
 static const char *const SCREENS[] = {"Auto", "Single", "Dual"};
 static int ff_speed = 4;
-static int menu_music = 1, seed_code, mr_where, alerts = 1;
+static int menu_music = 1, seed_code, mr_where, alerts = 1, wg_notices = 1;
 static int vid_size = 1, vid_aspect, vid_filter, mm_side, mm_size = 2, ch_hide, corner, screens;   /* screens: 0 auto, 1 single, 2 dual */   /* ch_hide: bits of the daily challenge info not shown in game */
 #define ROW_H 22
 #define SHOWN 8
@@ -91,7 +91,7 @@ const char *settings_aspect_name(void) { return ASPECTS[vid_aspect]; }
 static void video_save(void)
 {
     char t[240];
-    int n = snprintf(t, sizeof t, "fs=%d\nsize=%d\naspect=%d\nfilter=%d\nminimap=%d\nminimap_size=%d\nchallenge_hide=%d\ncorner=%d\nscreens=%d\nff=%d\nmenu_music=%d\nseed_code=%d\nmaprando_where=%d\nrace_alerts=%d\n", hk.is_fullscreen ? hk.is_fullscreen() : 0, vid_size, vid_aspect, vid_filter, mm_side, mm_size, ch_hide, corner, screens, ff_speed, menu_music, seed_code, mr_where, alerts);
+    int n = snprintf(t, sizeof t, "fs=%d\nsize=%d\naspect=%d\nfilter=%d\nminimap=%d\nminimap_size=%d\nchallenge_hide=%d\ncorner=%d\nscreens=%d\nff=%d\nmenu_music=%d\nseed_code=%d\nmaprando_where=%d\nrace_alerts=%d\nwg_notices=%d\n", hk.is_fullscreen ? hk.is_fullscreen() : 0, vid_size, vid_aspect, vid_filter, mm_side, mm_size, ch_hide, corner, screens, ff_speed, menu_music, seed_code, mr_where, alerts, wg_notices);
     store_write(store_path("video.cfg"), t, (size_t)n);
 }
 
@@ -136,6 +136,7 @@ void settings_video_load(void)
             else if (!strncmp(line, "seed_code=", 10)) seed_code = v != 0;
             else if (!strncmp(line, "maprando_where=", 15)) mr_where = v >= 0 && v <= 2 ? v : 0;
             else if (!strncmp(line, "race_alerts=", 12)) alerts = v != 0;
+            else if (!strncmp(line, "wg_notices=", 11)) wg_notices = v != 0;
             else if (!strncmp(line, "ff=", 3) && (v == 2 || v == 3 || v == 4 || v == 6 || v == 8)) ff_speed = v;
         }
         free(t);
@@ -192,6 +193,7 @@ int settings_screens_saved(void)
 float settings_minimap_scale(void) { return mm_size == 0 ? 0.6f : mm_size == 1 ? 0.8f : 1.0f; }
 int settings_challenge_show(int what) { return !(ch_hide >> what & 1); }
 int settings_race_alerts(void) { return alerts; }
+int settings_wg_notices(void) { return wg_notices; }
 
 /* ---- the one list of settings, for both screens ---- */
 
@@ -215,14 +217,14 @@ int settings_cfg_shown(int row)
 
 const char *settings_cfg_section(int row)
 {
-    return row <= CFG_SPEED ? "GAME" : row <= CFG_SCREENS ? "SCREEN" : row <= CFG_FIXED ? "TRACKER" : row == CFG_ALERTS ? "RACES AND CHAT" : "DAILY CHALLENGE";
+    return row <= CFG_SPEED ? "GAME" : row <= CFG_SCREENS ? "SCREEN" : row <= CFG_FIXED ? "TRACKER" : row == CFG_ALERTS ? "RACES AND CHAT" : row == CFG_WGOALS ? "WORLD GOALS" : "DAILY CHALLENGE";
 }
 
 const char *settings_cfg_row(int row, char *val, size_t cap)
 {
     static const char *const L[CFG_COUNT] = {"Active save slot", "Fast-forward speed", "Full screen", "Window size", "Aspect ratio",
                                              "Filter", "Minimap", "Minimap size", "Corner info", "Screens", "Shortcut row", "Weapon row",
-                                             "Fixed keys", "Race alerts and chat", "Challenge: window clock", "Challenge: own time", "Challenge: goal and hints",
+                                             "Fixed keys", "Race alerts and chat", "World goal notices", "Challenge: window clock", "Challenge: own time", "Challenge: goal and hints",
                                              "Challenge: next hint in"};
     if (row < 0 || row >= CFG_COUNT) row = CFG_SPEED;
     switch (row) {
@@ -240,6 +242,7 @@ const char *settings_cfg_row(int row, char *val, size_t cap)
     case CFG_WEAPONS: snprintf(val, cap, "%s", sc_weapon_row_shown() ? "Shown" : "Hidden"); break;
     case CFG_FIXED: snprintf(val, cap, "%s", hints_fixed_keys() ? "Shown" : "Hidden"); break;
     case CFG_ALERTS: snprintf(val, cap, "%s", alerts ? "Shown" : "Hidden"); break;
+    case CFG_WGOALS: snprintf(val, cap, "%s", wg_notices ? "Shown" : "Hidden"); break;
     default: snprintf(val, cap, "%s", ch_hide >> (row - CFG_DAILY) & 1 ? "Hidden" : "Shown"); break;
     }
     return L[row];
@@ -267,6 +270,7 @@ void settings_cfg_change(int row, int dir)
     case CFG_WEAPONS: sc_toggle_weapon_row(); return;
     case CFG_FIXED: hints_set_fixed_keys(!hints_fixed_keys()); return;
     case CFG_ALERTS: alerts = !alerts; video_save(); return;
+    case CFG_WGOALS: wg_notices = !wg_notices; video_save(); return;
     case CFG_FULLSCREEN: video_change(0, dir); return;
     case CFG_SIZE: video_change(1, dir); return;
     case CFG_ASPECT: video_change(2, dir); return;

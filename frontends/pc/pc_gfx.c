@@ -161,6 +161,17 @@ static const Preview *get_preview(const char *key)
     return p->w ? p : NULL;
 }
 
+void gfx_preview(const char *key, float x, float y, float w, float h)
+{
+    const Preview *p = get_preview(key);
+    if (!p) return;
+    float s = w / p->w < h / p->h ? w / p->w : h / p->h;
+    SDL_FRect d = {x + (w - p->w * s) / 2, y + (h - p->h * s) / 2, p->w * s, p->h * s};
+    SDL_SetTextureColorMod(p->tex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(p->tex, 255);
+    SDL_RenderCopyF(R, p->tex, NULL, &d);
+}
+
 extern const int PC_LOGO_SIZE;
 extern const unsigned char PC_LOGO_RGBA[];
 

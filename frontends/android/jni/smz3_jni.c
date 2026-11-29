@@ -1027,6 +1027,40 @@ JNIEXPORT jstring JNICALL NATIVE(countersText)(JNIEnv *env, jclass cls)
     return (*env)->NewStringUTF(env, t);
 }
 
+/* ---- the world goal notice (smz3_wgnotice.h): goals arrive on a network thread, checks run on the tracker's ---- */
+
+#include <pthread.h>
+#include "smz3_wgnotice.h"
+static SmzWgNotice g_wg;
+static pthread_mutex_t g_wg_lock = PTHREAD_MUTEX_INITIALIZER;
+
+JNIEXPORT void JNICALL NATIVE(wgLoad)(JNIEnv *env, jclass cls, jstring json)
+{
+    const char *j = json ? (*env)->GetStringUTFChars(env, json, NULL) : NULL;
+    pthread_mutex_lock(&g_wg_lock);
+    smz_wg_load(&g_wg, j);
+    pthread_mutex_unlock(&g_wg_lock);
+    if (j) (*env)->ReleaseStringUTFChars(env, json, j);
+}
+
+/* After countersTick: {title, sprite, added, total, target} for a goal the run just added to, else null. */
+JNIEXPORT jobjectArray JNICALL NATIVE(wgCheck)(JNIEnv *env, jclass cls)
+{
+    SmzWgEvent ev;
+    pthread_mutex_lock(&g_wg_lock);
+    int got = smz_wg_check(&g_wg, &g_counters, &ev);
+    pthread_mutex_unlock(&g_wg_lock);
+    if (!got) return NULL;
+    char added[16], total[24], target[24];
+    snprintf(added, sizeof added, "%u", ev.added);
+    snprintf(total, sizeof total, "%lld", ev.total);
+    snprintf(target, sizeof target, "%lld", ev.target);
+    const char *parts[5] = {ev.title, ev.sprite, added, total, target};
+    jobjectArray r = (*env)->NewObjectArray(env, 5, (*env)->FindClass(env, "java/lang/String"), NULL);
+    for (int i = 0; i < 5; i++) (*env)->SetObjectArrayElement(env, r, i, (*env)->NewStringUTF(env, parts[i]));
+    return r;
+}
+
 JNIEXPORT void JNICALL NATIVE(uiSetWidth)(JNIEnv *env, jclass cls, jint w) { ui_set_width(w); }
 JNIEXPORT jint JNICALL NATIVE(uiWidth)(JNIEnv *env, jclass cls) { return UI_W; }
 JNIEXPORT void JNICALL NATIVE(uiSetHeight)(JNIEnv *env, jclass cls, jint h) { ui_set_height(h); }
