@@ -45,6 +45,8 @@ python3 "$ROOT"/tools/gen_flags.py --pv romfs/smz3/flags
 cp /etc/ssl/certs/ca-certificates.crt romfs/smz3/cacert.pem
 # the community sprites ship in the app; the SD card's 3ds/SMZ3/sprites can still add or replace one
 rm -rf romfs/smz3/sprites && cp -r "$ROOT"/assets/sprites romfs/smz3/sprites
+# their names in one file: listing 1,250 romfs entries one by one took seconds at every start
+for k in link samus; do (cd romfs/smz3/sprites/$k && ls -1 | sed -n 's/\.rdc$//p') > romfs/smz3/sprites/$k.list; done
 # the app's icon on the HOME menu is the Thor's launcher icon, cut from the logo as tools/gen_app_icon.py does
 python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").crop((90, 90, 934, 934)).resize((48, 48), Image.LANCZOS).save(sys.argv[2])' \
     "$ROOT"/assets/logo.png resources/icon.png

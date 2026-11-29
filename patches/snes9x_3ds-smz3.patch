@@ -386,7 +386,7 @@ index c8b5241..d7673cd 100644
  
  }
 diff --git a/source/3dsmain.cpp b/source/3dsmain.cpp
-index 3692a54..6ffe1b8 100644
+index 3692a54..3d15201 100644
 --- a/source/3dsmain.cpp
 +++ b/source/3dsmain.cpp
 @@ -14,6 +14,7 @@
@@ -554,13 +554,13 @@ index 3692a54..6ffe1b8 100644
 -void showMenu() {
 -    static std::vector<SMenuItem> emptyCheats;
 -    int currentMenuTab = menu3dsGetLastSelectedTabIndex();
-+// ---- SMZ3: the app is the run menu. It opens at boot and after a run is left; the game's pause menu holds what the
-+// Thor's game menu does. The emulator's own menus and file browser are never shown.
- 
+-
 -    // Rebuild achievement buckets on menu entry.
 -    if (ra3dsCheckAndClearMenuDirty() || ra3dsGetLoadedGameId() != 0)
 -        menu3dsMarkTabDirty(TAB_EMULATOR);
--
++// ---- SMZ3: the app is the run menu. It opens at boot and after a run is left; the game's pause menu holds what the
++// Thor's game menu does. The emulator's own menus and file browser are never shown.
+ 
 -    // 1. first boot
 -    // 2. new game loaded
 -    if (menuTabs.empty() || Memory.ROMCRC32 != lastLoadedRomCRC || menu3dsHasDirtyTabs())
@@ -724,23 +724,35 @@ index 3692a54..6ffe1b8 100644
  }
  
  //--------------------------------------------------------
-@@ -2271,6 +2289,7 @@ bool emulatorInitialize()
+@@ -2255,11 +2273,6 @@ bool emulatorInitialize()
+     log3dsInitialize();
+     log3dsWrite("==== START Logging (%s, %s) ====", settings3dsGetAppVersion("v"), log3dsGetCurrentDate());
+ 
+-    GSPGPU_FramebufferFormat gpuBufFmt = (GSPGPU_FramebufferFormat)DISPLAY_TRANSFER_FMT;
+-    gfxInit(gpuBufFmt, gpuBufFmt, false);
+-    // draw our start up message as early as possible
+-    ui3dsPrepare();
+-    menu3dsShowSplashMessage("Loading");
+     
+     Result rc = romfsInit();
+     settings3DS.isRomFsLoaded = !R_FAILED(rc);
+@@ -2271,6 +2284,7 @@ bool emulatorInitialize()
      if (!file3dsInitialize()) return false;
      if (!gpu3dsInitialize()) return false;
      if (!ui3dsInitialize()) return false;
-+    smz3LoadingShow();   // the menu is ready seconds later (sprites, ROMs, music, network): the screens are not left black
++    smz3BootProgress(1);
      if (!notif3dsInitialize()) return false;
      if (!impl3dsInitialize()) return false;
      if (!img3dsInitialize()) return false;
-@@ -2289,6 +2308,7 @@ bool emulatorInitialize()
+@@ -2289,6 +2303,7 @@ bool emulatorInitialize()
      log3dsWrite("linear: %dkb / %dkb", (GPU3DS.linearMemTotal - linearSpaceFree()) / 1024, GPU3DS.linearMemTotal / 1024);
      log3dsWrite("vram: %dkb / %dkb", (GPU3DS.vramTotal - vramSpaceFree()) / 1024, GPU3DS.vramTotal / 1024);
  	log3dsWrite("---- initialized ----");
-+    smz3LoadingShow();   // again: the emulator's init can reset the top screen
++    smz3BootProgress(2);
  
      return true;
  }
-@@ -2314,6 +2334,7 @@ int emulatorFinalize()
+@@ -2314,6 +2329,7 @@ int emulatorFinalize()
      ui3dsFinalize();
      gpu3dsFinalize();
      file3dsFinalize();
@@ -748,7 +760,7 @@ index 3692a54..6ffe1b8 100644
      romfsExit();
  
      osSetSpeedupEnable(false);
-@@ -2508,6 +2529,7 @@ void emulatorLoop()
+@@ -2508,6 +2524,7 @@ void emulatorLoop()
          t3dsStartTimer(TIMER_RUN_ONE_FRAME);
          impl3dsRunOneFrame(firstFrame, skipDrawing);
          t3dsStopTimer(TIMER_RUN_ONE_FRAME);
@@ -756,16 +768,21 @@ index 3692a54..6ffe1b8 100644
  
  
          long actualTicksThisFrame = (long)(svcGetSystemTick() - startFrameTick);
-@@ -2553,6 +2575,8 @@ int main()
+@@ -2552,7 +2569,13 @@ int main()
+ {
      APT_CheckNew3DS(&settings3DS.isNew3DS);
      osSetSpeedupEnable(true);
++    GSPGPU_FramebufferFormat gpuBufFmt = (GSPGPU_FramebufferFormat)DISPLAY_TRANSFER_FMT;
++    gfxInit(gpuBufFmt, gpuBufFmt, false);
++    ui3dsPrepare();
++    smz3BootProgress(0);   // the first thing on screen: everything below takes seconds
      utils3dsInitialize();
 +    smz3MoveDataDir();
 +    smz3MoveFifthStates();
  
      // ---- load/update settings first ----
      menu3dsSetHotkeysData(hotkeysData);
-@@ -2560,6 +2584,17 @@ int main()
+@@ -2560,6 +2583,17 @@ int main()
      settings3dsResetGameDefaults();
      // load global config, overwrites defaults if file exists
      cfgFileAvailable[0] = settingsReadWriteFullListGlobal(false);
@@ -783,7 +800,7 @@ index 3692a54..6ffe1b8 100644
      settings3dsUpdate(false);
  
      if (!emulatorInitialize()) {
-@@ -2589,6 +2624,7 @@ int main()
+@@ -2589,6 +2623,7 @@ int main()
      menu3dsShowSplashMessage("Saving & Exiting");
      
      settingsSave(settings3DS.isRomLoaded);
@@ -3306,10 +3323,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..974735c
+index 0000000..496d92e
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6873 @@
+@@ -0,0 +1,6950 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3588,9 +3605,12 @@ index 0000000..974735c
 +
 +// smOnly: Super Metroid alone needs only its ROM (z3Out may then be NULL and is not written).
 +// smOnly: Super Metroid's alone; z3Only: A Link to the Past's alone (into z3Out, *sm stays NULL)
++static char foundRom[2][PATH_MAX];   // where the last search found Super Metroid [0] and A Link to the Past [1]
++
 +static bool findBaseRoms(unsigned char **sm, unsigned char *z3Out, bool smOnly = false, bool z3Only = false)
 +{
 +    wrongRom[0] = 0;
++    const char *cur = "";
 +    static const char *dirs[] = {SMZ_DIR, SMZ_DIR "/base", "sdmc:/roms/snes", "sdmc:/roms", "sdmc:/ROMs", "sdmc:/", OLD_DIR "/base"};
 +    *sm = NULL;
 +    bool z3 = false;
@@ -3603,8 +3623,8 @@ index 0000000..974735c
 +        smz_md5_hex(b + off, len - off, md5);
 +        if (strcmp(md5, sm_ ? SMZ_MD5_SM : SMZ_MD5_Z3)) {
 +            if (!wrongRom[0]) snprintf(wrongRom, sizeof wrongRom, sm_ ? "Super Metroid ROM must be (JU), md5 21f3e98d" : "ALttP ROM must be Japanese v1.0 (03a63945)");
-+        } else if (sm_ && !*sm && !z3Only) { memmove(b, b + off, len - off); *sm = b; b = NULL; }
-+        else if (!sm_ && !z3 && z3Out) { memcpy(z3Out, b + off, len - off); z3 = true; }
++        } else if (sm_ && !*sm && !z3Only) { memmove(b, b + off, len - off); *sm = b; b = NULL; snprintf(foundRom[0], PATH_MAX, "%s", cur); }
++        else if (!sm_ && !z3 && z3Out) { memcpy(z3Out, b + off, len - off); z3 = true; snprintf(foundRom[1], PATH_MAX, "%s", cur); }
 +    };
 +    for (const char *d : dirs) {
 +        DIR *dir = opendir(d);
@@ -3620,6 +3640,7 @@ index 0000000..974735c
 +            if (!rom && !zip) continue;
 +            if (rom && (st.st_size >= 0x300000 ? *sm != NULL || z3Only : z3 || smOnly)) continue;   // that one is found already (or not needed)
 +            size_t len;
++            cur = path;
 +            unsigned char *b = readFile(path, &len);
 +            if (b && rom) offer(b, len);
 +            else if (b && smz_is_zip(b, len)) {
@@ -3645,11 +3666,40 @@ index 0000000..974735c
 +
 +static bool smFound, z3Found;   // the base ROMs found: a single game needs only its own
 +
++// The ROMs a search found, by path and size: at the next start a stat tells they are still there, instead of reading
++// and hashing 4 MB. Generating a run still checks them in full.
++#define ROMS_SEEN SMZ_DIR "/roms_seen.txt"
++static bool romSeen(int game)
++{
++    FILE *f = fopen(ROMS_SEEN, "r");
++    if (!f) return false;
++    char line[PATH_MAX + 32], path[PATH_MAX];
++    long size = 0;
++    bool ok = false;
++    struct stat st;
++    while (!ok && fgets(line, sizeof line, f))
++        ok = sscanf(line, game ? "z3 %ld %[^\n]" : "sm %ld %[^\n]", &size, path) == 2 && stat(path, &st) == 0 && st.st_size == size;
++    fclose(f);
++    if (ok) snprintf(foundRom[game], PATH_MAX, "%s", path);
++    return ok;
++}
++static void romsSeenStore()
++{
++    FILE *f = fopen(ROMS_SEEN, "w");
++    if (!f) return;
++    struct stat st;
++    for (int g = 0; g < 2; g++)
++        if (foundRom[g][0] && stat(foundRom[g], &st) == 0) fprintf(f, "%s %ld %s\n", g ? "z3" : "sm", (long)st.st_size, foundRom[g]);
++    fclose(f);
++}
++
 +// Looks again for the ROMs still missing and shows the result on the carousel and the ROMs screen.
 +static void lookForRoms(SmzUi *u)
 +{
-+    if (!smFound) { unsigned char *sm = NULL; smFound = findBaseRoms(&sm, NULL, true); free(sm); }
-+    if (!z3Found) { unsigned char *sm = NULL; z3Found = findBaseRoms(&sm, romScratch() + SMZ_HOST_ROM_SIZE, false, true); }
++    bool searched = false;
++    if (!smFound && !(smFound = romSeen(0))) { unsigned char *sm = NULL; smFound = findBaseRoms(&sm, NULL, true); free(sm); searched = true; }
++    if (!z3Found && !(z3Found = romSeen(1))) { unsigned char *sm = NULL; z3Found = findBaseRoms(&sm, romScratch() + SMZ_HOST_ROM_SIZE, false, true); searched = true; }
++    if (searched && (smFound || z3Found)) romsSeenStore();
 +    ui_game_state(u, SMZ_MODE_SM, smFound ? UI_GAME_READY : UI_GAME_NO_ROM);
 +    ui_game_state(u, SMZ_MODE_Z3, z3Found ? UI_GAME_READY : UI_GAME_NO_ROM);
 +}
@@ -3667,20 +3717,31 @@ index 0000000..974735c
 +{
 +    int n = 0;
 +    char dir[64];
-+    static const char *const roots[] = {SPRITE_ROMFS, SPRITE_DIR};
-+    for (const char *root : roots) {
-+        snprintf(dir, sizeof dir, "%s/%s", root, kind);
-+        DIR *d = opendir(dir);
-+        if (!d) continue;
++    auto add = [&](const char *name, size_t l) {
++        if (!l || l >= 32 || n >= max) return;
++        char t[32];
++        memcpy(t, name, l);
++        t[l] = 0;
++        bool seen = false;
++        for (int i = 0; i < n && !seen; i++) seen = !strcmp(names[i], t);
++        if (!seen) memcpy(names[n++], t, sizeof t);
++    };
++    snprintf(dir, sizeof dir, SPRITE_ROMFS "/%s.list", kind);   // the app's own, listed at build time (build-3ds.sh)
++    size_t len = 0;
++    if (char *list = (char *)readFile(dir, &len)) {
++        for (char *p = list, *end = list + len; p < end;) {
++            char *nl = (char *)memchr(p, '\n', end - p);
++            if (!nl) nl = end;
++            add(p, nl - p);
++            p = nl + 1;
++        }
++        free(list);
++    }
++    snprintf(dir, sizeof dir, SPRITE_DIR "/%s", kind);
++    if (DIR *d = opendir(dir)) {
 +        while (struct dirent *e = readdir(d)) {
 +            size_t l = strlen(e->d_name);
-+            if (l <= 4 || l >= 36 || strcasecmp(e->d_name + l - 4, ".rdc") || n >= max) continue;
-+            char name[32];
-+            memcpy(name, e->d_name, l - 4);
-+            name[l - 4] = 0;
-+            bool seen = false;
-+            for (int i = 0; i < n && !seen; i++) seen = !strcmp(names[i], name);
-+            if (!seen) memcpy(names[n++], name, sizeof name);
++            if (l > 4 && !strcasecmp(e->d_name + l - 4, ".rdc")) add(e->d_name, l - 4);
 +        }
 +        closedir(d);
 +    }
@@ -4683,6 +4744,9 @@ index 0000000..974735c
 +    rewindFree();
 +    gRewindRun = false;
 +    gRunStates = false;
++    static bool booted;
++    const bool boot = !booted;   // the boot's Loading bar advances through this setup
++    if (boot) smz3BootProgress(3);
 +    ui_init(&ui);
 +    ui.staging = smzOnlineStaging();
 +    loadMenuMemory(&ui);
@@ -4705,7 +4769,9 @@ index 0000000..974735c
 +    for (int i = 0; i < n; i++) list[i] = plandoNames[i];
 +    ui_set_sprites(&ui, 2, list, n);
 +    loadSavedCustoms(&ui);
++    if (boot) smz3BootProgress(4);
 +    deriveFromRoms(&ui);   // the run list draws the standing Link and Samus from the start
++    if (boot) smz3BootProgress(5);
 +    ui_player_enable(&ui, 1);
 +    {
 +        char profile[96];
@@ -4728,11 +4794,11 @@ index 0000000..974735c
 +    ui_seed_code(&ui, seedCodeShown());
 +    ui_mr_where(&ui, smzMapRandoWhere());
 +    ui_race_enable(&ui, 1);
++    if (boot) smz3BootProgress(6);
 +    smz3SyncMenu(&ui, ui.slot_count);
 +    gMenuUi = &ui;
 +    if (fromRace) ui_race_end(&ui);   // a race is played once: the start menu
 +    racePausedShow(&ui);
-+    static bool booted;
 +    if (!booted && !smz3IsRun()) ui_home_open(&ui);   // the start menu at boot; a run left goes back to the run list
 +    booted = true;
 +    smzDailyRequestInfo();
@@ -4746,6 +4812,7 @@ index 0000000..974735c
 +    bool worldShown = false;
 +    ui_roms_screen(&ui, 1, "Copy them to /3ds/SMZ3, then Add ROMs");
 +    lookForRoms(&ui);
++    if (boot) smz3BootProgress(7);
 +    // Map Rando comes from the server: offered while the console has a network, checked again with the retries below
 +    smz_sm_set_maprando(smzMapRandoFetch, smzMapRandoOnline() ? SMZ_MR_READY : SMZ_MR_OFFLINE);
 +    smz_sm_set_maprando_pool("romfs:/smz3/maprando");   // and the seeds the game comes with, for when it is offline
@@ -5011,6 +5078,33 @@ index 0000000..974735c
 +    settings3DS.SecondScreen = topSecond;   // topEnd but the format: the 565 frame stays shown until smz3LoadingEnd
 +    settings3DS.SecondScreenWidth = topSecondWidth;
 +    ui3dsSetViewport(0, 0, topSecondWidth, SCREEN_HEIGHT);
++}
++
++void smz3BootProgress(int step)
++{
++    static u64 t0;
++    u64 now = osGetTime();
++    if (!step) t0 = now;
++    else if (FILE *lf = fopen(SMZ_DIR "/gen.log", "a")) { fprintf(lf, "boot step %d at %llu ms\n", step, (unsigned long long)(now - t0)); fclose(lf); }
++    gfxScreen_t screen = settings3DS.SecondScreen;
++    int width = settings3DS.SecondScreenWidth;
++    settings3DS.SecondScreen = GFX_TOP;
++    settings3DS.SecondScreenWidth = SCREEN_TOP_WIDTH;
++    gfxSetWide(false);
++    gfxSet3D(false);
++    if (gfxGetScreenFormat(GFX_TOP) != GSP_RGB565_OES) { gfxSetScreenFormat(GFX_TOP, GSP_RGB565_OES); gspWaitForVBlank(); }
++    ui3dsSetViewport(0, 0, SCREEN_TOP_WIDTH, SCREEN_HEIGHT);
++    ui3dsDrawRect(0, 0, SCREEN_TOP_WIDTH, SCREEN_HEIGHT, 0x000000);
++    ui3dsDrawStringWithNoWrapping(GFX_TOP, 0, 104, SCREEN_TOP_WIDTH, 118, PALETTE[C_TEXT], HALIGN_CENTER, "Loading...");
++    const int x0 = 140, x1 = 260;
++    ui3dsDrawRect(x0, 126, x1, 130, PALETTE[1]);
++    ui3dsDrawRect(x0, 126, x0 + (x1 - x0) * (step < SMZ3_BOOT_STEPS ? step + 1 : SMZ3_BOOT_STEPS + 1) / (SMZ3_BOOT_STEPS + 1), 130, 0xE9A23B);
++    u8 *fb = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, NULL, NULL);
++    GSPGPU_FlushDataCache(fb, SCREEN_TOP_WIDTH * SCREEN_HEIGHT * 2);
++    gfxScreenSwapBuffers(GFX_TOP, false);
++    gspWaitForVBlank();
++    settings3DS.SecondScreen = screen;
++    settings3DS.SecondScreenWidth = width;
 +}
 +
 +void smz3LoadingEnd(void)
@@ -10185,10 +10279,10 @@ index 0000000..974735c
 +}
 diff --git a/source/smz3run.h b/source/smz3run.h
 new file mode 100644
-index 0000000..45a98d3
+index 0000000..6c5d236
 --- /dev/null
 +++ b/source/smz3run.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +#ifndef SMZ3RUN_H
 +#define SMZ3RUN_H
 +
@@ -10210,6 +10304,10 @@ index 0000000..45a98d3
 +int smz3PauseMenu(void);
 +// Loading... on the top screen while the app starts or a chosen run loads; smz3LoadingEnd gives the screen back to the emulator.
 +void smz3LoadingShow(void);
++// Loading... and a bar on the top screen while the app starts, step 0 to SMZ3_BOOT_STEPS; software drawn, so it works
++// right after gfxInit. The menu's first frame replaces it.
++#define SMZ3_BOOT_STEPS 7
++void smz3BootProgress(int step);
 +void smz3LoadingEnd(void);
 +// A note the run menu shows for a moment the next time it opens (a run that failed to load).
 +void smz3RunMenuNote(const char *text);
@@ -11295,3 +11393,16 @@ index 0000000..7b88009
 +#endif
 +
 +#endif
+diff --git a/resources/app.rsf b/resources/app.rsf
+index fb9ddab..6eb2edd 100644
+--- a/resources/app.rsf
++++ b/resources/app.rsf
+@@ -17,7 +17,7 @@ Option:
+   FreeProductCode         : true # Removes limitations on ProductCode
+   MediaFootPadding        : false # If true CCI files are created with padding
+   EnableCrypt             : $(APP_ENCRYPTED) # Enables encryption for NCCH and CIA
+-  EnableCompress          : true # Compresses where applicable (currently only exefs:/.code)
++  EnableCompress          : false # SMZ3: the 8 MB .code is read as is; decompressing it kept both screens black for seconds at launch
+   
+ AccessControlInfo:
+   CoreVersion                   : 2
