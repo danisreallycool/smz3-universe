@@ -386,7 +386,7 @@ index c8b5241..d7673cd 100644
  
  }
 diff --git a/source/3dsmain.cpp b/source/3dsmain.cpp
-index 3692a54..e2086f5 100644
+index 3692a54..6ffe1b8 100644
 --- a/source/3dsmain.cpp
 +++ b/source/3dsmain.cpp
 @@ -14,6 +14,7 @@
@@ -724,7 +724,23 @@ index 3692a54..e2086f5 100644
  }
  
  //--------------------------------------------------------
-@@ -2314,6 +2332,7 @@ int emulatorFinalize()
+@@ -2271,6 +2289,7 @@ bool emulatorInitialize()
+     if (!file3dsInitialize()) return false;
+     if (!gpu3dsInitialize()) return false;
+     if (!ui3dsInitialize()) return false;
++    smz3LoadingShow();   // the menu is ready seconds later (sprites, ROMs, music, network): the screens are not left black
+     if (!notif3dsInitialize()) return false;
+     if (!impl3dsInitialize()) return false;
+     if (!img3dsInitialize()) return false;
+@@ -2289,6 +2308,7 @@ bool emulatorInitialize()
+     log3dsWrite("linear: %dkb / %dkb", (GPU3DS.linearMemTotal - linearSpaceFree()) / 1024, GPU3DS.linearMemTotal / 1024);
+     log3dsWrite("vram: %dkb / %dkb", (GPU3DS.vramTotal - vramSpaceFree()) / 1024, GPU3DS.vramTotal / 1024);
+ 	log3dsWrite("---- initialized ----");
++    smz3LoadingShow();   // again: the emulator's init can reset the top screen
+ 
+     return true;
+ }
+@@ -2314,6 +2334,7 @@ int emulatorFinalize()
      ui3dsFinalize();
      gpu3dsFinalize();
      file3dsFinalize();
@@ -732,7 +748,7 @@ index 3692a54..e2086f5 100644
      romfsExit();
  
      osSetSpeedupEnable(false);
-@@ -2508,6 +2527,7 @@ void emulatorLoop()
+@@ -2508,6 +2529,7 @@ void emulatorLoop()
          t3dsStartTimer(TIMER_RUN_ONE_FRAME);
          impl3dsRunOneFrame(firstFrame, skipDrawing);
          t3dsStopTimer(TIMER_RUN_ONE_FRAME);
@@ -740,7 +756,7 @@ index 3692a54..e2086f5 100644
  
  
          long actualTicksThisFrame = (long)(svcGetSystemTick() - startFrameTick);
-@@ -2553,6 +2573,8 @@ int main()
+@@ -2553,6 +2575,8 @@ int main()
      APT_CheckNew3DS(&settings3DS.isNew3DS);
      osSetSpeedupEnable(true);
      utils3dsInitialize();
@@ -749,7 +765,7 @@ index 3692a54..e2086f5 100644
  
      // ---- load/update settings first ----
      menu3dsSetHotkeysData(hotkeysData);
-@@ -2560,6 +2582,17 @@ int main()
+@@ -2560,6 +2584,17 @@ int main()
      settings3dsResetGameDefaults();
      // load global config, overwrites defaults if file exists
      cfgFileAvailable[0] = settingsReadWriteFullListGlobal(false);
@@ -767,7 +783,7 @@ index 3692a54..e2086f5 100644
      settings3dsUpdate(false);
  
      if (!emulatorInitialize()) {
-@@ -2589,6 +2622,7 @@ int main()
+@@ -2589,6 +2624,7 @@ int main()
      menu3dsShowSplashMessage("Saving & Exiting");
      
      settingsSave(settings3DS.isRomLoaded);
@@ -10169,7 +10185,7 @@ index 0000000..974735c
 +}
 diff --git a/source/smz3run.h b/source/smz3run.h
 new file mode 100644
-index 0000000..106220d
+index 0000000..45a98d3
 --- /dev/null
 +++ b/source/smz3run.h
 @@ -0,0 +1,73 @@
@@ -10192,7 +10208,7 @@ index 0000000..106220d
 +// and restarting happen inside; the caller resumes the game, opens the run list or closes the app.
 +enum { SMZ3_PAUSE_RESUME, SMZ3_PAUSE_RUNS, SMZ3_PAUSE_LOADED, SMZ3_PAUSE_SAVED, SMZ3_PAUSE_CLOSING };
 +int smz3PauseMenu(void);
-+// Loading... on the top screen while a chosen run loads; smz3LoadingEnd gives the screen back to the emulator.
++// Loading... on the top screen while the app starts or a chosen run loads; smz3LoadingEnd gives the screen back to the emulator.
 +void smz3LoadingShow(void);
 +void smz3LoadingEnd(void);
 +// A note the run menu shows for a moment the next time it opens (a run that failed to load).
