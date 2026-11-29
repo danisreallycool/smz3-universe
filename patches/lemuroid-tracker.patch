@@ -16027,13 +16027,13 @@ index 0000000..b5fb8c3
 +    override fun onDraw(canvas: Canvas) {
 +        val h = laneHeight()
 +        val pad = 2 * density
-+        val nameW = width * 0.34f
 +        // the times and %s get a column of their own at the right, so a finisher's time never sits on a bar or a runner
 +        text.textAlign = Paint.Align.RIGHT
 +        val tagW = lanes.maxOfOrNull { text.measureText(tag(it)) } ?: 0f
-+        val track0 = nameW + 4 * density
 +        val track1 = width - pad - tagW - 10 * density
-+        val roomy = track1 - track0 >= 30 * density   // too narrow for a track: names and times only
++        val roomy = track1 - (width * 0.34f + 4 * density) >= 30 * density   // too narrow for a track: names and times only
++        val nameW = if (roomy) width * 0.34f else track1 + 6 * density   // with no track the name takes its room ("THOR", not "TH…")
++        val track0 = nameW + 4 * density
 +        lanes.forEachIndexed { i, l ->
 +            val y = pad + i * h
 +            val mid = y + h / 2
