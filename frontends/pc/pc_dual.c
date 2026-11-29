@@ -195,7 +195,13 @@ float race_lanes(const SmzRace *r, float x, float y, float w, float u)
         for (int i = 0; i < r->n; i++) if ((pl < r->n && r->p[i].place == pl + 1) || (pl == r->n && !r->p[i].place)) order[n++] = i;
     for (int i = 1; i < n; i++)   /* the ones without a place by their % */
         for (int j = i; j > 0 && !r->p[order[j]].place && !r->p[order[j - 1]].place && r->p[order[j]].progress > r->p[order[j - 1]].progress; j--) { int k = order[j]; order[j] = order[j - 1]; order[j - 1] = k; }
-    float px = 13 * u, lane = 20 * u, name_w = w * 0.34f, t0 = x + name_w + 4 * u, t1 = x + w - 8 * u;
+    float px = 13 * u, lane = 20 * u, vw = gfx_text_width(11 * u, "0:00:00"), t1 = x + w - vw - 8 * u, name_w = w * 0.34f;   /* times and % in a column of their own, off the bar */
+    for (int k = 0; k < n; k++) {   /* a narrow panel: the longest name takes what the track can spare ("2 RIVAL", not "2 RIV..") */
+        char s[40];
+        snprintf(s, sizeof s, "%d %s", k + 1, r->p[order[k]].name);
+        name_w = fmaxf(name_w, fminf(gfx_text_width(px, s) + 4 * u, t1 - x - 34 * u));
+    }
+    float t0 = x + name_w + 4 * u;
     for (int k = 0; k < n; k++) {
         const SmzRacePlayer *p = &r->p[order[k]];
         int mine = r->you[0] && !strcmp(p->pid, r->you), done = p->time_ms >= 0, pc = done ? 100 : p->progress < 0 ? 0 : p->progress > 100 ? 100 : p->progress;
@@ -209,8 +215,7 @@ float race_lanes(const SmzRace *r, float x, float y, float w, float u)
         gfx_rect(t0, mid - 3 * u, rx - t0, 6 * u, c);
         gfx_rect(rx - 6 * u, mid - 6 * u, 12 * u, 12 * u, c);   /* the runner */
         if (done) fmt_time(p->time_ms, v, sizeof v); else if (p->left) snprintf(v, sizeof v, "left"); else snprintf(v, sizeof v, "%d%%", pc);
-        float tw = gfx_text_width(11 * u, v);
-        gfx_text(rx + 10 * u + tw < t1 ? rx + 10 * u : rx - 10 * u - tw, y + 4 * u, 11 * u, done ? AMBER : TEXT, 0, v);
+        gfx_text(x + w, y + 4 * u, 11 * u, done ? AMBER : TEXT, 2, v);
         y += lane;
     }
     return y;

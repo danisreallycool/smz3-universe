@@ -273,6 +273,9 @@ void help_bar_hint(float k, float ox, float oy, const char *hint)
             kb = !strcmp(words[i], "Up") ? "^" : !strcmp(words[i], "Left") ? "<" : "Q W";
             j++;
         }
+        /* the name keyboard: a keyboard types Q and W there, so it deletes and spaces with its own keys */
+        if (j < nw && ((!strcmp(words[i], "L") && !strcmp(words[j], "Delete")) || (!strcmp(words[i], "R") && !strcmp(words[j], "Space"))))
+            kb = words[i][0] == 'L' ? "Backspace" : "Space";
         labels[n][0] = 0;
         while (j < nw && keyword(words[j]) < 0) {
             size_t cur = strlen(labels[n]);
