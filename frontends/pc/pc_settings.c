@@ -248,7 +248,7 @@ const char *settings_cfg_row(int row, char *val, size_t cap)
     case CFG_WEAPONS: snprintf(val, cap, "%s", sc_weapon_row_shown() ? "Shown" : "Hidden"); break;
     case CFG_FIXED: snprintf(val, cap, "%s", hints_fixed_keys() ? "Shown" : "Hidden"); break;
     case CFG_ALERTS: snprintf(val, cap, "%s", alerts ? "Shown" : "Hidden"); break;
-    case CFG_WGOALS: snprintf(val, cap, "%s", wg_notices ? "Shown" : "Hidden"); break;
+    case CFG_WGOALS: snprintf(val, cap, "%s", wg_notices ? "On" : "Off"); break;
     default: snprintf(val, cap, "%s", ch_hide >> (row - CFG_DAILY) & 1 ? "Hidden" : "Shown"); break;
     }
     return L[row];
