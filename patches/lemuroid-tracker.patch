@@ -3883,7 +3883,7 @@ index b3a4e58..2eeede2 100644
          if (activity.isBusy()) {
              activity.activity().displayToast(R.string.game_interactory_busy)
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
-index 6d06420..38aba2d 100644
+index 6d06420..cc10c8a 100644
 --- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
 @@ -21,6 +21,7 @@ import com.swordfish.lemuroid.app.shared.ImmersiveActivity
@@ -4013,7 +4013,7 @@ index 6d06420..38aba2d 100644
                      is GameViewModelSideEffects.UiEffect.SuccessfulFinish -> performSuccessfulActivityFinish()
                      is GameViewModelSideEffects.UiEffect.FailureFinish -> performErrorFinish(it.message)
                      is GameViewModelSideEffects.UiEffect.SaveQuickSave -> performSaveQuickSave()
-@@ -262,11 +306,70 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -262,11 +306,57 @@ abstract class BaseGameActivity : ImmersiveActivity() {
          baseGameScreenViewModel.loadQuickSave()
      }
  
@@ -4032,21 +4032,8 @@ index 6d06420..38aba2d 100644
 +        val daily = name.startsWith("Daily ")
 +        fin.start(com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Finish.Card(if (daily) "CHALLENGE COMPLETE" else "RUN COMPLETE", name, ladder, daily || ladder.startsWith("Sent"), ms, zc, zt, mc, mt))
 +        fin.onA = { runOnUiThread { finishDialog?.dismiss(); baseGameScreenViewModel.requestFinish() } }
-+        fin.onB = { runOnUiThread { finishDialog?.dismiss(); finishDialog = null; if (!com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Tracker.onSecondScreen) showCreditsExit() } }
++        fin.onB = fin.onA
 +        finishDialog = fin.host(this)
-+    }
-+
-+    /** Without a second screen, the way out during the credits sits in the corner of this one. */
-+    private fun showCreditsExit() {
-+        val pad = (10 * resources.displayMetrics.density).toInt()
-+        addContentView(
-+            android.widget.TextView(this).apply {
-+                text = "Back to menu"; textSize = 15f; typeface = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Box.face(this@BaseGameActivity); setPadding(pad * 2, pad, pad * 2, pad)
-+                setTextColor(android.graphics.Color.rgb(0x10, 0x16, 0x1F)); setBackgroundColor(android.graphics.Color.rgb(0xF2, 0xA3, 0x3A))
-+                setOnClickListener { baseGameScreenViewModel.requestFinish() }
-+            },
-+            android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM or android.view.Gravity.END).apply { setMargins(pad, pad, pad, pad) },
-+        )
 +    }
 +
 +    private fun showCornerNote(message: String) {
@@ -4084,7 +4071,7 @@ index 6d06420..38aba2d 100644
          val handled = baseGameScreenViewModel.sendMotionEvent(event)
          if (handled) {
              return true
-@@ -331,6 +434,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -331,6 +421,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
  
      private fun finishAndExitProcess() {
          onFinishTriggered()
@@ -4092,7 +4079,7 @@ index 6d06420..38aba2d 100644
          GlobalScope.launch {
              delay(animationDuration().toLong())
              GameService.requestTermination()
-@@ -343,7 +447,13 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -343,7 +434,13 @@ abstract class BaseGameActivity : ImmersiveActivity() {
          finishTriggered = true
      }
  
@@ -4106,7 +4093,7 @@ index 6d06420..38aba2d 100644
          if (!finishTriggered && !isFinishing && !isChangingConfigurations) {
              baseGameScreenViewModel.requestBackgroundSave()
          }
-@@ -351,6 +461,21 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -351,6 +448,21 @@ abstract class BaseGameActivity : ImmersiveActivity() {
      }
  
      override fun onDestroy() {
@@ -4128,7 +4115,7 @@ index 6d06420..38aba2d 100644
          if (!isChangingConfigurations) {
              GameService.requestTermination()
          }
-@@ -381,7 +506,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -381,7 +493,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
              if (data?.getBooleanExtra(GameMenuContract.RESULT_QUIT, false) == true) {
@@ -4137,7 +4124,7 @@ index 6d06420..38aba2d 100644
              }
              if (data?.hasExtra(GameMenuContract.RESULT_CHANGE_DISK) == true) {
                  val index = data.getIntExtra(GameMenuContract.RESULT_CHANGE_DISK, 0)
-@@ -397,16 +522,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -397,16 +509,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
              if (data?.hasExtra(GameMenuContract.RESULT_ENABLE_FAST_FORWARD) == true) {
@@ -5630,10 +5617,10 @@ index 0000000..66012d4
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Finish.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Finish.kt
 new file mode 100644
-index 0000000..8893f31
+index 0000000..e573a3e
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Finish.kt
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,475 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.annotation.SuppressLint
@@ -5664,8 +5651,8 @@ index 0000000..8893f31
 +/**
 + * The end of a run or a race, on both screens: the top one gets the celebration (flash, rays, confetti, the title letter
 + * by letter and the final time counting up to a fanfare), the bottom one the details one per second and the buttons.
-+ * After "Watch the credits" the bottom screen keeps a Back to menu button while the credits roll. A race's card has its
-+ * standings as the details, and the rays, confetti and fanfare only when it is won.
++ * A run's card has one button, the way back to the menu. A race's card has its standings as the details, and the rays,
++ * confetti and fanfare only when it is won.
 + */
 +object Smz3Finish {
 +    /** One line of a race's standings: the place, the name, the time or what became of the player. */
@@ -5680,7 +5667,8 @@ index 0000000..8893f31
 +        val win: Boolean = true,
 +        val accent: Int = Color.rgb(0xF2, 0xA3, 0x3A),
 +        @Volatile var a: String = "Main menu",
-+        @Volatile var b: String = "Watch the credits",
++        /** A second button (a race's); a run's card has none. */
++        @Volatile var b: String? = null,
 +    )
 +
 +    const val T_CARD = 0.10f
@@ -5700,11 +5688,11 @@ index 0000000..8893f31
 +
 +    @Volatile var card: Card? = null
 +    @Volatile private var startedAt = 0L
-+    /** While the card is up; false once it is closed for the credits. */
++    /** While the card is up; false for a finished run played again, whose details come without it. */
 +    @Volatile var open = false
 +    /** The card's A button (Main menu for a run): set by whoever shows the card. */
 +    @Volatile var onA: (() -> Unit)? = null
-+    /** Its B button (closes the top card for the credits, for a run). */
++    /** Its B button (on a run's card, the same as A). */
 +    @Volatile var onB: (() -> Unit)? = null
 +
 +    fun start(c: Card) { card = c; startedAt = SystemClock.uptimeMillis(); open = true; skipped = false }
@@ -5731,8 +5719,7 @@ index 0000000..8893f31
 +
 +    fun pressA() { onA?.invoke() }
 +
-+    /** A run's B rolls the credits, so the card stays on the second screen without its buttons; a race's only closes. */
-+    fun pressB() { if (card?.standings == null) open = false; onB?.invoke() }
++    fun pressB() { onB?.invoke() }
 +
 +    /** The top screen's card in its own window over the game: A and B (and Enter, Back) go to [pressA] and [pressB], the
 +     * first press only ends the animation. */
@@ -5980,8 +5967,9 @@ index 0000000..8893f31
 +        if (t >= tb) {
 +            val a = Smz3Finish.easeOut((t - tb) / 0.3f)
 +            val by = cy + ch - 56 * u
-+            button(c, menuBox, mx - 250 * u, by, 230 * u, "A", card.a, true, a, u)
-+            button(c, creditsBox, mx + 20 * u, by, 230 * u, "B", card.b, false, a, u)
++            val b = card.b
++            button(c, menuBox, if (b == null) mx - 115 * u else mx - 250 * u, by, 230 * u, "A", card.a, true, a, u)
++            if (b != null) button(c, creditsBox, mx + 20 * u, by, 230 * u, "B", b, false, a, u) else creditsBox.setEmpty()
 +        }
 +        postInvalidateOnAnimation()
 +
@@ -6009,7 +5997,7 @@ index 0000000..8893f31
 +
 +/**
 + * The bottom screen once the game has ended: instead of the tracker, the run's details one per second (time, completion,
-+ * each world), then the two buttons while the card is up, or Back to menu during the credits.
++ * each world), then the card's buttons while it is up, or Back to menu for a finished run played again.
 + */
 +@SuppressLint("ViewConstructor")
 +class Smz3FinishPanel(context: Context, private val face: Typeface) : View(context) {
@@ -6017,7 +6005,6 @@ index 0000000..8893f31
 +    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
 +    private val menuBox = RectF()
 +    private val creditsBox = RectF()
-+    private val backBox = RectF()
 +    private var rowsSaid = 0
 +    private var shownFor: Smz3Finish.Card? = null
 +
@@ -6081,24 +6068,21 @@ index 0000000..8893f31
 +            }
 +        }
 +        val tb = Smz3Finish.tButtons()
-+        if (t >= tb && !Smz3Finish.open) {   // the credits: one way out
++        if (t >= tb) {
 +            val a = Smz3Finish.easeOut((t - tb) / 0.3f)
 +            val by = h - 130 * u + (1 - a) * 16 * u
-+            backBox.set(w / 2 - 260 * u, by, w / 2 + 260 * u, by + 96 * u)
-+            fill.color = Smz3Finish.alpha(Smz3Finish.GOLD, a)
-+            c.drawRoundRect(backBox, 10 * u, 10 * u, fill)
-+            text(c, "Back to menu", backBox.centerX(), by + 26 * u, 36 * u, Smz3Finish.alpha(Smz3Finish.CARD, a), Paint.Align.CENTER)
-+        } else if (t >= tb) {
-+            val a = Smz3Finish.easeOut((t - tb) / 0.3f)
-+            val by = h - 130 * u + (1 - a) * 16 * u
-+            menuBox.set(lx, by, w / 2 - 20 * u, by + 96 * u)
-+            creditsBox.set(w / 2 + 20 * u, by, rx, by + 96 * u)
++            val b = if (Smz3Finish.open) card.b else null
++            if (b == null) menuBox.set(w / 2 - 260 * u, by, w / 2 + 260 * u, by + 96 * u) else menuBox.set(lx, by, w / 2 - 20 * u, by + 96 * u)
 +            fill.color = Smz3Finish.alpha(Smz3Finish.GOLD, a)
 +            c.drawRoundRect(menuBox, 10 * u, 10 * u, fill)
-+            fill.color = Smz3Finish.alpha(Smz3Finish.TRACK, a)
-+            c.drawRoundRect(creditsBox, 10 * u, 10 * u, fill)
-+            text(c, card.a, menuBox.centerX(), by + 26 * u, 36 * u, Smz3Finish.alpha(Smz3Finish.CARD, a), Paint.Align.CENTER)
-+            text(c, card.b, creditsBox.centerX(), by + 26 * u, 36 * u, Smz3Finish.alpha(Smz3Finish.TEXT, a), Paint.Align.CENTER)
++            text(c, if (Smz3Finish.open) card.a else "Back to menu", menuBox.centerX(), by + 26 * u, 36 * u, Smz3Finish.alpha(Smz3Finish.CARD, a), Paint.Align.CENTER)
++            if (b == null) creditsBox.setEmpty()
++            else {
++                creditsBox.set(w / 2 + 20 * u, by, rx, by + 96 * u)
++                fill.color = Smz3Finish.alpha(Smz3Finish.TRACK, a)
++                c.drawRoundRect(creditsBox, 10 * u, 10 * u, fill)
++                text(c, b, creditsBox.centerX(), by + 26 * u, 36 * u, Smz3Finish.alpha(Smz3Finish.TEXT, a), Paint.Align.CENTER)
++            }
 +        }
 +        if (t < tb + 1) postInvalidateOnAnimation() else postInvalidateDelayed(33)   // the rays keep turning
 +    }
@@ -6108,8 +6092,7 @@ index 0000000..8893f31
 +        if (Smz3Finish.card == null) return false
 +        if (e.action != MotionEvent.ACTION_UP) return true
 +        if (Smz3Finish.skip()) return true
-+        if (!Smz3Finish.open) { if (backBox.contains(e.x, e.y)) Smz3Finish.pressA() }
-+        else if (menuBox.contains(e.x, e.y)) Smz3Finish.pressA() else if (creditsBox.contains(e.x, e.y)) Smz3Finish.pressB()
++        if (menuBox.contains(e.x, e.y)) Smz3Finish.pressA() else if (creditsBox.contains(e.x, e.y)) Smz3Finish.pressB()
 +        return true
 +    }
 +}

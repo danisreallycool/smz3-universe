@@ -28,7 +28,7 @@ enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_ROUTE, TAB_HELP, TAB_CONFIG,
 static const char *const TAB_NAMES[TAB_COUNT] = {"RUN", "ITEMS", "CHECKS", "MAP", "ROUTE", "HELP", "CONFIG", "CHAT"};
 
 enum { HIT_TAB, HIT_ZOOM, HIT_SLOT, HIT_SHORTCUT, HIT_PICK, HIT_PICK_CLEAR, HIT_PICK_CLOSE, HIT_REGION, HIT_HINT, HIT_REVEAL, HIT_REVEAL_REGION, HIT_CENTER, HIT_FOLLOW, HIT_DUNGEONS, HIT_AREA,
-       HIT_CHIP, HIT_MINI_CHIP, HIT_CONFIG, HIT_HOTKEY, HIT_RESET, HIT_LEAVE, HIT_FIN_MENU, HIT_FIN_CREDITS, HIT_FIN_BACK,
+       HIT_CHIP, HIT_MINI_CHIP, HIT_CONFIG, HIT_HOTKEY, HIT_RESET, HIT_LEAVE, HIT_FIN_MENU,
        HIT_PHRASE, HIT_CHAT_OFF, HIT_MUTE, HIT_ROUTE_SHOW, HIT_ROUTE_ROOMS, HIT_ASK_PAUSE };
 enum { DRAG_NONE, DRAG_SCROLL, DRAG_PAN };
 
@@ -981,10 +981,7 @@ void dual_draw(SDL_Renderer *r, const DualFrame *f, int w, int h)
         FinishButtons b;
         n_hits = 0;
         finish_screen(f->card, w, h, f->card_open, &b);
-        if (b.n == 2) {
-            add_hit(b.menu.x, b.menu.y, b.menu.w, b.menu.h, HIT_FIN_MENU, 0);
-            add_hit(b.credits.x, b.credits.y, b.credits.w, b.credits.h, HIT_FIN_CREDITS, 0);
-        } else if (b.n == 1) add_hit(b.back.x, b.back.y, b.back.w, b.back.h, HIT_FIN_BACK, 0);
+        if (b.n) add_hit(b.menu.x, b.menu.y, b.menu.w, b.menu.h, HIT_FIN_MENU, 0);
     }
     portal_check();
     if (portal_at || portal_hold) portal_draw();
@@ -1057,8 +1054,7 @@ static void do_hit(const Hit *h)
     case HIT_CHIP: dungeon_chip_tap(&dv, live, h->arg & 15, h->arg >> 4); break;
     case HIT_MINI_CHIP: dungeon_chip_tap(&minidv, live, h->arg & 15, h->arg >> 4); break;
     case HIT_CONFIG: config_tap(h->arg); break;
-    case HIT_FIN_MENU: case HIT_FIN_BACK: action = DUAL_MENU; break;
-    case HIT_FIN_CREDITS: action = DUAL_CREDITS; break;
+    case HIT_FIN_MENU: action = DUAL_MENU; break;
     case HIT_PHRASE:
         if (F.race) {
             int sent = race_chat(PHRASES[h->arg]);

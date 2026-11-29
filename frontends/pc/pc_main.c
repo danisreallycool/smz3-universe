@@ -2523,7 +2523,7 @@ static void play(int slot, int game_save_only)
                 if (rg.on && race_vote_open()) { if (k == SDLK_RETURN || k == SDLK_SPACE) race_vote(1); else if (k == SDLK_ESCAPE) race_vote(0); continue; }
                 if (rg.on && !show && !leaving && race_vote_back() && (k == SDLK_ESCAPE || k == pad_key(PA_LEAVE))) { race_vote(0); continue; }   /* the ask, or a yes, taken back */
                 if (done_popup && (k == SDLK_RETURN || k == SDLK_SPACE || k == SDLK_ESCAPE) && finish_skip()) continue;   /* the first press only ends the animation */
-                if (done_popup) { if (k == SDLK_RETURN || k == SDLK_SPACE) { done_popup = 0; exit_at = SDL_GetTicks(); } else if (k == SDLK_ESCAPE) done_popup = 0; continue; }   /* main menu, or stay for the credits */
+                if (done_popup) { if (k == SDLK_RETURN || k == SDLK_SPACE || k == SDLK_ESCAPE) { done_popup = 0; exit_at = SDL_GetTicks(); } continue; }
                 if (fail_popup) { if (k == SDLK_RETURN || k == SDLK_SPACE) fail_popup = 0; else if (k == SDLK_ESCAPE) { fail_popup = 0; exit_at = SDL_GetTicks(); } continue; }
                 if (rw_open) {
                     if (k == SDLK_RETURN || k == pad_key(PA_A)) rw_cmd = 1;
@@ -2597,7 +2597,7 @@ static void play(int slot, int game_save_only)
                 if (rg.on && race_vote_open()) { if (b == SDL_CONTROLLER_BUTTON_A) race_vote(1); else if (b == SDL_CONTROLLER_BUTTON_B) race_vote(0); continue; }
                 if (rg.on && !show && !leaving && race_vote_back() && b == SDL_CONTROLLER_BUTTON_B) { race_vote(0); continue; }
                 if (done_popup && (b == SDL_CONTROLLER_BUTTON_A || b == SDL_CONTROLLER_BUTTON_B) && finish_skip()) continue;
-                if (done_popup) { if (b == SDL_CONTROLLER_BUTTON_A) { done_popup = 0; exit_at = SDL_GetTicks(); } else if (b == SDL_CONTROLLER_BUTTON_B) done_popup = 0; continue; }
+                if (done_popup) { if (b == SDL_CONTROLLER_BUTTON_A || b == SDL_CONTROLLER_BUTTON_B) { done_popup = 0; exit_at = SDL_GetTicks(); } continue; }
                 if (fail_popup) { if (b == SDL_CONTROLLER_BUTTON_A) fail_popup = 0; else if (b == SDL_CONTROLLER_BUTTON_B) { fail_popup = 0; exit_at = SDL_GetTicks(); } continue; }
                 if (rw_open) {
                     if (b == SDL_CONTROLLER_BUTTON_A) rw_cmd = 1;
@@ -2685,7 +2685,6 @@ static void play(int slot, int game_save_only)
         if (win2) {   /* the finish buttons on the tracker's screen */
             int act = dual_take();
             if (act == DUAL_MENU && !exit_at) { done_popup = 0; exit_at = SDL_GetTicks(); }
-            else if (act == DUAL_CREDITS) done_popup = 0;
             else if (act == DUAL_PAUSE && rg.on && !rg.pick && !leaving && race_can_pause(go_in)) pause_open();
         }
         {   /* the panel's sounds, from what changed since the last frame */
@@ -2865,6 +2864,8 @@ static void play(int slot, int game_save_only)
                     for (int i = 0; i < nn; i++) race_event(news[i]);
                 }
                 if (rg.on && rg.draft) race_set_progress(smz_goal_progress_live(&trk.goal, &g_goalc, wram, wl, sram, sl, rg.items.got, 0));
+                /* before the finish: the check that meets a goal comes in the same frame and must be in the proof sent */
+                if (trk.started && smz_proof_note(&proof, trk.cleared, SMZ_TRK_MAX_LOCS, trk.base_ms + trk.pending_ms)) proof_dirty = 1;
                 if (trk.game == 3 && !finished) {
                     finished = 1;
                     states = 0;   /* no state can take a finished run back */
@@ -2891,7 +2892,6 @@ static void play(int slot, int game_save_only)
                         detach(flush_thread, NULL);
                     }
                 }
-                if (trk.started && smz_proof_note(&proof, trk.cleared, SMZ_TRK_MAX_LOCS, trk.base_ms + trk.pending_ms)) proof_dirty = 1;
                 if (trk.started && trk.running && SDL_GetTicks() >= next_token && online_slot_kind(slot + 1)) { next_token = SDL_GetTicks() + 60000; detach(token_thread, (void *)(intptr_t)(slot + 1)); }
                 if (finished && !finished_before && !queued && is_default && online_slot_kind(slot + 1)) {   /* a run is sent once, in the session it ends */
                     queued = 1;

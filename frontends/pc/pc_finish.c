@@ -203,8 +203,8 @@ void finish_draw(const FinishCard *f, int ww, int wh)
     }
 
     if (t >= T_BUTTONS) {
-        static const HelpItem OK[] = {{"A", "Enter", "Main menu"}, {"B", "Esc", "Watch the credits"}};
-        help_prompt(mx, cy + ch - 56 * u + (1 - ease_out((t - T_BUTTONS) / 0.3f)) * 10 * u, 34 * u, OK, 2);
+        static const HelpItem OK[] = {{"A", "Enter", "Main menu"}};
+        help_prompt(mx, cy + ch - 56 * u + (1 - ease_out((t - T_BUTTONS) / 0.3f)) * 10 * u, 34 * u, OK, 1);
     }
 
     if (t < 0.35f) gfx_rect(0, 0, (float)ww, (float)wh, (SDL_Color){255, 250, 235, (Uint8)(150 * (1 - t / 0.35f))});
@@ -284,12 +284,6 @@ void finish_screen(const FinishCard *f, int ww, int wh, int open, FinishButtons 
     }
     if (t < S_BUTTONS) return;
     float a = ease_out((t - S_BUTTONS) / 0.3f), by = h - 130 * u + (1 - a) * 16 * u;
-    if (open) {
-        big_button(&b->menu, lx, by, w / 2 - 20 * u - lx, 96 * u, "Main menu", with_a(gold, a), with_a(card, a), 36 * u);
-        big_button(&b->credits, w / 2 + 20 * u, by, rx - w / 2 - 20 * u, 96 * u, "Watch the credits", with_a(track, a), with_a(textc, a), 36 * u);
-        b->n = 2;
-    } else {
-        big_button(&b->back, w / 2 - 260 * u, by, 520 * u, 96 * u, "Back to menu", with_a(gold, a), with_a(card, a), 36 * u);
-        b->n = 1;
-    }
+    big_button(&b->menu, w / 2 - 260 * u, by, 520 * u, 96 * u, open ? "Main menu" : "Back to menu", with_a(gold, a), with_a(card, a), 36 * u);
+    b->n = 1;
 }

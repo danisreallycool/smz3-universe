@@ -30,7 +30,7 @@ typedef struct {
     int can_pause;              /* a race that can be asked to pause now: the CHAT tab offers it */
 } DualFrame;
 
-enum { DUAL_NONE, DUAL_MENU, DUAL_CREDITS, DUAL_PAUSE };
+enum { DUAL_NONE, DUAL_MENU, DUAL_PAUSE };
 
 void dual_open(int slot, const SmzRun *run);
 void dual_close(void);

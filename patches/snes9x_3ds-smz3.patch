@@ -3323,10 +3323,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..496d92e
+index 0000000..338d9ff
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6950 @@
+@@ -0,0 +1,6935 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -5596,7 +5596,7 @@ index 0000000..496d92e
 +static int needGanon = 7, needTower = 7, needTourian = 4;   // from the run's settings
 +static bool fastGanon;   // alttpr's Fast Ganon: the pyramid is open and the tower does not count
 +// The game's end, kept until the run is left even if the reading flickers: 0 not reached, 1 the run-complete card is up,
-+// 2 ended without it (closed for the credits, or a finished run played again). Once ended, this screen shows the details.
++// 2 ended without it (left, a race's end, or a finished run played again). Once ended, this screen shows the details.
 +static int cardState = 0;
 +static bool wantRunList = false;
 +
@@ -7843,9 +7843,7 @@ index 0000000..496d92e
 +    if (t >= T_BUTTONS) {
 +        int a = (int)(255 * clamp01((t - T_BUTTONS) / 0.3f));
 +        float by = cy + ch - 26 + (1 - easeOut((t - T_BUTTONS) / 0.3f)) * 4;
-+        int w1 = 18 + ui3dsGetStringWidth("Back to the runs"), w2 = 18 + ui3dsGetStringWidth("Watch the credits"), bx = (int)(mx - (w1 + 24 + w2) / 2.0f);
-+        cvButton(bx, by, "A", "Back to the runs", a);
-+        cvButton(bx + w1 + 24, by, "B", "Watch the credits", a);
++        cvButton(mx - (18 + ui3dsGetStringWidth("Back to the runs")) / 2.0f, by, "A", "Back to the runs", a);
 +    }
 +    if (t < 0.35f) cvRect(0, 0, cvW, CV_H, 0xFFFAEB, (int)(150 * (1 - t / 0.35f)));
 +}
@@ -8836,19 +8834,11 @@ index 0000000..496d92e
 +            if (bw > 0) fill(16, y + 17, 16 + bw, y + 23, fadeTo(r == 2 ? 0x5BD46A : 0xFF8A3D, rp));
 +        }
 +    }
-+    if (t >= T_BUTTONS && cardState != 1) {   // the credits: one way out
++    if (t >= T_BUTTONS) {   // one way out
 +        float bp = easeOut((t - T_BUTTONS) / 0.3f);
 +        int y = CARD_BTN_Y + (int)((1 - bp) * 6);
 +        fill(80, y, 240, y + 32, fadeTo(0xF2A33A, bp));
 +        text(80, y + 9, fadeTo(0x10161F, bp, fadeTo(0xF2A33A, bp)), "Back to the runs", HALIGN_CENTER, 240);
-+    } else if (t >= T_BUTTONS) {
-+        float bp = easeOut((t - T_BUTTONS) / 0.3f);
-+        int y = CARD_BTN_Y + (int)((1 - bp) * 6);
-+        fill(12, y, 156, y + 32, fadeTo(0xF2A33A, bp));
-+        text(12, y + 9, fadeTo(0x10161F, bp, fadeTo(0xF2A33A, bp)), "Back to the runs", HALIGN_CENTER, 156);
-+        fill(164, y, 308, y + 32, fadeTo(0x1D2430, bp));
-+        fill(164, y, 308, y + 1, fadeTo(0x4A5568, bp));
-+        text(164, y + 9, fadeTo(0xE8ECF2, bp), "Watch the credits", HALIGN_CENTER, 308);
 +    }
 +}
 +
@@ -9153,16 +9143,11 @@ index 0000000..496d92e
 +            }
 +            if (cardState) {   // the details: a tap before their buttons only jumps to them
 +                touching = false;
-+                if (cardSkip() || t.py < CARD_BTN_Y || t.py >= CARD_BTN_Y + 32) return true;
-+                if (cardState == 2) {   // Back to the runs: the touch opens the menu, which goes on to the run list
-+                    if (t.px < 80 || t.px >= 240) return true;
-+                    wantRunList = true;
-+                    return false;
-+                }
-+                cardState = 2;
++                if (cardSkip() || t.py < CARD_BTN_Y || t.py >= CARD_BTN_Y + 32 || t.px < 80 || t.px >= 240) return true;
++                cardState = 2;   // Back to the runs: the touch opens the menu, which goes on to the run list
 +                dirty = true;
-+                if (t.px < 160) { wantRunList = true; return false; }
-+                return true;
++                wantRunList = true;
++                return false;
 +            }
 +            if (noStatesUntil) { touching = false; noStatesUntil = 0; dirty = true; return true; }   // a tap closes the popup, nothing under it
 +            if (askState >= 0) {   // the question over the tracker: its two buttons, nothing under it
@@ -9581,7 +9566,7 @@ index 0000000..496d92e
 +    }
 +    if (!(keysDown & (KEY_A | KEY_B))) return 0;
 +    if (cardSkip()) return KEY_A | KEY_B;
-+    if (keysDown & KEY_A) { wantRunList = *openMenu = true; }
++    wantRunList = *openMenu = true;   // A or B: back to the runs
 +    cardState = 2;
 +    dirty = true;
 +    return KEY_A | KEY_B;
