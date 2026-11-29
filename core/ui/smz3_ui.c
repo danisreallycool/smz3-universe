@@ -588,6 +588,8 @@ void ui_race_rooms(SmzUi *u, const char *json)
 }
 
 static int race_rows(const SmzUi *u);
+/* Ready room rows: 0 Link, 1 Samus, 2 I'm ready; a single-game race hides the other game's skin. */
+static int race_hidden(const SmzUi *u, int c) { return u->screen == UI_RACE_READY && ((c == 0 && sm_mode(u)) || (c == 1 && z3_mode(u))); }
 
 /* A server answer: the room's state picks the screen while the player is on the race screens. */
 void ui_race_update(SmzUi *u, const char *json, int64_t local_now)
@@ -609,6 +611,7 @@ void ui_race_update(SmzUi *u, const char *json, int64_t local_now)
     if (u->screen == UI_RACE_ROOM && r->n != was_n && u->race.cursor == was_n) u->race.cursor = r->n;   /* Start race stays picked, not the newcomer */
     int rows = race_rows(u);
     if (u->race.cursor >= rows) u->race.cursor = rows ? rows - 1 : 0;
+    if (race_hidden(u, u->race.cursor)) u->race.cursor++;
 }
 
 static int race_rows(const SmzUi *u)
@@ -645,7 +648,7 @@ static void race_input(SmzUi *u, UiButton b)
         }
         return;
     }
-    if ((b == BTN_UP || b == BTN_DOWN) && n) { *c = (*c + (b == BTN_UP ? n - 1 : 1)) % n; return; }
+    if ((b == BTN_UP || b == BTN_DOWN) && n) { do *c = (*c + (b == BTN_UP ? n - 1 : 1)) % n; while (race_hidden(u, *c)); return; }
     if (b == BTN_B) {
         switch (u->screen) {
         case UI_RACE_SIZE: u->screen = UI_HOME; break;
@@ -1028,6 +1031,9 @@ static int daily_button(const SmzUi *u)
     return 2;   /* started (or past the window): the attempt goes on, also from another device's start */
 }
 
+/* The daily's one skin row in a single-game mode (3 Link, 4 Samus); 0 when both show. */
+static int daily_skin(const SmzUi *u) { return sm_mode(u) ? 4 : z3_mode(u) ? 3 : 0; }
+
 static void daily_input(SmzUi *u, UiButton b)
 {
     int go = daily_button(u);
@@ -1037,10 +1043,10 @@ static void daily_input(SmzUi *u, UiButton b)
     }
     int *c = &u->daily_cursor, skins = go == 1;   /* before the start, 3 and 4 pick the Link and Samus the run is made with */
     if (b == BTN_B) u->screen = UI_SLOTS_SCREEN;
-    else if (b == BTN_UP) { if (skins && *c < 3) *c = *c == 2 ? 4 : 3; }
+    else if (b == BTN_UP) { if (skins && *c < 3) *c = daily_skin(u) ? daily_skin(u) : *c == 2 ? 4 : 3; }
     else if (b == BTN_DOWN) { if (*c >= 3) *c = *c == 4 ? 2 : 0; }
-    else if (b == BTN_LEFT) { if (*c == 4) *c = 3; else if (*c < 3 && *c > (go ? 0 : 1)) (*c)--; }
-    else if (b == BTN_RIGHT) { if (*c == 3) *c = 4; else if (*c < 2) (*c)++; }
+    else if (b == BTN_LEFT) { if (*c == 4) *c = daily_skin(u) ? 4 : 3; else if (*c < 3 && *c > (go ? 0 : 1)) (*c)--; }
+    else if (b == BTN_RIGHT) { if (*c == 3) *c = daily_skin(u) ? 3 : 4; else if (*c < 2) (*c)++; }
     else if (b == BTN_A) {
         if (*c >= 3) { int g = *c - 3; u->sprite_game = g; u->sprite_cursor = u->value[sprite_opt(g)]; u->back = UI_DAILY; u->screen = UI_SPRITES; }
         else if (go && u->daily_cursor == 0) { u->action = ACT_DAILY; u->screen = UI_SLOTS_SCREEN; }
@@ -2404,8 +2410,9 @@ static void daily_screen(SmzUi *u)
     }
     int go = daily_button(u);
     if (go == 1)   /* the skins the run is made with */
-        for (int k = 0; k < 2; k++) {
-            int w = (UI_W - 22) / 2, x = 8 + k * (w + 6), y = 164;
+        for (int k = 0, one = daily_skin(u) != 0; k < 2; k++) {
+            if (one && daily_skin(u) != 3 + k) continue;
+            int w = one ? UI_W - 16 : (UI_W - 22) / 2, x = one ? 8 : 8 + k * (w + 6), y = 164;
             rect(u, x, y, w, 28, u->daily_cursor == 3 + k ? C_SEL : C_PANEL);
             hit(u, H_DAILY_BTN, 3 + k, x, y, w, 28);
             text(u, x + 6, y + 4, C_DIM, 0, k ? "Your Samus" : "Your Link");
@@ -2537,18 +2544,21 @@ static void race_draw(SmzUi *u)
         }
         const SmzRacePlayer *me = smz_race_me(r);
         int done = me && me->ready, x = 160, w = UI_W - 168;
+        int y = 34;
         for (int k = 0; k < 2; k++) {
-            int y = 34 + k * 34;
+            if (race_hidden(u, k)) continue;
             rect(u, x, y, w, 28, k == u->race.cursor && !done ? C_SEL : C_PANEL);
             hit(u, H_RACE, k, x, y, w, 28);
             text(u, x + 6, y + 4, C_DIM, 0, k ? "Your Samus" : "Your Link");
             char v[44];
             ui_value_text(u, sprite_opt(k), v, sizeof v);
             text(u, x + 6, y + 15, C_TEXT, 0, v);
+            y += 34;
         }
-        rect(u, x, 104, w, 28, u->race.cursor == 2 && !done ? C_SEL : C_PANEL);
-        hit(u, H_RACE, 2, x, 104, w, 28);
-        text(u, x + w / 2, 113, done ? C_GREEN : u->race.getting_ready ? C_DIM : C_ACCENT, 1, done ? "Ready" : u->race.getting_ready ? "Getting ready..." : "I'm ready");
+        y += single_game(u) ? 0 : 2;
+        rect(u, x, y, w, 28, u->race.cursor == 2 && !done ? C_SEL : C_PANEL);
+        hit(u, H_RACE, 2, x, y, w, 28);
+        text(u, x + w / 2, y + 9, done ? C_GREEN : u->race.getting_ready ? C_DIM : C_ACCENT, 1, done ? "Ready" : u->race.getting_ready ? "Getting ready..." : "I'm ready");
         text(u, x, 140, C_ACCENT, 0, GAME_NAMES[u->game_mode]);
         text(u, x, 154, C_DIM, 0, "No save states, fast");
         text(u, x, 166, C_DIM, 0, "forward or rewind.");
