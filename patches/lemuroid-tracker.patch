@@ -330,12 +330,13 @@ index 0000000..147df74
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt
 new file mode 100644
-index 0000000..a773caa
+index 0000000..b05ce34
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,536 @@
 +package com.swordfish.lemuroid.app.mobile.feature.game
 +
++import androidx.compose.ui.text.style.TextOverflow
 +import android.content.Context
 +import android.graphics.BitmapFactory
 +import androidx.compose.foundation.Image
@@ -685,8 +686,10 @@ index 0000000..a773caa
 +@Composable
 +private fun Counter(name: String, cleared: Int, total: Int) {
 +    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-+        Text(name, color = DIM, fontSize = 12.sp)
-+        Text("$cleared/$total", color = TEXT, fontSize = 12.sp)
++        // a narrow panel (Retroid): the count stays whole on its line, the name gives way ("Metroid0/10" + "0" before)
++        Text(name, color = DIM, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
++        Spacer(Modifier.width(4.dp))
++        Text("$cleared/$total", color = TEXT, fontSize = 12.sp, maxLines = 1, softWrap = false)
 +    }
 +    Box(Modifier.fillMaxWidth().padding(top = 2.dp).height(3.dp).background(Color(0xFF1D2430))) {
 +        Box(Modifier.fillMaxWidth(if (total == 0) 0f else cleared.toFloat() / total).height(3.dp).background(GOLD))
@@ -15975,7 +15978,7 @@ index 0000000..f489188
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceTrack.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceTrack.kt
 new file mode 100644
-index 0000000..b5fb8c3
+index 0000000..f443827
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3RaceTrack.kt
 @@ -0,0 +1,103 @@
@@ -16015,7 +16018,7 @@ index 0000000..b5fb8c3
 +            .map {
 +                val done = it.has("timeMs") && !it.isNull("timeMs")
 +                Lane(it.optString("name"), it.optString("pid") == race.you, if (done) 100 else it.optInt("progress").coerceIn(0, 100),
-+                    it.optInt("place"), if (done) Smz3RaceOverlay.clock(it.optLong("timeMs")).removePrefix("0:") else null, it.optBoolean("left"))
++                    it.optInt("place"), if (done) Smz3RaceOverlay.clock(it.optLong("timeMs")) else null, it.optBoolean("left"))
 +            }
 +        requestLayout()
 +        invalidate()
