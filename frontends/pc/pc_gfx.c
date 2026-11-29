@@ -271,6 +271,7 @@ float gfx_ui(const SmzUi *u, int win_w, int win_h, float *ox, float *oy)
     *ox = (win_w - UI_W * k) / 2; *oy = (win_h - UI_H * k) / 2;
     backdrop(win_w, win_h, *ox, *oy, k);
     char hint[160] = "";
+    int over[4], nover = 0;   /* plain text in the bar's row (smz3.com): drawn over the bar */
     float pulse = 0.5f + 0.5f * sinf(SDL_GetTicks() / 1000.0f * 3.4f);
     for (int i = 0; i < u->cmd_count; i++) {
         const UiCmd *c = &u->cmd[i];
@@ -326,10 +327,15 @@ float gfx_ui(const SmzUi *u, int win_w, int win_h, float *ox, float *oy)
             if (c->y >= UI_H - 16 && help_is_hint(c->text)) {   /* the hint line: drawn as a bar with the buttons of the device in use */
                 size_t n = strlen(hint);
                 snprintf(hint + n, sizeof hint - n, "%s%s", n ? "  " : "", c->text);
-            } else gfx_text(x, y - 2 * k - (c->y >= UI_H - 20 && c->align == 0 ? 7 * k : 0), 12 * k, col, c->align, c->text);
+            } else if (c->y >= UI_H - 16 && nover < 4) over[nover++] = i;
+            else gfx_text(x, y - 2 * k - (c->y >= UI_H - 20 && c->align == 0 ? 7 * k : 0), 12 * k, col, c->align, c->text);
         }
     }
     if (hint[0]) help_bar_hint(k, *ox, *oy, hint);
     else help_hint_none();
+    for (int j = 0; j < nover; j++) {
+        const UiCmd *c = &u->cmd[over[j]];
+        gfx_text(*ox + c->x * k, *oy + (UI_H - 8) * k - 5.5f * k, 9.5f * k, gfx_ui_color(c->color), c->align, c->text);   /* the size of the bar's labels, centred in it */
+    }
     return k;
 }
