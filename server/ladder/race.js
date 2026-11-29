@@ -247,7 +247,10 @@ module.exports = function race(ctx) {
 
   // Everyone still racing said yes: the race stops until the resume time.
   function maybePause(room) {
-    if (!room.vote || !inRace(room).every(p => room.vote.yes.includes(p.pid))) return;
+    if (!room.vote) return;
+    const racing = inRace(room);
+    if (!racing.length) { room.vote = null; return; }   // everyone left: nobody to pause for
+    if (!racing.every(p => room.vote.yes.includes(p.pid))) return;
     room.state = 'paused';
     room.pausedAt = clock();
     room.firstPauseAt = room.firstPauseAt || room.pausedAt;
@@ -282,7 +285,7 @@ module.exports = function race(ctx) {
   function view(room, you) {
     const v = { code: room.code, game: room.game, state: room.state, format: room.format, size: room.size, public: room.public, creator: room.creator,
       startAt: room.startAt, goAt: room.goAt || room.startAt, endAt: room.endAt, players: standings(room), endWhy: room.endWhy,
-      resumeAt: room.resumeAt, pauses: room.pauses || 0, pausedMs: room.pausedMs || 0, vote: room.vote || undefined };   // pausedMs: the clients' race clock
+      resumeAt: room.resumeAt, firstPauseAt: room.firstPauseAt, pauses: room.pauses || 0, pausedMs: room.pausedMs || 0, vote: room.vote || undefined };   // pausedMs: the clients' race clock
     if (room.state !== 'open') { v.seed = room.seed; v.settings = room.settings; if (room.draft) v.draft = room.draft; }
     if (room.format === 'draft' && room.startAt) v.limitAt = room.startAt + DRAFT_MS + (room.pausedMs || 0);
     return v;
