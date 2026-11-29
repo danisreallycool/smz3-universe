@@ -3678,8 +3678,13 @@ static void window_main(int start_slot)
             } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
                 int ww, wh;
                 SDL_GetRendererOutputSize(ren, &ww, &wh);
-                float k = (float)ww / UI_W < (float)wh / UI_H ? (float)ww / UI_W : (float)wh / UI_H;
-                int lx = (int)((e.button.x - (ww - UI_W * k) / 2) / k), ly = (int)((e.button.y - (wh - UI_H * k) / 2) / k);
+                float k = (float)ww / UI_W < (float)wh / UI_H ? (float)ww / UI_W : (float)wh / UI_H, mx = (float)e.button.x, my = (float)e.button.y;
+#ifndef __EMSCRIPTEN__
+                int sw, sh;   /* the window's points to the renderer's pixels, as in the game (a scaled desktop has fewer points) */
+                SDL_GetWindowSize(win, &sw, &sh);
+                if (sw > 0 && sh > 0) { mx = mx * ww / sw; my = my * wh / sh; }
+#endif
+                int lx = (int)((mx - (ww - UI_W * k) / 2) / k), ly = (int)((my - (wh - UI_H * k) / 2) / k);
                 int hb = help_hint_tap(lx, ly);   /* a hint in the bottom bar is its button */
                 if (fx_busy()) {} else if (settings_active()) { if (hb >= 0) menu_button((UiButton)hb); else settings_click(lx, ly); }
                 else if (welcome_active()) welcome_click(lx, ly); else if (hb >= 0) menu_button((UiButton)hb); else { ui_before = ui; ui_touch(&ui, lx, ly); menu_cue(ui_cue(&ui_before, &ui, -1)); }

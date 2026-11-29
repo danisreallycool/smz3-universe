@@ -6,7 +6,12 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <dirent.h>
 #include "pc_compat.h"
+#ifndef _WIN32
+#include <pwd.h>
+#include <strings.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -77,6 +82,10 @@ const char *store_dir(void)
     }
 #endif
     const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+    if (xdg && xdg[0] != '/') xdg = NULL;   /* the XDG spec ignores relative paths */
+#ifndef _WIN32
+    if (!(home && *home)) { struct passwd *pw = getpwuid(getuid()); if (pw && pw->pw_dir) home = pw->pw_dir; }   /* launchers that drop HOME */
+#endif
 #ifdef __APPLE__
     if (!(xdg && *xdg)) { snprintf(dir, sizeof dir, "%s/Library/Application Support/smz3", home ? home : "."); return dir; }
 #endif
@@ -141,6 +150,25 @@ int store_write(const char *path, const void *data, size_t len)
 #endif
 }
 
+/* base/<stem>.sfc or .smc in any case (copied in by hand on a case-sensitive file system); 0 when found. */
+static int base_copy(const char *stem, char out[512])
+{
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s/base", store_dir());
+    DIR *d = opendir(dir);
+    if (!d) return -1;
+    size_t sl = strlen(stem);
+    struct dirent *e;
+    int found = -1;
+    while (found && (e = readdir(d)))
+        if (strlen(e->d_name) == sl + 4 && !strncasecmp(e->d_name, stem, sl) && (!strcasecmp(e->d_name + sl, ".sfc") || !strcasecmp(e->d_name + sl, ".smc"))) {
+            snprintf(out, 512, "%s/%s", dir, e->d_name);
+            found = 0;
+        }
+    closedir(d);
+    return found;
+}
+
 void store_roms_get(char sm[512], char z3[512])
 {
     sm[0] = z3[0] = 0;
@@ -155,8 +183,8 @@ void store_roms_get(char sm[512], char z3[512])
         free(t);
     }
     /* base/ copied in by hand, or config.txt naming files that moved (another home, an old install): the kept copies count */
-    if (!sm[0] || access(sm, F_OK)) { const char *p = store_path("base/supermetroid.sfc"); if (!access(p, F_OK)) snprintf(sm, 512, "%s", p); }
-    if (!z3[0] || access(z3, F_OK)) { const char *p = store_path("base/alttp.sfc"); if (!access(p, F_OK)) snprintf(z3, 512, "%s", p); }
+    if (!sm[0] || access(sm, F_OK)) base_copy("supermetroid", sm);
+    if (!z3[0] || access(z3, F_OK)) base_copy("alttp", z3);
 }
 
 void store_roms_set(const char *sm, const char *z3)
@@ -188,6 +216,8 @@ int store_load_sm(uint8_t **sm, char *err, size_t errcap)
     char smp[512], z3p[512];
     store_roms_get(smp, z3p);
     *sm = load_rom(smp, 0x300000, SMZ_MD5_SM, "Super Metroid (JU)", err, errcap);
+    char kept[512];
+    if (!*sm && !base_copy("supermetroid", kept) && strcmp(kept, smp)) *sm = load_rom(kept, 0x300000, SMZ_MD5_SM, "Super Metroid (JU)", err, errcap);   /* config.txt names a wrong file: the kept copy */
     return *sm ? 0 : -1;
 }
 
@@ -196,6 +226,8 @@ int store_load_z3(uint8_t **z3, char *err, size_t errcap)
     char smp[512], z3p[512];
     store_roms_get(smp, z3p);
     *z3 = load_rom(z3p, 0x100000, SMZ_MD5_Z3, "A Link to the Past (JP v1.0)", err, errcap);
+    char kept[512];
+    if (!*z3 && !base_copy("alttp", kept) && strcmp(kept, z3p)) *z3 = load_rom(kept, 0x100000, SMZ_MD5_Z3, "A Link to the Past (JP v1.0)", err, errcap);
     return *z3 ? 0 : -1;
 }
 

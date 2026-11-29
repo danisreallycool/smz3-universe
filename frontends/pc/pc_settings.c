@@ -363,7 +363,9 @@ void settings_open_files(void)
     char *last = (char *)store_read(store_path("browse.txt"), &ln);
     struct stat lst;
     if (last) { last[ln] = 0; last[strcspn(last, "\r\n")] = 0; }
-    if (last && last[0] && !stat(last, &lst) && S_ISDIR(lst.st_mode)) snprintf(start, sizeof start, "%s", last);
+    /* a removed folder or an unmounted card: its nearest parent that is still there */
+    for (char *s; last && last[0] && (stat(last, &lst) || !S_ISDIR(lst.st_mode)) && (s = strrchr(last, '/')) && s > last && s[-1] != ':';) *s = 0;
+    if (last && last[0] && !stat(last, &lst) && S_ISDIR(lst.st_mode) && strcmp(last, "/")) snprintf(start, sizeof start, "%s", last);
     else if (home) {
         snprintf(start, sizeof start, "%s/Downloads", home);
         struct stat st;
