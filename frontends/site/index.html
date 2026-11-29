@@ -223,6 +223,16 @@
               <a class="btn btn-line" data-asset="SMZ3-macos-intel.tar.gz" href="https://github.com/doctor-utsugi/smz3-universe/releases/latest">macOS (Intel)</a>
             </div>
           </div>
+          <details class="plat-help">
+            <summary>Opening it on a Mac</summary>
+            <p>The Mac app is not signed by Apple, so the first time macOS says it cannot check it and will not open it. Pick Apple silicon on an M1 or later, Intel on older Macs (Apple menu, About This Mac).</p>
+            <ol>
+              <li>Double-click the downloaded <code>.tar.gz</code> to unpack it. Keep <code>smz3</code> in the same folder as <code>sprites</code>, <code>maprando-data</code>, and <code>maprando-pool</code>.</li>
+              <li>Open Terminal, type <code>cd</code> and a space, drag the unpacked folder onto the window, and press Return.</li>
+              <li>Run <code>xattr -dr com.apple.quarantine .</code> to lift the download block, then <code>./smz3</code> to start the game. From then on you can open <code>smz3</code> with a double-click.</li>
+            </ol>
+            <p>Without Terminal: double-click <code>smz3</code> once and close the warning. Then open System Settings, go to Privacy &amp; Security, scroll down to the message about <code>smz3</code>, click Open Anyway, and confirm with your password.</p>
+          </details>
           <div class="plat">
             <div class="plat-info"><span class="plat-name">Handhelds</span><span class="plat-file">Ports zip for ROCKNIX, Knulli, and Batocera (aarch64)</span></div>
             <div class="plat-links">

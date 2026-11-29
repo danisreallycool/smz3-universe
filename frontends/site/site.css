@@ -210,6 +210,15 @@ img { display: block; }
 .plat-file { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
 .plat-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .plat-links .btn { min-width: 96px; }
+.plat-help { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 0 16px; margin-top: -4px; }
+.plat-help summary { cursor: pointer; padding: 12px 0; font-weight: 600; list-style: none; display: flex; gap: 10px; }
+.plat-help summary::-webkit-details-marker { display: none; }
+.plat-help summary::before { content: '+'; width: 16px; color: var(--accent); font-weight: 700; flex: none; }
+.plat-help[open] summary::before { content: '\2212'; }
+.plat-help > :not(summary) { margin: 0 0 12px 26px; color: var(--soft); font-size: 14px; }
+.plat-help ol { padding-left: 18px; }
+.plat-help li + li { margin-top: 6px; }
+.plat-help code { font-size: 13px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
 
 /* Rankings */
 .pills { display: flex; flex-wrap: wrap; gap: 8px; }
