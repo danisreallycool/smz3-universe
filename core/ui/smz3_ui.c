@@ -52,6 +52,8 @@ static void flag(SmzUi *u, int x, int y, int color, const char *cc)
 
 /* The button legend of a screen, "A Load  B Back": every host draws it as its bar with the buttons of the device in use. */
 static void legend(SmzUi *u, const char *s) { text(u, 6, UI_H - 12, C_DIM, 0, s); }
+/* The site in the bar's left corner (logo and game carousel); not a hint, so the frontends draw it as plain text. */
+static void site_mark(SmzUi *u) { text(u, 6, UI_H - 15, C_DIM, 0, "smz3.com"); }
 
 /* The games the server takes: all three have a daily, ladders and races. */
 static int online_game(const SmzUi *u) { return u->game_mode >= 0 && u->game_mode < SMZ_MODE_COUNT; }
@@ -2784,6 +2786,7 @@ void ui_draw(SmzUi *u)
     }
     case UI_LOGO:
         put(u, 2, UI_W / 2 - 32, 56, 64, 64, C_TEXT, 0, "logo");
+        site_mark(u);
         text(u, UI_W / 2, 132, C_ACCENT, 1, "SMZ3");
         text(u, UI_W / 2, 150, C_DIM, 1, "A Link to the Past + Super Metroid");
         if (u->version[0]) text(u, UI_W / 2, 166, C_DIM, 1, u->version);
@@ -2842,6 +2845,7 @@ void ui_draw(SmzUi *u)
         if (u->notice[0]) text(u, UI_W / 2, UI_H - 30, C_WARN, 1, u->notice);
         else if (u->update[0]) { snprintf(buf, sizeof buf, "%s is out: Options > Update", u->update); text(u, UI_W / 2, UI_H - 30, C_GOLD, 1, buf); }
         legend(u, "Left Right Turn  A Choose");
+        site_mark(u);
         break;
     }
     case UI_HOME:

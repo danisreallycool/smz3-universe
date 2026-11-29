@@ -1453,10 +1453,10 @@ index 0000000..5004db1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
 new file mode 100644
-index 0000000..1b6f397
+index 0000000..ec2d986
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
-@@ -0,0 +1,1278 @@
+@@ -0,0 +1,1283 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.graphics.Paint
@@ -2497,6 +2497,7 @@ index 0000000..1b6f397
 +            }
 +            val drawCommands: (Array<String>) -> Unit = { cmds ->
 +            val hints = ArrayList<String>()
++            val overBar = ArrayList<() -> Unit>()   // plain text in the bar's row (smz3.com): drawn over the bar
 +            drawIntoCanvas { canvas ->
 +                for (line in cmds) {
 +                    val f = line.split(",", limit = 8)
@@ -2542,12 +2543,16 @@ index 0000000..1b6f397
 +                    } else if (f[2].toFloat() >= H - 16f && isHint(f[7])) {
 +                        hints.add(f[7])
 +                    } else {
-+                        paint.color = color.toArgb(); paint.textSize = 11.5f * scale
-+                        paint.textAlign = when (f[6].toInt()) { 1 -> Paint.Align.CENTER; 2 -> Paint.Align.RIGHT; else -> Paint.Align.LEFT }
-+                        canvas.nativeCanvas.drawText(f[7], x, y + 10f * scale, paint)
++                        val draw = {
++                            paint.color = color.toArgb(); paint.textSize = 11.5f * scale
++                            paint.textAlign = when (f[6].toInt()) { 1 -> Paint.Align.CENTER; 2 -> Paint.Align.RIGHT; else -> Paint.Align.LEFT }
++                            canvas.nativeCanvas.drawText(f[7], x, y + 10f * scale, paint)
++                        }
++                        if (f[2].toFloat() >= H - 16f) overBar.add(draw) else draw()
 +                    }
 +                }
 +                if (hints.isNotEmpty()) drawHintBar(canvas.nativeCanvas, paint, scale, hints.joinToString("  ")) else hintTaps.clear()
++                overBar.forEach { it() }
 +            }
 +            }
 +            drawCommands(commands)
