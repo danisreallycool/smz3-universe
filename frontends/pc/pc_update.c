@@ -18,6 +18,8 @@
 /* The release file this build is replaced with; an AppImage keeps its own name, the archives unpack next to the program. */
 #if defined(_WIN32)
 #define ASSET "SMZ3-windows-x64.zip"
+#elif defined(__APPLE__) && defined(__aarch64__)
+#define ASSET "SMZ3-macos-arm64.tar.gz"
 #elif defined(__APPLE__)
 #define ASSET "SMZ3-macos-intel.tar.gz"
 #elif defined(__aarch64__)
