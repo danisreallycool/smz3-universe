@@ -392,3 +392,12 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .faq code { font-size: 13px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 
 .art-credit { color: var(--dim); }
+
+/* Support (Ko-fi): a pixel heart container that beats on hover */
+.btn-support { gap: 8px; }
+.btn-support .heart { width: 23px; height: 20px; flex: none; image-rendering: pixelated; }
+.heart .o { fill: #2a0d10; } .heart .r { fill: #e8413c; } .heart .d { fill: #a5222a; } .heart .h { fill: #ffd8cc; }
+.btn-support:hover, .btn-support:focus-visible { border-color: #e8413c; color: #ffd8cc; }
+.btn-support:hover .heart, .btn-support:focus-visible .heart { animation: heartbeat 0.9s ease-in-out infinite; }
+@keyframes heartbeat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.22); } 30% { transform: scale(1); } 45% { transform: scale(1.12); } 60% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .btn-support:hover .heart, .btn-support:focus-visible .heart { animation: none; } }
