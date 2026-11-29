@@ -53,6 +53,7 @@ static int web_poll_event(SDL_Event *e)
 #include "pc_hotkeys.h"
 #include "pc_shortcuts.h"
 #include "pc_welcome.h"
+#include "pc_padwiz.h"
 #include "smz3_dungeonmaps.h"
 #include "smz3_goalicons.h"
 #include "smz3_romderived.h"
@@ -493,7 +494,7 @@ static void derive_data(const uint8_t *sm, const uint8_t *z3)
 static void fit_width(SDL_Renderer *ren)
 {
     int w, h;
-    if (settings_active() || welcome_active()) ui_set_width(320);   /* drawn for 320 */
+    if (settings_active() || welcome_active() || padwiz_active()) ui_set_width(320);   /* drawn for 320 */
     else if (SDL_GetRendererOutputSize(ren, &w, &h) == 0 && h > 0) ui_set_width((int)((long long)w * UI_H / h));
 }
 
@@ -3506,7 +3507,7 @@ static SmzUi ui_before;
 
 static void menu_button(UiButton b)
 {
-    if (fx_busy()) return;
+    if (fx_busy() || padwiz_active()) return;
     if (g_err_box[0]) {
         if (b == BTN_A || b == BTN_B) { g_err_box[0] = 0; menu_cue(UI_CUE_BACK); }
         return;
@@ -3560,6 +3561,23 @@ static int name_key(SDL_Keycode k)
     return 1;   /* SDL_TEXTINPUT brings the character */
 }
 
+/* The pad just set up has a mapping now: it becomes the pad in use. */
+static void padwiz_use(int index)
+{
+    if (pad) SDL_GameControllerClose(pad);
+    pad = SDL_GameControllerOpen(index);
+    pad_set_device(pad);
+    if (pad) help_note_pad(pad);
+}
+
+static void padwiz_closed(void)
+{
+    if (!settings_pad_wizard()) settings_set_pad_wizard(1);
+#ifdef __EMSCRIPTEN__
+    web_store_save();   /* the mapping and the flag into IndexedDB now */
+#endif
+}
+
 static void window_main(int start_slot)
 {
     char err[200];
@@ -3574,6 +3592,7 @@ static void window_main(int start_slot)
     settings_set_two_windows(win2 != NULL);
     settings_video_load();
     welcome_init(&(WelcomeHooks){welcome_setup, welcome_ready, settings_open_files, welcome_existing});
+    padwiz_init(&(PadWizHooks){padwiz_use, padwiz_closed});
     gfx_set_preview_loader(load_preview);
     ui.flags = 1;
     ui.rings = 1;
@@ -3685,7 +3704,11 @@ static void window_main(int start_slot)
             static int pressed;   /* test hook: press Start (or Continue) on the Daily screen once the server answered */
             if (getenv("SMZ3_DAILY_GO") && !pressed && g_daily.window[0]) { pressed = 1; ui.action = ACT_DAILY; }
         }
-        int naming = ui.screen == UI_NAME && !settings_active() && !welcome_active();   /* the name and room code screens take typing */
+#ifdef __EMSCRIPTEN__
+        /* in the browser a pad with no mapping does nothing: once, before the first game, the controller setup */
+        if (!settings_pad_wizard() && !padwiz_active() && !welcome_active() && !settings_active() && pending_play < 0 && !g_err_box[0] && base_ok()) padwiz_open();
+#endif
+        int naming = ui.screen == UI_NAME && !settings_active() && !welcome_active() && !padwiz_active();   /* the name and room code screens take typing */
         if (naming && !SDL_IsTextInputActive()) SDL_StartTextInput();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
@@ -3693,8 +3716,9 @@ static void window_main(int start_slot)
             if (e.type == SDL_KEYDOWN) help_note_keyboard();
             else if (pcode >= 0 || e.type == SDL_CONTROLLERBUTTONDOWN) help_note_pad(pad);
             if (launch_at && e.type != SDL_QUIT) continue;
+            if (padwiz_event(&e)) continue;
             if (settings_raw(&e, pcode)) continue;
-            naming = ui.screen == UI_NAME && !settings_active() && !welcome_active();
+            naming = ui.screen == UI_NAME && !settings_active() && !welcome_active() && !padwiz_active();
             if (e.type == SDL_QUIT) running = 0;
             else if (naming && e.type == SDL_TEXTINPUT) name_typed(e.text.text);
             else if (naming && e.type == SDL_KEYDOWN && name_key(e.key.keysym.sym)) {}
@@ -3743,7 +3767,7 @@ static void window_main(int start_slot)
 #endif
                 int lx = (int)((mx - (ww - UI_W * k) / 2) / k), ly = (int)((my - (wh - UI_H * k) / 2) / k);
                 int hb = help_hint_tap(lx, ly);   /* a hint in the bottom bar is its button */
-                if (fx_busy()) {} else if (settings_active()) { if (hb >= 0) menu_button((UiButton)hb); else settings_click(lx, ly); }
+                if (fx_busy()) {} else if (padwiz_active()) padwiz_click(lx, ly); else if (settings_active()) { if (hb >= 0) menu_button((UiButton)hb); else settings_click(lx, ly); }
                 else if (welcome_active()) welcome_click(lx, ly); else if (hb >= 0) menu_button((UiButton)hb); else { ui_before = ui; ui_touch(&ui, lx, ly); menu_cue(ui_cue(&ui_before, &ui, -1)); }
             } else if (e.type == SDL_MOUSEWHEEL && settings_active()) settings_wheel(e.wheel.y); else if (e.type == SDL_DROPFILE) {
                 note(accept_rom(e.drop.file));
@@ -3762,7 +3786,7 @@ static void window_main(int start_slot)
             last_dirs = dirs;
             static const struct { int bit; UiButton b; } DIR[4] = {{1, BTN_UP}, {2, BTN_DOWN}, {4, BTN_LEFT}, {8, BTN_RIGHT}};
             for (int i = 0; i < 4; i++)
-                if (!launch_at && (fire & DIR[i].bit)) menu_button(DIR[i].b);
+                if (!launch_at && !padwiz_active() && (fire & DIR[i].bit)) menu_button(DIR[i].b);
         }
 
         if (g_month_ready) { g_month_ready = 0; ui_set_monthly_game(&ui, g_month_mode, g_month, g_month_seed, online_days_left()); ui_set_playing(&ui, g_month_mode, 0, g_month_playing); }
@@ -3921,7 +3945,7 @@ static void window_main(int start_slot)
             prev_screen = (int)ui.screen;
         }
         float k = gfx_ui(&ui, ww, wh, &ox, &oy);
-        if (ui.screen == UI_SLOTS_SCREEN && !settings_active() && !welcome_active()) {
+        if (ui.screen == UI_SLOTS_SCREEN && !settings_active() && !welcome_active() && !padwiz_active()) {
             if (!base_ok()) gfx_text(ww / 2.0f, wh - 28 * k / 2 - 8, 11 * k, C(0xE9, 0xA2, 0x3B), 1, "Select: find your ROM files (or drop them here)");
             else {
                 static const HelpItem H[] = {{"A", "Enter", "Open"}, {"SELECT", "Tab", "Ladder"}, {"START", "F1", "Settings"}, {"B", "Esc", "Back"}};
@@ -3930,6 +3954,7 @@ static void window_main(int start_slot)
         }
         welcome_draw(k, ox, oy);
         settings_draw(k, ox, oy);
+        padwiz_draw(k, ox, oy);
         if (g_quit_ask) {
             static const HelpItem Q[] = {{"A", "Enter", "Quit"}, {"B", "Esc", "Stay"}};
             gfx_rect(0, 0, (float)ww, (float)wh, (SDL_Color){0, 0, 0, 170});
@@ -3969,7 +3994,7 @@ static void window_main(int start_slot)
         }
         {
             static int last_screen = -1, last_flags;
-            int flags = welcome_active() | settings_active() << 1;
+            int flags = welcome_active() | settings_active() << 1 | padwiz_active() << 2;
             if ((int)ui.screen != last_screen || flags != last_flags) { if (last_screen >= 0) fx_screen_changed(); if (last_screen >= 0 && (flags & 2) != (last_flags & 2)) sfx_play(flags & 2 ? SFX_OPEN : SFX_CLOSE); last_screen = (int)ui.screen; last_flags = flags; }
             fx_draw(ww, wh);
             Uint32 since_gone = SDL_GetTicks() - gone_at;
@@ -3980,7 +4005,7 @@ static void window_main(int start_slot)
             }
         }
         memcpy(&prev_ui, &ui, sizeof ui);
-        if (SDL_GetTicks() < g_note_until && !welcome_active()) {
+        if (SDL_GetTicks() < g_note_until && !welcome_active() && !padwiz_active()) {
             gfx_rect(0, 0, (float)ww, 34 * k / 2 + 8, (SDL_Color){0, 0, 0, 200});
             gfx_text(ww / 2.0f, 6, 13 * k, C(0xE8, 0xEC, 0xF2), 1, g_note);
         }
@@ -4073,6 +4098,7 @@ int main(int argc, char **argv)
     pad_env_take();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER)) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     pad_handheld_setup();
+    padwiz_load_mappings();   /* pads set up before are game controllers from the start */
     int win_w0 = 1920, win_h0 = 1080;   /* 1080p, or the largest 16:9 window the screen can hold */
     SDL_Rect usable;
     if (SDL_GetDisplayUsableBounds(0, &usable) == 0 && (usable.w < win_w0 || usable.h < win_h0)) {

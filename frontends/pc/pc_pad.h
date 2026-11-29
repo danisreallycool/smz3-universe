@@ -11,6 +11,8 @@ enum { PA_B, PA_A, PA_Y, PA_X, PA_L, PA_R, PA_START, PA_SELECT, PA_TRACKER, PA_L
 void pad_cfg_load(void);
 void pad_cfg_save(void);
 void pad_cfg_reset(void);
+/* SNES B .. Select back to the positional defaults (SNES B on SDL's south button), as a mapping from the controller setup expects. */
+void pad_snes_defaults(void);
 int pad_code(int action);
 void pad_set(int action, int code);
 const char *pad_action_name(int action);

@@ -8,6 +8,7 @@
 #include "pc_gfx.h"
 #include "pc_help.h"
 #include "pc_pad.h"
+#include "pc_padwiz.h"
 #include "pc_settings.h"
 #include "pc_shortcuts.h"
 #include "pc_store.h"
@@ -18,10 +19,11 @@
 #endif
 
 enum { S_OFF, S_MAIN, S_PAD, S_REBIND, S_FILES, S_SC, S_SCBIND };
-enum { M_PAD = -1, M_SC = -2, M_QUIT = -3 };   /* the main page's rows after the settings */
+enum { M_PAD = -1, M_SC = -2, M_QUIT = -3, M_WIZ = -4 };   /* the main page's rows after the settings */
 static const char *quit_label = "Quit";   /* "Back to main menu" while a run is played */
+static int in_run;   /* the controller setup is the menu's: the game loop does not run it */
 
-void settings_quit_label(const char *label) { quit_label = label; }
+void settings_quit_label(const char *label) { quit_label = label; in_run = strcmp(label, "Quit") != 0; }
 #ifdef __linux__
 #define VIDEO_ROWS 12
 #else
@@ -37,11 +39,11 @@ static const char *const MM_SIZES[] = {"Small", "Medium", "Large"};
 static const char *const CORNERS[] = {"% and time", "% only", "Off"};
 static const char *const SCREENS[] = {"Auto", "Single", "Dual"};
 static int ff_speed = 4;
-static int menu_music = 1, seed_code, mr_where, alerts = 1, wg_notices = 1;
+static int menu_music = 1, seed_code, mr_where, alerts = 1, wg_notices = 1, pad_wizard;
 static int vid_size = 1, vid_aspect, vid_filter, mm_side, mm_size = 2, ch_hide, corner, screens;   /* screens: 0 auto, 1 single, 2 dual */   /* ch_hide: bits of the daily challenge info not shown in game */
 #define ROW_H 22
 #define SHOWN 8
-#define PAD_ROWS (PA_COUNT + 3)   /* the buttons, then Item shortcuts, Reset to defaults and Back */
+#define PAD_ROWS (PA_COUNT + 4)   /* the buttons, then Controller setup, Item shortcuts, Reset to defaults and Back */
 
 static SettingsHooks hk;
 static int screen, cursor, scroll, rebind_action;
@@ -66,6 +68,7 @@ static int main_rows(int *ids)
     int n = 0;
     for (int r = 0; r < CFG_COUNT; r++) if (settings_cfg_shown(r)) ids[n++] = r;
     ids[n++] = M_PAD;
+    if (!in_run) ids[n++] = M_WIZ;
     ids[n++] = M_SC;
     if (!direct) ids[n++] = M_QUIT;
     return n;
@@ -73,13 +76,13 @@ static int main_rows(int *ids)
 
 static int main_row(int i)
 {
-    int ids[CFG_COUNT + 3], n = main_rows(ids);
+    int ids[CFG_COUNT + 4], n = main_rows(ids);
     return i >= 0 && i < n ? ids[i] : M_QUIT;
 }
 
 static int main_index(int id)
 {
-    int ids[CFG_COUNT + 3], n = main_rows(ids);
+    int ids[CFG_COUNT + 4], n = main_rows(ids);
     for (int i = 0; i < n; i++) if (ids[i] == id) return i;
     return 0;
 }
@@ -90,8 +93,8 @@ const char *settings_aspect_name(void) { return ASPECTS[vid_aspect]; }
 
 static void video_save(void)
 {
-    char t[240];
-    int n = snprintf(t, sizeof t, "fs=%d\nsize=%d\naspect=%d\nfilter=%d\nminimap=%d\nminimap_size=%d\nchallenge_hide=%d\ncorner=%d\nscreens=%d\nff=%d\nmenu_music=%d\nseed_code=%d\nmaprando_where=%d\nrace_alerts=%d\nwg_notices=%d\n", hk.is_fullscreen ? hk.is_fullscreen() : 0, vid_size, vid_aspect, vid_filter, mm_side, mm_size, ch_hide, corner, screens, ff_speed, menu_music, seed_code, mr_where, alerts, wg_notices);
+    char t[320];
+    int n = snprintf(t, sizeof t, "fs=%d\nsize=%d\naspect=%d\nfilter=%d\nminimap=%d\nminimap_size=%d\nchallenge_hide=%d\ncorner=%d\nscreens=%d\nff=%d\nmenu_music=%d\nseed_code=%d\nmaprando_where=%d\nrace_alerts=%d\nwg_notices=%d\npad_wizard=%d\n", hk.is_fullscreen ? hk.is_fullscreen() : 0, vid_size, vid_aspect, vid_filter, mm_side, mm_size, ch_hide, corner, screens, ff_speed, menu_music, seed_code, mr_where, alerts, wg_notices, pad_wizard);
     store_write(store_path("video.cfg"), t, (size_t)n);
 }
 
@@ -137,6 +140,7 @@ void settings_video_load(void)
             else if (!strncmp(line, "maprando_where=", 15)) mr_where = v >= 0 && v <= 2 ? v : 0;
             else if (!strncmp(line, "race_alerts=", 12)) alerts = v != 0;
             else if (!strncmp(line, "wg_notices=", 11)) wg_notices = v != 0;
+            else if (!strncmp(line, "pad_wizard=", 11)) pad_wizard = v != 0;
             else if (!strncmp(line, "ff=", 3) && (v == 2 || v == 3 || v == 4 || v == 6 || v == 8)) ff_speed = v;
         }
         free(t);
@@ -194,6 +198,8 @@ float settings_minimap_scale(void) { return mm_size == 0 ? 0.6f : mm_size == 1 ?
 int settings_challenge_show(int what) { return !(ch_hide >> what & 1); }
 int settings_race_alerts(void) { return alerts; }
 int settings_wg_notices(void) { return wg_notices; }
+int settings_pad_wizard(void) { return pad_wizard; }
+void settings_set_pad_wizard(int done) { pad_wizard = done; video_save(); }
 
 /* ---- the one list of settings, for both screens ---- */
 
@@ -414,7 +420,7 @@ static void clamp_scroll(int rows)
 
 static int rows_of(void)
 {
-    int ids[CFG_COUNT + 3];
+    int ids[CFG_COUNT + 4];
     return screen == S_MAIN ? main_rows(ids) : screen == S_PAD ? PAD_ROWS : screen == S_SC ? SC_COUNT + 1 : screen == S_FILES ? file_rows() : 0;
 }
 
@@ -425,7 +431,7 @@ static void go_back(void)
     scroll = 0;
     if (screen == S_MAIN) screen = S_OFF;
     else if (screen == S_FILES) leave_files();
-    else if (screen == S_SC && sc_from_pad) { screen = S_PAD; cursor = PA_COUNT; }
+    else if (screen == S_SC && sc_from_pad) { screen = S_PAD; cursor = PA_COUNT + 1; }
     else if (direct && (from == S_PAD || from == S_SC)) screen = S_OFF;
     else { screen = S_MAIN; cursor = main_index(from == S_SC ? M_SC : M_PAD); }
 }
@@ -446,12 +452,15 @@ void settings_nav(UiButton b)
             int id = main_row(cursor);
             if (id >= 0) settings_cfg_change(id, 1);
             else if (id == M_PAD) { screen = S_PAD; cursor = 0; scroll = 0; sc_msg[0] = 0; }
+            else if (id == M_WIZ) { screen = S_OFF; padwiz_open(); }
             else if (id == M_SC) { screen = S_SC; cursor = 0; scroll = 0; sc_msg[0] = 0; sc_from_pad = 0; }
             else hk.quit();
         } else if (screen == S_PAD) {
             if (cursor < PA_COUNT) { rebind_action = cursor; rebind_until = SDL_GetTicks() + 6000; screen = S_REBIND; }
-            else if (cursor == PA_COUNT) { screen = S_SC; cursor = 0; scroll = 0; sc_msg[0] = 0; sc_from_pad = 1; }
-            else if (cursor == PA_COUNT + 1) { pad_cfg_reset(); pad_cfg_save(); snprintf(sc_msg, sizeof sc_msg, "Back to the default keys and buttons"); }
+            else if (cursor == PA_COUNT && in_run) snprintf(sc_msg, sizeof sc_msg, "Controller setup: open it from the main menu");
+            else if (cursor == PA_COUNT) { screen = S_OFF; padwiz_open(); }
+            else if (cursor == PA_COUNT + 1) { screen = S_SC; cursor = 0; scroll = 0; sc_msg[0] = 0; sc_from_pad = 1; }
+            else if (cursor == PA_COUNT + 2) { pad_cfg_reset(); pad_cfg_save(); snprintf(sc_msg, sizeof sc_msg, "Back to the default keys and buttons"); }
             else go_back();
         } else if (screen == S_SC) {
             if (cursor < SC_COUNT) { rebind_action = cursor; rebind_until = SDL_GetTicks() + 6000; screen = S_SCBIND; }
@@ -575,10 +584,10 @@ void settings_draw(float k, float ox, float oy)
     const char *hint = "A Choose  B Back";
     (void)hint;
     if (screen == S_MAIN) {
-        int ids[CFG_COUNT + 3], n = main_rows(ids);
+        int ids[CFG_COUNT + 4], n = main_rows(ids);
         for (int i = 0; i < SHOWN && scroll + i < n; i++) {
             int r = scroll + i, id = ids[r];
-            if (id < 0) { row(k, ox, oy, i, id == M_PAD ? "Buttons and keys" : id == M_SC ? "Item shortcuts" : quit_label, NULL, r == cursor); continue; }
+            if (id < 0) { row(k, ox, oy, i, id == M_PAD ? "Buttons and keys" : id == M_WIZ ? "Controller setup" : id == M_SC ? "Item shortcuts" : quit_label, NULL, r == cursor); continue; }
             char val[48], v[64];
             const char *lab = settings_cfg_row(id, val, sizeof val);
             snprintf(v, sizeof v, "< %s >", val);
@@ -618,7 +627,7 @@ void settings_draw(float k, float ox, float oy)
             char label[64];
             if (r < 8) snprintf(label, sizeof label, "%s  %s", pad_action_name(r), USE[r]); else snprintf(label, sizeof label, "%s", r < PA_COUNT ? pad_action_name(r) : "");
             if (r < PA_COUNT) row(k, ox, oy, i, label, pad_keyed(r) ? val : pad_code_name(pad_code(r)), r == cursor);
-            else row(k, ox, oy, i, r == PA_COUNT ? "Item shortcuts" : r == PA_COUNT + 1 ? "Reset to defaults" : "Back", NULL, r == cursor);
+            else row(k, ox, oy, i, r == PA_COUNT ? "Controller setup" : r == PA_COUNT + 1 ? "Item shortcuts" : r == PA_COUNT + 2 ? "Reset to defaults" : "Back", NULL, r == cursor);
         }
         if (sc_msg[0]) text(k, ox, oy, 12, 32 + SHOWN * ROW_H - 1, 5, 0, sc_msg);
         hint = "A Change  B Back";

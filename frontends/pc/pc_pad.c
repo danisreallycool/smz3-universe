@@ -103,6 +103,8 @@ void pad_cfg_reset(void)
     }
 }
 
+void pad_snes_defaults(void) { memcpy(code_of, DEFAULTS, (PA_SELECT + 1) * sizeof *code_of); }
+
 void pad_set_device(SDL_GameController *c) { the_pad = c; }
 
 int pad_handheld_labels(void) { return handheld_labels; }

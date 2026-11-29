@@ -64,6 +64,9 @@ int settings_corner(void);
 /* Rivals' news and chat lines over the game, in races and the daily's chat (on by default). */
 int settings_race_alerts(void);
 int settings_wg_notices(void);   /* the notice when the run adds to a world goal */
+/* The controller setup was finished or skipped once (the browser shows it once before the first game). */
+int settings_pad_wizard(void);
+void settings_set_pad_wizard(int done);
 /* What a daily challenge shows over the game: 0 the window clock, 1 the own time, 2 the goal and new hints, 3 the time to the next hint. */
 int settings_challenge_show(int what);
 /* Every setting in one list, shown as rows on one screen (the Settings screen here) and as touch buttons on the tracker's
