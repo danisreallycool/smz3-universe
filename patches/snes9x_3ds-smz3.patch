@@ -386,7 +386,7 @@ index c8b5241..d7673cd 100644
  
  }
 diff --git a/source/3dsmain.cpp b/source/3dsmain.cpp
-index 3692a54..d86c2e8 100644
+index 3692a54..e2086f5 100644
 --- a/source/3dsmain.cpp
 +++ b/source/3dsmain.cpp
 @@ -14,6 +14,7 @@
@@ -547,7 +547,7 @@ index 3692a54..d86c2e8 100644
                  snd3dsDrainMixing();
                  impl3dsLoadStateAuto();
                  snd3dsResumeMixing();
-@@ -2133,116 +2190,74 @@ void onDirectoryEntrySelected(
+@@ -2133,116 +2190,77 @@ void onDirectoryEntrySelected(
      }
  }
  
@@ -639,7 +639,10 @@ index 3692a54..d86c2e8 100644
 +    while (aptMainLoop()) {
 +        char path[PATH_MAX];
 +        if (!smz3RunMenu(path, sizeof(path))) { if (smz3TakeQuit()) break; continue; }
-+        if (smz3StartRun(path)) {
++        smz3LoadingShow();
++        bool started = smz3StartRun(path);
++        smz3LoadingEnd();
++        if (started) {
 +            input3dsWaitForRelease();
 +            menu3dsSetLastSelectedTabIndex(0);
 +            impl3dsUpdateUiAssets();
@@ -721,7 +724,7 @@ index 3692a54..d86c2e8 100644
  }
  
  //--------------------------------------------------------
-@@ -2314,6 +2329,7 @@ int emulatorFinalize()
+@@ -2314,6 +2332,7 @@ int emulatorFinalize()
      ui3dsFinalize();
      gpu3dsFinalize();
      file3dsFinalize();
@@ -729,7 +732,7 @@ index 3692a54..d86c2e8 100644
      romfsExit();
  
      osSetSpeedupEnable(false);
-@@ -2508,6 +2524,7 @@ void emulatorLoop()
+@@ -2508,6 +2527,7 @@ void emulatorLoop()
          t3dsStartTimer(TIMER_RUN_ONE_FRAME);
          impl3dsRunOneFrame(firstFrame, skipDrawing);
          t3dsStopTimer(TIMER_RUN_ONE_FRAME);
@@ -737,7 +740,7 @@ index 3692a54..d86c2e8 100644
  
  
          long actualTicksThisFrame = (long)(svcGetSystemTick() - startFrameTick);
-@@ -2553,6 +2570,8 @@ int main()
+@@ -2553,6 +2573,8 @@ int main()
      APT_CheckNew3DS(&settings3DS.isNew3DS);
      osSetSpeedupEnable(true);
      utils3dsInitialize();
@@ -746,7 +749,7 @@ index 3692a54..d86c2e8 100644
  
      // ---- load/update settings first ----
      menu3dsSetHotkeysData(hotkeysData);
-@@ -2560,6 +2579,17 @@ int main()
+@@ -2560,6 +2582,17 @@ int main()
      settings3dsResetGameDefaults();
      // load global config, overwrites defaults if file exists
      cfgFileAvailable[0] = settingsReadWriteFullListGlobal(false);
@@ -764,7 +767,7 @@ index 3692a54..d86c2e8 100644
      settings3dsUpdate(false);
  
      if (!emulatorInitialize()) {
-@@ -2589,6 +2619,7 @@ int main()
+@@ -2589,6 +2622,7 @@ int main()
      menu3dsShowSplashMessage("Saving & Exiting");
      
      settingsSave(settings3DS.isRomLoaded);
@@ -3287,10 +3290,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..f10c069
+index 0000000..421c2d0
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6825 @@
+@@ -0,0 +1,6851 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -4057,6 +4060,7 @@ index 0000000..f10c069
 +
 +static u64 wipeStart;
 +static float launchDark;   // 0..1: how far both screens have gone to black for the game
++static bool launchLoading;   // a run was chosen: Loading... shows once the menu is black
 +#define QUIT_FADE_MS 350     // a run left for the main menu: both screens go to black, then the menu comes up out of it
 +static bool menuFadeIn;
 +
@@ -4098,6 +4102,8 @@ index 0000000..f10c069
 +}
 +
 +static void drawMrWait(void);
++
++static void drawLoadingText() { ui3dsDrawStringWithNoWrapping(settings3DS.SecondScreen, 0, 113, UI_W, 127, PALETTE[C_TEXT], HALIGN_CENTER, "Loading..."); }
 +
 +static void drawUi(SmzUi *u)
 +{
@@ -4155,6 +4161,7 @@ index 0000000..f10c069
 +        for (int i = 0; i < UI_W * 240; i++) fb[i] = blend565(fb[i], gone[i], k);
 +    }
 +    darken(settings3DS.SecondScreen, UI_W);
++    if (launchLoading && launchDark >= 1) drawLoadingText();
 +    impl3dsFlushScreen(settings3DS.SecondScreen, false, false);
 +    gfxScreenSwapBuffers(settings3DS.SecondScreen, false);
 +    gpu3dsWaitForVBlank(settings3DS.SecondScreen);
@@ -4591,6 +4598,7 @@ index 0000000..f10c069
 +static void launchFade(SmzUi *u)
 +{
 +    u64 start = osGetTime();
++    launchLoading = true;
 +    for (u64 t = 0; t < LAUNCH_MS; t = osGetTime() - start) {
 +        launchDark = t >= LAUNCH_FADE_MS ? 1 : (float)t / LAUNCH_FADE_MS;
 +        drawUi(u);
@@ -4920,6 +4928,7 @@ index 0000000..f10c069
 +        drawIdlePanel(&ui);
 +    }
 +    launchDark = 0;
++    launchLoading = false;
 +    if (chosen) freePreviews();   // the game gets the heap back
 +    return chosen;
 +}
@@ -4950,6 +4959,26 @@ index 0000000..f10c069
 +    gfxSetScreenFormat(GFX_TOP, (GSPGPU_FramebufferFormat)DISPLAY_TRANSFER_FMT);
 +    impl3dsClearTopFramebuffers();
 +    menu3dsSetScreenDirty(true, true);
++}
++
++// The top screen shows Loading... while the chosen run's ROM and state load; topEnd left it black in the emulator's format.
++void smz3LoadingShow(void)
++{
++    topBegin();
++    ui3dsDrawRect(0, 0, SCREEN_TOP_WIDTH, SCREEN_HEIGHT, 0x000000);
++    drawLoadingText();
++    impl3dsFlushScreen(GFX_TOP, false, false);
++    gfxScreenSwapBuffers(GFX_TOP, false);
++    gpu3dsWaitForVBlank(GFX_TOP);
++    settings3DS.SecondScreen = topSecond;   // topEnd but the format: the 565 frame stays shown until smz3LoadingEnd
++    settings3DS.SecondScreenWidth = topSecondWidth;
++    ui3dsSetViewport(0, 0, topSecondWidth, SCREEN_HEIGHT);
++}
++
++void smz3LoadingEnd(void)
++{
++    gfxSetScreenFormat(GFX_TOP, (GSPGPU_FramebufferFormat)DISPLAY_TRANSFER_FMT);
++    impl3dsClearTopFramebuffers();
 +}
 +
 +bool smz3RunMenu(char *romPathOut, size_t cap)
@@ -10118,10 +10147,10 @@ index 0000000..f10c069
 +}
 diff --git a/source/smz3run.h b/source/smz3run.h
 new file mode 100644
-index 0000000..6510aa4
+index 0000000..106220d
 --- /dev/null
 +++ b/source/smz3run.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,73 @@
 +#ifndef SMZ3RUN_H
 +#define SMZ3RUN_H
 +
@@ -10141,6 +10170,9 @@ index 0000000..6510aa4
 +// and restarting happen inside; the caller resumes the game, opens the run list or closes the app.
 +enum { SMZ3_PAUSE_RESUME, SMZ3_PAUSE_RUNS, SMZ3_PAUSE_LOADED, SMZ3_PAUSE_SAVED, SMZ3_PAUSE_CLOSING };
 +int smz3PauseMenu(void);
++// Loading... on the top screen while a chosen run loads; smz3LoadingEnd gives the screen back to the emulator.
++void smz3LoadingShow(void);
++void smz3LoadingEnd(void);
 +// A note the run menu shows for a moment the next time it opens (a run that failed to load).
 +void smz3RunMenuNote(const char *text);
 +// Options > Quit was picked in the menu that just returned (true once).
