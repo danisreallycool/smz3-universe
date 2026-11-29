@@ -3290,10 +3290,10 @@ index 0000000..a4457a0
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..421c2d0
+index 0000000..974735c
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,6851 @@
+@@ -0,0 +1,6873 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -4105,6 +4105,33 @@ index 0000000..421c2d0
 +
 +static void drawLoadingText() { ui3dsDrawStringWithNoWrapping(settings3DS.SecondScreen, 0, 113, UI_W, 127, PALETTE[C_TEXT], HALIGN_CENTER, "Loading..."); }
 +
++static void drawCmdText(const UiCmd *c, int color)
++{
++    int x0 = c->x, x1 = UI_W;
++    int align = HALIGN_LEFT;
++    if (c->align == 1) { x0 = c->x - UI_W / 2; x1 = c->x + UI_W / 2; align = HALIGN_CENTER; }
++    if (c->align == 2) { x0 = 0; x1 = c->x; align = HALIGN_RIGHT; }
++    ui3dsDrawStringWithNoWrapping(settings3DS.SecondScreen, x0, c->y, x1, c->y + 14, color, align, c->text);
++}
++
++// The chosen row's glow reaches 3 px past it, over text already drawn just above or below (a descender's tail):
++// that text is drawn again, clipped to the glow's strips.
++static void redrawTextUnderGlow(const SmzUi *u, int upto, const UiCmd *r)
++{
++    if (r->color != 2 || r->w < 24 || r->h < 10) return;
++    const int strips[2][2] = {{r->y - 3, r->y}, {r->y + r->h, r->y + r->h + 3}};
++    for (int s = 0; s < 2; s++) {
++        ui3dsPushViewport(r->x - 3, strips[s][0], r->x + r->w + 3, strips[s][1]);
++        for (int j = 0; j < upto; j++) {
++            const UiCmd *t = &u->cmd[j];
++            if (t->kind == 0 || t->kind == 2 || t->kind == 4 || t->kind == 5 || isHint(t)) continue;
++            if (t->y >= strips[s][1] || t->y + 14 <= strips[s][0]) continue;
++            drawCmdText(t, PALETTE[t->color < UI_COLORS ? t->color : 3]);
++        }
++        ui3dsPopViewport();
++    }
++}
++
 +static void drawUi(SmzUi *u)
 +{
 +    ui_draw(u);
@@ -4132,6 +4159,7 @@ index 0000000..421c2d0
 +        int color = PALETTE[c->color < UI_COLORS ? c->color : 3];
 +        if (c->kind == 0) {
 +            drawStyledRect(c, color, pulse);
++            redrawTextUnderGlow(u, i, c);
 +        } else if (c->kind == 2) {
 +            drawPreview(c);
 +        } else if (c->kind == 4) {
@@ -4141,13 +4169,7 @@ index 0000000..421c2d0
 +        } else if (isHint(c)) {
 +            size_t n = strlen(hint);
 +            snprintf(hint + n, sizeof hint - n, "%s%s", n ? "  " : "", c->text);
-+        } else {
-+            int x0 = c->x, x1 = UI_W;
-+            int align = HALIGN_LEFT;
-+            if (c->align == 1) { x0 = c->x - UI_W / 2; x1 = c->x + UI_W / 2; align = HALIGN_CENTER; }
-+            if (c->align == 2) { x0 = 0; x1 = c->x; align = HALIGN_RIGHT; }
-+            ui3dsDrawStringWithNoWrapping(settings3DS.SecondScreen, x0, c->y, x1, c->y + 14, color, align, c->text);
-+        }
++        } else drawCmdText(c, color);
 +    }
 +    if (u->screen == UI_BUSY) drawMrWait();
 +    if (hint[0]) drawHintBar(hint);
