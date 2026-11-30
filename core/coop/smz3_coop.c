@@ -192,9 +192,10 @@ static void apply(SmzCoop *c, uint8_t *w)
         c->rup_in = 0;
     }
     /* one item at a time; the next waits for a new settle. A location whose flag the save already has (back in the room
-     * after a restart) gives nothing. SMZ3 gives through the combo's queue instead. */
-    if (!c->smz3 && c->ngive && w[GIVE_ASK] == 0) {
-        int bit, o = smz_coop_z3_loc_flag(c->give_loc[0], &bit), has = o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit);
+     * after a restart, or opened here while it waited) gives nothing. SMZ3 gives through the combo's queue instead. */
+    int bit, o = c->ngive ? smz_coop_z3_loc_flag(c->give_loc[0], &bit) : -1;
+    if (!c->smz3 && c->ngive && w[GIVE_ASK] == 0 && !(o >= 0 && o < 0x250 && o / 2 == here)) {   /* its chest in this room: the player may open it */
+        int has = o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit);
         if (!has) { w[GIVE_ITEM] = (uint8_t)c->give[0]; w[GIVE_ASK] = 1; }
         if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)bit;
         c->ngive--;

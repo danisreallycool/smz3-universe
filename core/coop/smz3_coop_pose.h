@@ -19,6 +19,8 @@ typedef struct {
     uint8_t of[4][SMZ_POSE_MAX];
     int len[4];
     uint32_t at[4];   /* when each seat's latest came, 0 for none */
+    int px[4], py[4]; /* its position before the latest, which the puppet glides from */
+    uint32_t pat[4];  /* when that one came */
     int turn;         /* the partner drawn last frame, for the turns */
 } SmzPoses;
 

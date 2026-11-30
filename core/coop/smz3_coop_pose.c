@@ -37,9 +37,15 @@ int smz_pose_mine(const uint8_t *w, size_t len, uint8_t m[SMZ_POSE_MAX])
 void smz_pose_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
 {
     if (n < SMZ_POSE_LEN + 1 || n > SMZ_POSE_MAX + 1 || in[0] >= 4) return;
-    memcpy(p->of[in[0]], in + 1, (size_t)n - 1);
-    p->len[in[0]] = n - 1;
-    p->at[in[0]] = now ? now : 1;
+    int s = in[0];
+    const uint8_t *was = p->of[s], *m = in + 1;
+    int x = rd16(m, 0), y = rd16(m, 2), dx = x - rd16(was, 0), dy = y - rd16(was, 2);
+    int glide = p->at[s] && was[7] == m[7] && rd16(was, 8) == rd16(m, 8) && dx > -48 && dx < 48 && dy > -48 && dy < 48;
+    p->px[s] = glide ? rd16(was, 0) : x; p->py[s] = glide ? rd16(was, 2) : y;   /* a new room or a jump: no glide */
+    p->pat[s] = p->at[s];
+    memcpy(p->of[s], m, (size_t)n - 1);
+    p->len[s] = n - 1;
+    p->at[s] = now ? now : 1;
 }
 
 void smz_pose_apply(SmzPoses *ps, uint8_t *w, size_t len, int my_seat, uint32_t now)
@@ -57,7 +63,13 @@ void smz_pose_apply(SmzPoses *ps, uint8_t *w, size_t len, int my_seat, uint32_t 
     if (pick < 0) { w[0x17700] = 0; return; }
     ps->turn = pick;
     const uint8_t *p = ps->of[pick];
-    wr16(w, 0x17710, rd16(p, 0)); wr16(w, 0x17712, rd16(p, 2)); w[0x17714] = p[4];
+    /* the messages come every SMZ_POSE_MS or so: the puppet goes from the one before to the latest over that time, one
+     * message behind, instead of jumping at each */
+    int span = (int)(ps->at[pick] - ps->pat[pick]), t = (int)(now - ps->at[pick]), x = rd16(p, 0), y = rd16(p, 2);
+    if (span < 16) span = 16;
+    if (span > 200) span = 200;
+    if (t < span) { x = ps->px[pick] + (x - ps->px[pick]) * t / span; y = ps->py[pick] + (y - ps->py[pick]) * t / span; }
+    wr16(w, 0x17710, x); wr16(w, 0x17712, y); w[0x17714] = p[4];
     wr16(w, 0x17716, rd16(p, 5)); w[0x17718] = (uint8_t)pick;
     /* the sword's tiles go to the follower's chars $24-$25/$34-$35, the shield's to the pushed block's $0C-$0D/$1C-$1D;
      * the shadow keeps its chars */
