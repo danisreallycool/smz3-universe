@@ -11,6 +11,7 @@
 //   /api/daily..., /api/tokens: the daily timed challenge, see daily.js
 //   /api/goals...: the world goals of the month, see goals.js
 //   /api/race/...: online races, see race.js
+//   /api/coop/...: online co-op rooms, see coop.js (its fast channel /api/coop/ws: coopws.js)
 //   /api/player..., /api/sync/...: one player on every device and the RomM sync's hashes and holds, see players.js
 //   GET  /api/version                              -> {tag, base}   the newest GitHub release; its files are at base + name
 //   GET  /api/stats                                -> {online, weekPlayers}   for the landing page (stats.js)
@@ -270,6 +271,7 @@ const dailyRoutes = require('./daily')({ DIR, hmac, sign, signedBy, speedHold, s
 const goalRoutes = require('./goals')({ DIR, send, readJson: readPlayerJson, onlyKeys, limited, clean, daily: dailyRoutes });
 
 const raceRoutes = require('./race')({ DIR, hmac, speedHold, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge });
+const coopRoutes = require('./coop')({ hmac, send, readJson: readPlayerJson, onlyKeys, limited, clean });
 
 const playerRoutes = require('./players')({ DIR, send, readJson, onlyKeys, limited, validInstall: dailyRoutes.validInstall });
 playerOf = playerRoutes.of;
@@ -306,6 +308,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname.startsWith('/api/daily') || url.pathname === '/api/tokens') { if (dailyRoutes(req, res, url, ip)) return; }
   if (url.pathname.startsWith('/api/goals')) { if (goalRoutes(req, res, url, ip)) return; }
   if (url.pathname.startsWith('/api/race/')) { if (raceRoutes(req, res, url, ip)) return; }
+  if (url.pathname.startsWith('/api/coop/')) { if (coopRoutes(req, res, url, ip)) return; }
   if (url.pathname.startsWith('/api/maprando/')) { if (mapRandoRoutes(req, res, url, ip)) return; }
   if (req.method === 'GET' && url.pathname === '/download') {   // the short link the apps that cannot update themselves show
     res.writeHead(302, { Location: `https://github.com/${RELEASES}/releases/latest` });

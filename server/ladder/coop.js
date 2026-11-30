@@ -1,0 +1,216 @@
+// Online co-op (docs/PLAN_COOP.md, phase 1): up to 4 players on one seed sharing their progress. Rooms live in Redis.
+//   POST /api/coop/create {install, player, country, version, game}            -> {token, id, code}
+//   POST /api/coop/join   {install, player, country, version, code, game}      -> {token, id, code}
+//   POST /api/coop/start  {token, rupees?, ammo?}   creator: makes the seed; rupees 'shared' (default) or 'own',
+//                                                   ammo (bombs, arrows) 'own' (default) or 'shared'
+//   POST /api/coop/poll   {token, since, events, where}   -> {now, room, you, seat, log} or, when since is too old, {.., state}
+//   POST /api/coop/leave  {token}
+// Events a client sends (at most EVENTS_PER_POLL a poll):
+//   {t:'loc', l}            one of its locations became cleared; a location already in the room's set goes no further
+//   {t:'flag', o, m}        bits m (1-255) set at offset o of the ALttP save block (0-0x4FF): OR into the room's flags
+//   {t:'key', i, d, c}      small keys of dungeon i (0-14, 14 the generic count): d = +1 or -1 with cause c (a key
+//                           source or a door, at most 24 chars); the room keeps count = start + got - spent and sends it
+//   {t:'rup', d}            rupees gained (+) or spent (-), shared only when the room shares rupees
+// The log the others read: {seq, seat, kind: 'loc'|'flag'|'keys'|'rup'|'system', ...}; keys entries carry the absolute
+// count k of dungeon i. A poll whose since is older than the log gets state {locs, flags, keys} to start from instead.
+const crypto = require('crypto');
+
+const SEATS = 4;
+const ROOM_S = 14 * 24 * 3600;      // a co-op run can go on for days; renewed by every poll
+const OPEN_S = 3600;                // a room that never starts
+const LOG_KEEP = 4000;
+const EVENTS_PER_POLL = 64;
+const LOCS = 1024, BLOCK = 0x500, KEY_DUNGEONS = 15;
+const AWAY_MS = 15 * 1000;
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const GAMES = { z3: true };         // A Link to the Past first; Super Metroid and SMZ3 come in phases 4 and 5
+
+module.exports = function coop(ctx) {
+  const { hmac, send, readJson, onlyKeys, limited, clean } = ctx;
+  const clock = ctx.now || Date.now;
+  const r = require('./redis')({ host: process.env.SMZ3_REDIS_HOST || '127.0.0.1', port: Number(process.env.SMZ3_REDIS_PORT || 6379), db: Number(process.env.SMZ3_REDIS_DB || 5) });
+  const K = s => 'smz3:coop:' + s;
+  const VERSION = process.env.SMZ3_APP_VERSION || '';
+
+  const locks = new Map();
+  function locked(id, fn) {
+    const prev = locks.get(id) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    locks.set(id, next.catch(() => {}));
+    next.finally(() => { if (locks.get(id) === next) locks.delete(id); }).catch(() => {});
+    return next;
+  }
+
+  async function load(id) { const s = await r.cmd('GET', K('room:' + id)); return s ? JSON.parse(s) : null; }
+  const store = room => r.cmd('SET', K('room:' + room.id), JSON.stringify(room), 'EX', room.state === 'open' ? OPEN_S : ROOM_S);
+
+  const tokenOf = (id, pid) => id + '.' + pid + '.' + hmac('coop:' + id + '.' + pid);
+  function readToken(t) {
+    const p = String(t || '').split('.');
+    if (p.length !== 3) return null;
+    const want = Buffer.from(hmac('coop:' + p[0] + '.' + p[1])), sig = Buffer.from(p[2]);
+    return sig.length === want.length && crypto.timingSafeEqual(sig, want) ? { id: p[0], pid: p[1] } : null;
+  }
+
+  function note(room, kind, seat, fields) {
+    room.seq++;
+    room.log.push(Object.assign({ seq: room.seq, at: clock(), kind, seat }, fields));
+    if (room.log.length > LOG_KEEP) room.log.splice(0, room.log.length - LOG_KEEP);
+  }
+
+  function freeSeat(room) {
+    for (let s = 0; s < SEATS; s++) if (!room.players.some(p => p.seat === s && !p.left)) return s;
+    return -1;
+  }
+  function newPlayer(b, seat) {
+    return { pid: crypto.randomBytes(4).toString('hex'), seat, install: b.install, name: clean(b.player, 24) || 'Player',
+      country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', joinedAt: clock(), lastSeen: clock(), where: null };
+  }
+
+  function view(room) {
+    const v = { code: room.code, game: room.game, state: room.state, creator: room.creator, options: room.options,
+      players: room.players.filter(p => !p.left).map(p => ({ seat: p.seat, name: p.name, country: p.country,
+        away: clock() - p.lastSeen > AWAY_MS, where: p.where })) };
+    if (room.state === 'running') { v.seed = room.seed; v.settings = room.settings; v.startAt = room.startAt; }
+    return v;
+  }
+  const snapshot = room => ({ locs: room.locs, flags: room.flags, keys: room.keys.map(k => k.count) });
+
+  // A client's events into the room; returns nothing, the changes go to the log.
+  function take(room, me, events) {
+    for (const e of events.slice(0, EVENTS_PER_POLL)) {
+      if (!e || typeof e !== 'object') continue;
+      if (e.t === 'loc' && Number.isInteger(e.l) && e.l >= 0 && e.l < LOCS) {
+        if (room.locs.includes(e.l)) continue;
+        room.locs.push(e.l);
+        note(room, 'loc', me.seat, { l: e.l });
+      } else if (e.t === 'flag' && Number.isInteger(e.o) && e.o >= 0 && e.o < BLOCK && Number.isInteger(e.m) && e.m > 0 && e.m < 256) {
+        const was = room.flags[e.o] || 0, now = was | e.m;
+        if (now === was) continue;
+        room.flags[e.o] = now;
+        note(room, 'flag', me.seat, { o: e.o, m: now & ~was });
+      } else if (e.t === 'key' && Number.isInteger(e.i) && e.i >= 0 && e.i < KEY_DUNGEONS && (e.d === 1 || e.d === -1)) {
+        const k = room.keys[e.i], cause = typeof e.c === 'string' && e.c ? e.c.slice(0, 24) : '';
+        const set = e.d > 0 ? k.got : k.spent;
+        if (cause && set.includes(cause)) { note(room, 'keys', me.seat, { i: e.i, k: k.count }); continue; }   // both took it: the count stands
+        if (cause) set.push(cause);
+        k.count = Math.max(0, k.count + e.d);
+        note(room, 'keys', me.seat, { i: e.i, k: k.count });
+      } else if (e.t === 'rup' && Number.isInteger(e.d) && e.d !== 0 && Math.abs(e.d) <= 999 && room.options.rupees === 'shared') {
+        note(room, 'rup', me.seat, { d: e.d });
+      }
+    }
+  }
+
+  async function newCode() {
+    for (let i = 0; i < 20; i++) {
+      let c = '';
+      for (const b of crypto.randomBytes(5)) c += CODE_CHARS[b % CODE_CHARS.length];
+      if ((await r.cmd('SET', K('code:' + c), 'x', 'NX', 'EX', String(ROOM_S))) === 'OK') return c;
+    }
+    throw new Error('no code');
+  }
+
+  const fail = (res, code, error, more) => send(res, code, Object.assign({ error }, more));
+  const okVersion = v => !VERSION || v === VERSION;
+  const validInstall = i => /^[0-9a-f-]{16,40}$/.test(String(i)) && !/^[0-]+$/.test(String(i));
+  const gameOf = v => GAMES[v] ? v : null;
+
+  function onRoom(res, token, fn) {
+    const t = readToken(token);
+    if (!t) return fail(res, 400, 'invalid');
+    locked(t.id, async () => {
+      const room = await load(t.id);
+      if (!room) return fail(res, 404, 'no such room');
+      const me = room.players.find(p => p.pid === t.pid && !p.left);
+      if (!me) return fail(res, 403, 'not in this room');
+      me.lastSeen = clock();
+      const out = await fn(room, me);
+      await store(room);
+      if (out) send(res, 200, out);
+    }).catch(e => { console.error('coop', e.message); fail(res, 503, 'co-op server unavailable'); });
+  }
+
+  return function routes(req, res, url, ip) {
+    const p = url.pathname;
+    if (req.method !== 'POST' || !p.startsWith('/api/coop/') || p === '/api/coop/ws') return false;
+    const what = p.slice('/api/coop/'.length);
+    if (what === 'poll' ? limited('cp', ip, 8 * 3 * 3600) : limited('c', ip, 3600)) { fail(res, 429, 'slow down'); return true; }
+    readJson(req, res, b => {
+      if (what === 'create') {
+        const game = gameOf(b.game);
+        if (!onlyKeys(b, ['install', 'player', 'country', 'version', 'game']) || !validInstall(b.install) || !game) return fail(res, 400, 'invalid');
+        if (!okVersion(b.version)) return fail(res, 409, 'version', { need: VERSION });
+        if (limited('cc', ip, 30)) return fail(res, 429, 'slow down');
+        return newCode().then(code => {
+          const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b, 0);
+          const room = { id, code, game, version: String(b.version || ''), creator: me.pid, state: 'open', createdAt: clock(),
+            options: { rupees: 'shared', ammo: 'own' }, players: [me], seq: 0, log: [], locs: [], flags: {},
+            keys: Array.from({ length: KEY_DUNGEONS }, () => ({ count: 0, got: [], spent: [] })) };
+          note(room, 'system', 0, { text: me.name + ' made the room' });
+          return r.cmd('SET', K('code:' + code), id, 'EX', String(ROOM_S)).then(() => store(room))
+            .then(() => send(res, 200, { token: tokenOf(id, me.pid), id, code }));
+        }).catch(() => fail(res, 503, 'co-op server unavailable'));
+      }
+      if (what === 'join') {
+        const game = gameOf(b.game);
+        if (!onlyKeys(b, ['install', 'player', 'country', 'version', 'code', 'game']) || !validInstall(b.install) || !game) return fail(res, 400, 'invalid');
+        const code = String(b.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        return r.cmd('GET', K('code:' + code)).then(id => {
+          if (!id || id === 'x') return fail(res, 404, 'no such room');
+          return locked(id, async () => {
+            const room = await load(id);
+            if (!room) return fail(res, 404, 'no such room');
+            if (room.version !== String(b.version || '') || !okVersion(b.version)) return fail(res, 409, 'version', { need: room.version });
+            if (room.game !== game) return fail(res, 409, 'other game', { game: room.game });
+            const again = room.players.find(q => q.install === b.install && !q.left);
+            if (again) return send(res, 200, { token: tokenOf(id, again.pid), id, code: room.code });   // the same device back in, at any time
+            const seat = freeSeat(room);
+            if (seat < 0) return fail(res, 409, 'full');
+            const me = newPlayer(b, seat);
+            room.players.push(me);
+            note(room, 'system', seat, { text: me.name + ' joined' });
+            await store(room);
+            send(res, 200, { token: tokenOf(id, me.pid), id, code: room.code });
+          });
+        }).catch(() => fail(res, 503, 'co-op server unavailable'));
+      }
+      if (!onlyKeys(b, ['token', 'since', 'events', 'where', 'rupees', 'ammo'])) return fail(res, 400, 'invalid');
+      onRoom(res, b.token, async (room, me) => {
+        const now = clock();
+        switch (what) {
+        case 'start':
+          if (me.pid !== room.creator || room.state !== 'open') return fail(res, 409, 'not now');
+          if (b.rupees === 'own' || b.rupees === 'shared') room.options.rupees = b.rupees;
+          if (b.ammo === 'own' || b.ammo === 'shared') room.options.ammo = b.ammo;
+          room.seed = String(crypto.randomInt(100000000, 1000000000));
+          room.settings = JSON.stringify({ game: room.game, seed: room.seed, z3: {}, coop: true });
+          room.state = 'running';
+          room.startAt = now;
+          note(room, 'system', me.seat, { text: 'The run starts' });
+          return { room: view(room), seat: me.seat };
+        case 'leave':
+          me.left = true;
+          note(room, 'system', me.seat, { text: me.name + ' left' });
+          if (me.pid === room.creator) { const next = room.players.find(q => !q.left); if (next) room.creator = next.pid; }
+          return { room: view(room) };
+        case 'poll': {
+          if (b.where && typeof b.where === 'object') {
+            const w = b.where, n = v => Number.isInteger(v) ? v : 0;
+            me.where = { g: n(w.g), w: n(w.w), a: n(w.a), x: n(w.x), y: n(w.y) };
+          }
+          if (Array.isArray(b.events) && room.state === 'running') take(room, me, b.events);
+          const since = Number.isInteger(b.since) ? b.since : 0;
+          const out = { now, room: view(room), you: me.pid, seat: me.seat, seq: room.seq };
+          const oldest = room.log.length ? room.log[0].seq : room.seq + 1;
+          if (since < oldest - 1 && room.state === 'running') out.state = snapshot(room);   // too far behind (or new): start from the whole state
+          else out.log = room.log.filter(e => e.seq > since);
+          return out;
+        }
+        default: return fail(res, 404, 'not found');
+        }
+      });
+    });
+    return true;
+  };
+};
