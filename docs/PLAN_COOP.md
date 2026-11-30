@@ -222,7 +222,7 @@ hook at `$00:8056` draws the puppet's body from the game's own tables through th
 at `$00:8B62` uploads the partner's body frame into the follower cells. Seen working in Link's house and on the
 overworld: the puppet stays at its world position while the camera moves, goes behind Link when Link is below it and in
 front when above, and shows a body frame of its own (facing up, walking down, walking sideways, jumping) while Link
-stands still ([screenshots](coop/s3_puppet_proto.png)). Not done yet: shadow, sword, the SMZ3 build, recorded movement.
+stands still, with the partner's number (1-4, white on a dark outline from Link's own palette) over its head so it is never taken for your own Link ([screenshots](coop/s3_puppet_proto.png)). Not done yet: shadow, sword, the SMZ3 build, recorded movement.
 
 ## Decisions (owner, 2026-11-30)
 
