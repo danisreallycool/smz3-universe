@@ -74,7 +74,7 @@ the month ends. Offline play works too; the run stays off the tables.
   checks left in a region).
 - On the Thor and the 3DS, shortcut rows over the map: tap to equip an ALttP item, turn a beam on or off, or pick
   missiles, super missiles or power bombs.
-- On the 3DS, a save bar with quick save, quick load and fast forward. The 3D slider is fast forward too.
+- On the 3DS, a save bar with quick save, quick load and fast forward.
 
 
 ## 1. Get the two ROMs
