@@ -1,0 +1,194 @@
+# Plan: online co-op (shared seed, shared progress, partner puppet)
+
+Status: plan, nothing built. Listed as an idea in `docs/FUTURE_IDEAS.md`.
+
+## What it is
+
+Two players (later up to four) play the same seed at the same time, each in their own emulator. Everything that counts
+as progress is shared: items, upgrades, keys, opened chests, bosses, pendants and crystals, overworld events. When one
+player opens a chest, the other gets the item and the chest is open in their world too. Each player keeps their own
+body: position, health, magic and the room they are in.
+
+Each player also sees a puppet of the partner: the partner's Link drawn in the game when both are in the same room
+or overworld area, at the partner's position, facing their way, walking and swinging the sword. Elsewhere, the partner
+is a marker on the tracker map and an arrow at the edge of the screen.
+
+Order: A Link to the Past seeds first, then Super Metroid, then SMZ3. Every platform: PC, web, Android and 3DS.
+
+## What already exists (and what does not)
+
+| Need | State today |
+|------|-------------|
+| Read RAM every frame | Yes on all platforms: PC/web `emu_wram()` / `emu_sram()` (`frontends/pc/pc_emu.c`), Android `GLRetroView.readMemory` (`patches/libretrodroid-readmemory.patch`), 3DS `Memory.RAM` / `Memory.SRAM` |
+| Write RAM | Yes on all platforms (shortcuts, `smz_prepared_apply` writes boss flags; Android through `writeMemory`) |
+| Which game is running (SMZ3) | `smz3_current_game` (`core/smz3_state.c`): SRAM `0x33FE` |
+| Where SMZ3 parks the game not running | ALttP save block live at WRAM `0xF000` ($7EF000), parked at SRAM `0x0000` while SM runs; SM items live at WRAM `0xD870`, parked at SRAM `0x20C0` (`core/smz3_state.c`) |
+| Location flags | `smz3_location_cleared` (`core/smz3_state.c`): chests at $7EF000 + room*2, misc checks at $7EF280 + offset |
+| Which item is where | `smz_logic_item_at` (SMZ3), `smz_z3_rebuild` → `item_at` (ALttP alone), `seed.item_at` (SM alone) |
+| Check detection | `smz_tracker_tick` → `recent_checks` (`core/ui/smz3_tracker.c`) |
+| Link position, room, area | Used by the tracker: $22/$20, $A0, $8A, $1B, $040C, dark world bit (`core/ui/smz3_discovery.c`) |
+| Link facing and pose | Not used anywhere yet |
+| Drawing at game-pixel positions | Not on any platform. Overlays are window-space (PC), Android Views (Android), and a 400x240 canvas re-uploaded only when it changes (3DS) |
+| Link / Samus graphics | `.rdc` sprite packs in `assets/sprites` and `vendor/SMZ3CasSprites`; only patched into the ROM, never decoded to pixels (their pictures are pre-made `.pv` files). 4bpp tile decoders exist in `core/ui/smz3_smmap.c`, `core/gen/smz3_romderived.c` and `core/gen/smz3_goalicons.c`; `smz_original_previews` already draws the base ROMs' standing Link and Samus to RGBA |
+| Network | HTTP request/response only: PC runs the `curl` binary per request, web uses XHR, Android `HttpURLConnection`, 3DS `httpc` over plain HTTP (the 3DS build also links curl with mbedTLS, used for the HTTPS self-update from GitHub). Races poll every second in the ready room and every 2 seconds during play. No WebSocket or UDP anywhere |
+| Server | Node `http` with no packages, Redis through its own client, race rooms in `server/ladder/race.js` |
+
+So progress sharing can be built on what is there; the puppet needs two new things: a faster channel and a way to draw
+the partner.
+
+## Design
+
+### 1. Rooms
+
+A co-op room works like a race room (`server/ladder/race.js`, `docs/RACES.md`): create, share a code, join, everyone on
+the same app version, the host picks the seed settings, a shared start. New room kind `coop`, 2 players at first. The
+room also holds the merged progress (below), so a player who reconnects or restarts gets everything back.
+
+### 2. Progress sharing (ALttP)
+
+The shared part is the ALttP save block ($7EF000-$7EF4FF in WRAM while ALttP runs). Each byte range gets a merge rule:
+
+| Range | What | Rule |
+|-------|------|------|
+| $7EF000-$7EF27F | Per-room words: chests, doors opened, keys and heart pieces taken, boss beaten | OR |
+| $7EF280-$7EF2FF | Overworld event flags (items taken on the overworld, opened entrances, etc.) | OR |
+| $7EF340-$7EF37B, item and upgrade bytes only | Sword, shield, mail, gloves, Y items, heart containers, half magic. The range also holds rupees, health, magic, bombs, arrows, bottles, dungeon item bits, pendants and crystals: those follow their own rows | max, per byte |
+| $7EF35C-$7EF35F, $7EF34F | Bottles: a bottle is owned when its slot is non-zero. $7EF34F is the bottle selected in the menu (1-4, 0 for none); it is not a count | owning is shared: when the partner gains a bottle, an empty one goes into the first zero slot, and $7EF34F is set only if it is 0; what each bottle holds stays per player |
+| $7EF38C, $7EF38E | Swap item bits (shovel/flute, mushroom/powder, bow kinds) | OR |
+| $7EF374, $7EF37A | Pendants, crystals | OR |
+| Small key counts | Current-dungeon count and the per-dungeon counts | events: +1 when a key is picked up, −1 when one opens a door; the door's own flag travels with OR |
+| Big keys, maps, compasses ($7EF364-$7EF369) | bit sets | OR |
+| Rupees ($7EF360-$7EF361, one 16-bit word) | | deltas on the whole word (each player's gains and spends are applied to both) |
+| Health, magic, bombs, arrows, bottle contents | | per player, not shared |
+| Progress bytes ($7EF3C5 game state, $7EF3C6 flags, $7EF3C7 map marker) | | max / OR |
+
+The exact addresses of the key counters and of the progress bytes, and which bytes in $7EF340-$7EF37B can go down in
+normal play (a bottle emptied, the sword handed to the smiths), are checked against the ALttP disassembly in spike S2
+before any code uses them. A byte that can go down legitimately is not merged with max.
+
+How it runs:
+
+- Each client keeps the last state it agreed with the server (`base`). Every tracker tick it compares its live block
+  with `base`; a difference is a local change and is sent as `{offset, value or delta}`. This is what keeps changes
+  from echoing back and forth.
+- The server merges every change into the room's state with the rules above and sends the merged result (or the
+  changes since a sequence number) to the others.
+- A client writes remote changes into RAM only at safe moments: the game's module byte ($10) is normal play in a
+  dungeon (07) or on the overworld (09), with its submodule ($11) at 0: no text box, no menu, no transition (S2
+  confirms the submodule test). Otherwise it waits.
+- Remote items appear without the game's "item get" animation, so the client shows a notice ("Partner found the
+  Hookshot"), the same style as race news. Which item came from which location comes from the seed (`item_at`) and the
+  partner's `recent_checks`.
+- Known side effects to check in S2: a new sword, shield or mail changes Link's graphics and palette, which the game only
+  reloads on its own item get; a chest opened by the partner in the room you are standing in stays drawn closed until you
+  leave (the live room state is $0402/$0403). Each one gets either a fix (write the live copy too, trigger the reload) or
+  an accepted, documented quirk.
+
+This part needs few messages (a few per minute), so it can run over the existing HTTP polling. It does not wait for the
+fast channel.
+
+### 3. Fast channel (for the puppet)
+
+The puppet needs the partner's position 10-15 times a second; one HTTP request every 1-2 seconds is far too slow, and on PC
+each request starts a `curl` process.
+
+- Server: a WebSocket endpoint in `server.js`, written by hand like the rest (no packages): the upgrade handshake,
+  text or binary frames, ping/pong. It relays each player's small puppet message to the others in the room; it does not
+  store it.
+- Clients: one small shared C WebSocket client in `core/` over plain sockets: BSD sockets on PC, Linux and Android
+  (through JNI), Winsock on Windows, `soc:u` sockets on the 3DS. The browser uses its own `WebSocket`.
+- Encryption: the browser must use `wss://` from an https page. On the 3DS the console's own HTTPS (`httpc` over the
+  system SSL service) never reached our server, which is why its API calls use plain `http://api.smz3.com`; but the 3DS build already links
+  curl with mbedTLS and makes HTTPS connections with it, so `wss://` over a `soc:u` socket wrapped in mbedTLS is possible.
+  S1 measures its CPU cost on an Old 3DS. Decision for the owner: `ws://` everywhere outside the browser (simplest,
+  cheapest on the 3DS) or `wss://` everywhere (mbedTLS on the 3DS; PC needs a TLS library linked, it has none today).
+- Through Cloudflare: Cloudflare passes WebSockets on proxied hosts; spike S1 confirms it for both `ws://` (port 80)
+  and `wss://`, and that idle connections survive (ping every 20-30 s).
+- Message: about 16 bytes, binary: game, world (light/dark), indoors, room or area id, x, y, facing, pose id,
+  animation frame, sword state, sprite pack id. Sent at 12 Hz while moving, 2 Hz when still.
+- If the channel drops: progress keeps flowing over HTTP; only the puppet stops (shown as "partner: no signal").
+
+### 4. The puppet (level b)
+
+Shown when both players are in the same overworld area (same world) or the same dungeon room; position on screen =
+partner position − own camera scroll. The partner moves smoothly between messages (interpolation, about 100 ms behind).
+
+Two ways to draw it, decided in spike S3:
+
+- A. Frontend overlay. Build a frame atlas of Link from the partner's sprite pack (`.rdc` graphics + palette) and
+  draw the right frame at the right game pixel on each platform:
+  - PC/web: a texture drawn over the game texture, mapping game pixels to the game rectangle.
+  - Android: drawn in the GL view's coordinates (the game's viewport inside the view), or in C before the frame is shown.
+  - 3DS: the existing card canvas is re-uploaded only on change, too slow for something that moves every frame; the
+    puppet gets its own small texture (the atlas, uploaded once) and one textured quad per frame through the same
+    `gpu3dsAddSimpleQuadVertexes` path, with the UVs of the current frame.
+  - Limits: the puppet is always drawn above the game (it does not go behind trees, roofs or the HUD), and only the poses
+    in the atlas exist.
+- B. Inside the game (ROM patch). A small 65816 hook in the ROM reads a partner block the client writes into free
+  WRAM and draws a second Link with the game's own Link drawing data, through the game's own sprites (OAM) and a free
+  VRAM area for the partner's tiles. Layering and every pose come out right, identically on every platform, with no
+  drawing code in any frontend. But each player's skin is written into their own ROM, so the hook draws the partner
+  with the local player's skin and palette; showing the partner's own skin means loading their graphics and palette
+  into free VRAM and CGRAM as well. Costs: 65816 work, finding free VRAM and OAM slots, the 128-sprite limit and
+  sprite flicker in busy rooms.
+
+Pose: Link's facing and action state are read from RAM ($2F facing, plus the action and animation bytes; the exact
+bytes are found in S3, none are used in the code yet). For A, a table maps those states to atlas frames: standing,
+walking (4 directions), sword swing and spin, item use, swimming and falling get their own frames; any other state shows
+standing in its direction.
+
+Recommendation: run S3 on B first (one or two days); if B is not workable, A.
+
+### 5. Super Metroid and SMZ3
+
+- SM progress: item bits (live at WRAM $D870, parked at SRAM $20C0 in SMZ3), bosses ($D828), doors and keycards,
+  map stations: OR; energy and reserve tanks, missiles/supers/power bombs maximums: max; current ammo and energy: per
+  player. Same `base`/merge flow.
+- SM puppet: Samus's position and pose ($0AF6/$0AFA, room $079B; pose bytes found in a spike); same A/B choice.
+- SMZ3: both games' blocks are shared at all times, whether a block is live in WRAM or parked in SRAM (the client
+  writes to wherever `core/smz3_state.c` says it is now). One player can be in Hyrule while the other is in Zebes; the
+  puppet shows only when both are in the same game and the same room or area.
+
+### 6. Platforms and performance
+
+- The merge, protocol and puppet state code is one shared C module (`core/coop/`), used by PC, web and 3DS directly and
+  by Android through JNI, like `smz3_wgnotice.c`.
+- 3DS: the tracker reads once a second today. Progress sharing can stay at that rate. The puppet needs the partner's
+  message read and its frame drawn every frame: one quad, no canvas upload. On an Old 3DS the puppet updates at a lower
+  rate when the frame is tight (`gTight`) and stays visible.
+- Rate limits: the WebSocket is one connection per player; the HTTP progress messages fit inside the race buckets.
+- Before the fast channel exists, each progress message also carries the player's game, world and area or room, so the
+  tracker map can show a coarse partner marker (updated about once a second).
+
+## Phases
+
+| Phase | What | Platforms | Done when |
+|-------|------|-----------|-----------|
+| S1 | Spike: hand-written WebSocket on `server.js`, C client, through Cloudflare (ws and wss), from a 3DS | server, PC, 3DS | a 3DS and a PC exchange 12 messages/s for 10 minutes through api.smz3.com |
+| S2 | Spike: ALttP merge rules and safe writes, against the disassembly | PC | a table of every shared byte with its rule and its side effects |
+| S3 | Spike: puppet B (ROM hook), fallback A | PC | a second Link walking and swinging in the same room, from recorded positions |
+| 1 | Co-op rooms + ALttP progress sharing over HTTP, notices, coarse partner marker on the tracker map | server, PC, web | two PCs finish an ALttP seed together |
+| 2 | ALttP progress sharing on Android and 3DS | Android, 3DS | the same on a phone and a 3DS |
+| 3 | Fast channel + ALttP puppet + live map marker and edge arrow | all | each player sees the other walk and fight in the same room |
+| 4 | Super Metroid sharing and Samus puppet | all | two players finish an SM seed together |
+| 5 | SMZ3 | all | a seed finished with one player in each game part of the time |
+
+Phases 1 and 2 are playable on their own: shared progress, and the partner as a coarse marker on the tracker map.
+
+## Risks
+
+- Merge edge cases (keys spent on different doors, items that can be lost, a player who reloads an old save state):
+  S2 lists them; save states and rewind are off in co-op rooms, as in races.
+- Desync after a crash: the room keeps the merged state; a client that comes back writes it all at its first safe
+  moment.
+- Puppet on 3DS: depends on S1 (latency) and on the per-frame quad cost; the fallback is the map marker only.
+- ROM hook (B): free VRAM/OAM may not exist in every room; if so, A.
+- Cloudflare and WebSockets on plain HTTP: if `ws://` does not pass, the 3DS connects to the VM's direct host.
+- Seed rules: co-op rooms disable things that cannot be shared consistently (save states, rewind, plando).
+
+## Decisions for the owner
+
+1. `ws://` or TLS for PC and Android on the fast channel.
+2. Rupees shared or per player; bombs and arrows per player (proposed).
+3. Puppet approach after S3 (B preferred).
+4. Room size: 2 players first, up to 4 later?
