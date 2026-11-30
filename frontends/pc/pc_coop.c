@@ -176,10 +176,11 @@ void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
         smz_coop_frame(&co, wram, len, t);
         static int dbg_n;
         if (getenv("SMZ3_COOP_DEBUG") && ++dbg_n % 300 == 0 && len > 0x1000)   /* SMZ3_COOP_DEBUG: the co-op state on stderr */
-            fprintf(stderr, "coop sm=%d seat=%d started=%d state=%04x give=%d known0=%d sram=%p/%zu mark=%04x r=%d w=%d\n", co.sm, co.seat,
+            fprintf(stderr, "coop sm=%d seat=%d started=%d state=%04x give=%d known0=%d sram=%p/%zu mark=%04x r=%d w=%d keys=%d,%d,%d,%d\n", co.sm, co.seat,
                     t->started, wram[0x998] | wram[0x999] << 8, co.ngive, co.known[0], (void *)co.sram, co.sram_len,
                     co.sram && co.sram_len > 0x2700 ? co.sram[0x26FE] | co.sram[0x26FF] << 8 : 0,
-                    co.sram && co.sram_len > 0x2700 ? co.sram[0x2600] : -1, co.sram && co.sram_len > 0x2700 ? co.sram[0x2602] : -1);
+                    co.sram && co.sram_len > 0x2700 ? co.sram[0x2600] : -1, co.sram && co.sram_len > 0x2700 ? co.sram[0x2602] : -1,
+                    len > 0xF390 ? wram[0xF37C] : -1, len > 0xF390 ? wram[0xF37D] : -1, len > 0xF390 ? wram[0xF37E] : -1, len > 0xF390 ? wram[0xF36F] : -1);
         smz_coop_where(wram, len, co_where);
         if (smz3_z3_alone()) {   /* Link's puppet, in ALttP alone only: SMZ3's ROM has no puppet code, and $7F is SM's while it runs */
             int n = smz_pose_mine(wram, len, pose_mine);
