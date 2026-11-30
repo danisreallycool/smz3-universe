@@ -568,6 +568,37 @@ int z3_rom_shortcut_hooks(uint8_t *rom)
     return 0;
 }
 
+int z3_rom_coop_hooks(uint8_t *rom)
+{
+    /* the frame hook at $00:8056 goes through a new one in the free bank $B8 (PC 0x1C0000) and then on to its old target */
+    enum { SITE = 0x000056, HOOK = 0x1C0000 };
+    static const uint8_t CODE[] = {
+        0x08, 0xE2, 0x30,                         /* PHP : SEP #$30 */
+        0xAF, 0x41, 0x77, 0x7F, 0xF0, 0x46,       /* LDA $7F7741 : BEQ done, the request */
+        0xAF, 0x10, 0x00, 0x7E, 0xC9, 0x07, 0xF0, 0x04, 0xC9, 0x09, 0xD0, 0x3A,   /* the module: 07 dungeon or 09 overworld */
+        0xAF, 0x11, 0x00, 0x7E, 0xD0, 0x34,       /* its submodule 0 */
+        0xAF, 0x5D, 0x00, 0x7E, 0xD0, 0x2E,       /* Link on foot ($5D 0) */
+        0xAF, 0x4D, 0x00, 0x7E, 0xD0, 0x28,       /* not knocked back */
+        0xAF, 0xE4, 0x02, 0x7E, 0xD0, 0x22,       /* not held by a cutscene */
+        0xAF, 0x12, 0x01, 0x7E, 0xD0, 0x1C,       /* the game not paused */
+        0x8B, 0xDA, 0x5A, 0xA9, 0x7E, 0x48, 0xAB, /* PHB : PHX : PHY, data bank $7E */
+        0xA9, 0x00, 0x8F, 0x41, 0x77, 0x7F,       /* the request taken */
+        0x8D, 0xE9, 0x02,                         /* STA $02E9: received from someone, held up */
+        0xAF, 0x40, 0x77, 0x7F, 0xA8,             /* LDY $7F7740, the item */
+        0x22, 0x9D, 0x99, 0x87,                   /* JSL Link_ReceiveItem */
+        0x7A, 0xFA, 0xAB,                         /* PLY : PLX : PLB */
+        0x28,                                     /* done: PLP */
+        0x5C, 0x00, 0x00, 0x00,                   /* JML to the hook this replaces (filled in) */
+    };
+    if (rom[SITE] != 0x22) return -1;
+    for (size_t i = 0; i < sizeof CODE; i++) if (rom[HOOK + i] != 0x00) return -1;
+    wbytes(rom, HOOK, CODE, sizeof CODE);
+    wbytes(rom, HOOK + sizeof CODE - 3, rom + SITE + 1, 3);
+    static const uint8_t TO_HOOK[4] = {0x22, 0x00, 0x80, 0xB8};
+    wbytes(rom, SITE, TO_HOOK, 4);
+    return 0;
+}
+
 /* The web flow never calls it (prepSeed returns a patch; resources/js/rom.js fixes the checksum on save); the
    alttp:randomize console command does, before saving. */
 void z3_rom_update_checksum(uint8_t *rom)

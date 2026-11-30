@@ -2343,6 +2343,8 @@ static void play(int slot, int game_save_only)
     /* a run made before the item shortcuts; Super Metroid alone has no hooks */
     if (run.mode == SMZ_MODE_SMZ3 && !smz_rom_shortcut_hooks(rom)) smz_rom_checksum(rom);
     else if (run.mode == SMZ_MODE_Z3 && !z3_rom_shortcut_hooks(rom)) z3_rom_update_checksum(rom);
+    if (slot + 1 == COOP_SLOT && (run.mode != SMZ_MODE_Z3 || z3_rom_coop_hooks(rom))) { free(rom); note("this co-op run cannot be played"); return; }
+    if (slot + 1 == COOP_SLOT) z3_rom_update_checksum(rom);
     int ok = emu_open(rom, rl, romp) == 0;
     map_game_rom(rom, rl);
     if (slot + 1 == COOP_SLOT) coop_begin(rom, rl);

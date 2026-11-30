@@ -18,5 +18,7 @@ void z3_rom_update_checksum(uint8_t *rom);                         /* Rom::updat
 /* The hook that redraws the Y item the item shortcuts set (core/ui/smz3_shortcuts.h). 0 when added, -1 when the ROM
    already has it or is not an alttpr ROM; the checksum is left to the caller. */
 int z3_rom_shortcut_hooks(uint8_t *rom);
+/* Co-op runs: gives item $7F7740 once $7F7741 is set and Link is free on foot (core/coop/smz3_coop.c); 0 when added. */
+int z3_rom_coop_hooks(uint8_t *rom);
 
 #endif

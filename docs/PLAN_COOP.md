@@ -236,9 +236,12 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
   2. sets the location's flag (the room or overworld bit, as the tracker reads it), so the chest is open and the item
      can't be taken again. The flag of the room the player stands in waits until they leave it (S2 §1).
 - The ROM's receive path:
-  - ALttP alone: the base patch's service mailbox (`$7F5300`, command `SCM_GIVE`, item in `+8`, status `$7F537F`), which
-    calls `Link_ReceiveItem`. It has no gate of its own, so the client writes it only after ten frames in a row at the
-    safe moment (S2 §3) and one item at a time.
+  - ALttP alone: not the base patch's service mailbox (`$7F5300`, `SCM_GIVE`): giving through it ends in the
+    randomizer's fatal error screen, even in Link's house. Co-op runs get their own frame hook instead
+    (`z3_rom_coop_hooks`, bank `$B8`): with `$7F7741` set it calls `Link_ReceiveItem` for the item in `$7F7740` once the
+    module is 07 or 09, its submodule 0, Link on foot and not knocked back, held or paused, the way the NPCs give theirs
+    (`$02E9` = 0, held up). The client sets it only after ten frames in a row at the safe moment (S2 §3), one item at a
+    time. With shared rupees a partner's rupee item is not given: the finder's counter already sends it as a delta.
   - SMZ3: the combo ROM's own multiworld queue (`$A26000`, read and write pointers at `$A26600`/`$A26602`), gated in the
     ROM and with its "received from another player" message, switched on by `config_multiworld` (`$F47000`) in co-op
     seeds only. The Super Metroid side has the same queue.

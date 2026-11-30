@@ -1,7 +1,7 @@
 /* Online co-op, client side (docs/PLAN_COOP.md, phase 1; byte rules in docs/coop/S2_ALTTP_SHARING.md). A Link to the Past
  * alone for now. Each frame the host calls smz_coop_frame with the work RAM; once a second it sends the events
  * smz_coop_events_json writes to /api/coop/poll and hands the answer to smz_coop_take_json.
- * Locations travel as checks: a partner's check gives its item through the base patch's service mailbox (the ROM's own
+ * Locations travel as checks: a partner's check gives its item through z3_rom_coop_hooks (the ROM's own
  * Link_ReceiveItem) and sets the location's flag. Room, overworld and progress bits travel as OR, small keys as counts the
  * server keeps, rupees as deltas when the room shares them. Nothing is written outside the safe moment (S2 §3). */
 #ifndef SMZ3_COOP_H
@@ -27,7 +27,7 @@ typedef struct {
     uint8_t known[SMZ_TRK_MAX_LOCS];         /* in the room's set of checks: ours, or given by a partner */
     uint8_t room[SMZ_COOP_BLOCK];            /* the room's merged OR bits */
     uint8_t base[SMZ_COOP_BLOCK];            /* our shared bits as last read or written */
-    int give[SMZ_COOP_GIVE], ngive;          /* items waiting for the mailbox */
+    int give[SMZ_COOP_GIVE], ngive;          /* items waiting to be given */
     int settle;                              /* frames in a row at the safe moment */
     int key_room[SMZ_COOP_KEYS], key_new[SMZ_COOP_KEYS];   /* the server's counts, and which are not written yet */
     int key_base[SMZ_COOP_KEYS], have_keys;

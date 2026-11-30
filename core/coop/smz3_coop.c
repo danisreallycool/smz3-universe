@@ -8,9 +8,8 @@
 
 /* The ALttP save block in work RAM and the bytes around it (S2 §1, §3) */
 #define SAVE 0xF000
-#define RX_BUF 0x15300     /* $7F5300 service mailbox: command, item at +8 */
-#define RX_STATUS 0x1537F
-#define SCM_GIVE 0x04
+#define GIVE_ITEM 0x17740  /* $7F7740/41: the item and the request z3_rom_coop_hooks gives once Link is free */
+#define GIVE_ASK 0x17741
 #define SETTLE_FRAMES 10
 #define TICK_FRAMES 30
 
@@ -170,12 +169,10 @@ static void apply(SmzCoop *c, uint8_t *w)
         c->rup_base = r;
         c->rup_in = 0;
     }
-    /* one item at a time through the mailbox; the next waits for a new settle */
-    if (c->ngive && w[RX_STATUS] == 0) {
-        w[RX_BUF] = SCM_GIVE;
-        w[RX_BUF + 8] = (uint8_t)c->give[0];
-        w[RX_BUF + 9] = 0;
-        w[RX_STATUS] = 1;
+    /* one item at a time; the next waits for a new settle */
+    if (c->ngive && w[GIVE_ASK] == 0) {
+        w[GIVE_ITEM] = (uint8_t)c->give[0];
+        w[GIVE_ASK] = 1;
         memmove(c->give, c->give + 1, sizeof c->give[0] * (size_t)--c->ngive);
         c->settle = 0;
     }
@@ -235,7 +232,9 @@ static void partner_loc(SmzCoop *c, int j, int seat)
     if (cleared && cleared[j]) return;
     int item = item_for(c, j);
     if (item < 0) return;
-    if (c->ngive < SMZ_COOP_GIVE) c->give[c->ngive++] = item;
+    static const uint8_t RUPEES[] = {0x34, 0x35, 0x36, 0x40, 0x41, 0x46, 0x47, 0x59};   /* the finder's counter sends them */
+    int rupees = c->rupees_shared && memchr(RUPEES, item, sizeof RUPEES);
+    if (!rupees && c->ngive < SMZ_COOP_GIVE) c->give[c->ngive++] = item;
     if (seat < 0) return;   /* from a state: given back after a reconnect, no news */
     snprintf(c->notice, sizeof c->notice, "Player %d found %s", seat + 1, item_name(item));
     c->notice_seq++;
