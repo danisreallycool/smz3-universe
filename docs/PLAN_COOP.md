@@ -186,6 +186,38 @@ Phases 1 and 2 are playable on their own: shared progress, and the partner as a 
 - Cloudflare and WebSockets on plain HTTP: if `ws://` does not pass, the 3DS connects to the VM's direct host.
 - Seed rules: co-op rooms disable things that cannot be shared consistently (save states, rewind, plando).
 
+## Spike results (2026-11-30)
+
+**S1, fast channel.** The relay (`server/ladder/coopws.js`) is live at `/api/coop/ws`; `core/net/smz3_ws.c` is the
+client (POSIX, Winsock, 3DS `soc:u`, and the browser's WebSocket). `smz3 coop-ping` from a Linux PC through
+`ws://api.smz3.com` (Cloudflare, Caddy): about 16 ms round trip, no message lost. `https://` reaches the relay too, so
+`wss://` works from the browser. Still open: the 3DS side (`SMZ3/coop-ping.txt`, results in `SMZ3/coop-ping.log`).
+
+**S2, ALttP sharing** ([coop/S2_ALTTP_SHARING.md](coop/S2_ALTTP_SHARING.md), every byte with its source). What changes
+in the design above:
+- `max` is wrong for progressive and counted items (sword, shield, mail, gloves, magic, heart containers and pieces,
+  bomb and arrow capacity, triforce pieces): the ROM computes the next level from the current one, so two pickups close
+  together would become one. These travel as item events, one per location, deduplicated by the server, and each client
+  gives them through the ROM's own `Link_ReceiveItem` path from a gated hook (progressive levels, keys and Link's
+  graphics come out right; the item animation can be skipped).
+- Room flags for the room the player stands in wait until they leave it: the game writes its live copy over the save
+  word on exit, and a chest the partner opened still gives its item if it is drawn closed.
+- Small keys: the per-dungeon counters `$7EF37C`+i are shared from a server count built from key sources and opened doors;
+  `$7EF36F` is only the live copy of the current dungeon.
+- More bytes to share: `$7EF379` (boots dash, flippers), `$7EF410`-`$7EF411` (NPC items), the overworld range up to
+  `$7EF33F`, and the others listed in the document. Per player: bow, boomerang, mushroom/powder and shovel/flute
+  selections (ownership travels in `$7EF38C`/`$7EF38E`), and the floodgate and swamp water bits.
+- Safe moment: the combo ROM's own multiworld test (`$10` 07/09, `$11` 0, `$02E4` 0, `$03EF` 0, `$5D` in 00/04/11/17,
+  ten normal frames in a row).
+
+**S3, puppet B** ([coop/S3_PUPPET_B.md](coop/S3_PUPPET_B.md)). Workable for one partner: the message carries Link's
+body frame (`$0100`) and pose index, and the hook draws them with the game's own tables, so every body pose comes out;
+same hook points in both bases, data in `$7F7700` (written only while ALttP runs in SMZ3). Limits: one free tile area
+(the follower's), so one puppet, hidden while a follower walks with you; no free sprite palette, so the puppet has the
+local player's colours (a per-partner colour only in rooms where an enemy palette is unused, or a small marker).
+Decision: puppet B for the nearest partner, overlay A for the others. Next: a prototype drawing a standing Link at a
+position written into `$7F7710` (needs an emulator run).
+
 ## Decisions (owner, 2026-11-30)
 
 1. Fast channel: plain `ws://` on PC, Android and 3DS (one code path, cheap on the 3DS; the puppet messages carry no
