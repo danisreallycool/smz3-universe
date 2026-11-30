@@ -2,6 +2,7 @@
    (alttp_php_randomizer, sporchia, MIT): every world state and logic, no enemizer, timer or multiworld.
    Texts and credits: World::$texts/$credits (z3_texts_randomize) plus what the special locations' writeItem sets,
    written by Rom::writeCredits/writeText (z3_text.c). */
+#include "z3_puppet_data.h"
 #include <string.h>
 #include "z3_rom.h"
 #include "z3_romdata_gen.h"
@@ -570,7 +571,8 @@ int z3_rom_shortcut_hooks(uint8_t *rom)
 
 int z3_rom_coop_hooks(uint8_t *rom)
 {
-    /* the frame hook at $00:8056 goes through a new one in the free bank $B8 (PC 0x1C0000) and then on to its old target */
+    /* the frame hook at $00:8056 goes through a new one in the free bank $B8 (PC 0x1C0000), then the partner's puppet
+     * (tools/coop/puppet.asm, z3_puppet_data.c: $B8:8100 and an NMI hook at $00:8B62), then its old target */
     enum { SITE = 0x000056, HOOK = 0x1C0000 };
     static const uint8_t CODE[] = {
         0x08, 0xE2, 0x30,                         /* PHP : SEP #$30 */
@@ -588,12 +590,19 @@ int z3_rom_coop_hooks(uint8_t *rom)
         0x22, 0x9D, 0x99, 0x87,                   /* JSL Link_ReceiveItem */
         0x7A, 0xFA, 0xAB,                         /* PLY : PLX : PLB */
         0x28,                                     /* done: PLP */
-        0x5C, 0x00, 0x00, 0x00,                   /* JML to the hook this replaces (filled in) */
+        0x5C, 0x00, 0x81, 0xB8,                   /* JML PuppetFrame ($B8:8100) */
     };
+    static const uint8_t NMI_ORIG[5] = {0xA9, 0x01, 0x8D, 0x0B, 0x42};   /* $00:8B62 LDA #$01 : STA $420B */
     if (rom[SITE] != 0x22) return -1;
     for (size_t i = 0; i < sizeof CODE; i++) if (rom[HOOK + i] != 0x00) return -1;
+    for (unsigned r = 0; r < z3_puppet_run_count; r++) {
+        const Z3PuppetRun *p = &z3_puppet_runs[r];
+        if (p->at == 0x0B62 ? memcmp(rom + p->at, NMI_ORIG, 5) != 0 : p->at < HOOK) return -1;
+        for (uint32_t i = 0; p->at != 0x0B62 && i < p->len; i++) if (rom[p->at + i] != 0x00) return -1;
+    }
     wbytes(rom, HOOK, CODE, sizeof CODE);
-    wbytes(rom, HOOK + sizeof CODE - 3, rom + SITE + 1, 3);
+    for (unsigned r = 0; r < z3_puppet_run_count; r++) wbytes(rom, z3_puppet_runs[r].at, z3_puppet_runs[r].bytes, z3_puppet_runs[r].len);
+    wbytes(rom, z3_puppet_frame + 1, rom + SITE + 1, 3);   /* the puppet calls the hook this one replaces */
     static const uint8_t TO_HOOK[4] = {0x22, 0x00, 0x80, 0xB8};
     wbytes(rom, SITE, TO_HOOK, 4);
     return 0;

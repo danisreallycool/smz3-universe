@@ -2347,7 +2347,7 @@ static void play(int slot, int game_save_only)
     if (slot + 1 == COOP_SLOT) z3_rom_update_checksum(rom);
     int ok = emu_open(rom, rl, romp) == 0;
     map_game_rom(rom, rl);
-    if (slot + 1 == COOP_SLOT) coop_begin(rom, rl);
+    if (slot + 1 == COOP_SLOT) coop_begin(rom, rl, ui.race.room.code);
     free(rom);
     if (!ok) { note("the emulator could not load the ROM"); return; }
     smz3_set_mode(run.mode | smz3_mode_flags(run.settings));   /* the tracker reads the memory of this run's game */

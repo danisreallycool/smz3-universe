@@ -117,12 +117,33 @@ static SmzCoop co;
 static uint8_t *co_rom;
 static int co_where[5], co_shown;
 
+/* The fast channel (/api/coop/ws): this player's pose 20 times a second, and each partner's latest, for the puppet
+ * (tools/coop/puppet.asm). A message: x, y (words), layer, body frame (word), indoors, room or area (word), dark world,
+ * shown; the relay puts the sender's seat in front. */
+enum { POSE_LEN = 12, POSE_MS = 50, POSE_STALE_MS = 1000 };
+static char fast_room[8];
+static int fast_on;                                   /* a run is on: the channel thread keeps connected */
+static uint8_t pose_mine[POSE_LEN], pose_of[4][POSE_LEN];
+static uint32_t pose_at[4];
+#ifndef __EMSCRIPTEN__
+static SDL_Thread *fast_thread;
+#endif
+
 static void lock(void) { if (!cmu) cmu = SDL_CreateMutex(); SDL_LockMutex(cmu); }
 static void unlock(void) { SDL_UnlockMutex(cmu); }
 
-void coop_begin(const uint8_t *rom, size_t len)
+static int fast_loop(void *arg);
+static void fast_step(void);
+
+void coop_begin(const uint8_t *rom, size_t len, const char *room)
 {
     lock();
+    snprintf(fast_room, sizeof fast_room, "%s", room ? room : "");
+    memset(pose_at, 0, sizeof pose_at);
+    fast_on = 1;
+#ifndef __EMSCRIPTEN__
+    if (!fast_thread) fast_thread = SDL_CreateThread(fast_loop, "coop-fast", NULL);
+#endif
     free(co_rom);
     co_rom = malloc(len);
     if (co_rom) memcpy(co_rom, rom, len);
@@ -137,6 +158,7 @@ void coop_end(void)
 {
     lock();
     co.on = 0;
+    fast_on = 0;
     free(co_rom);
     co_rom = NULL;
     co.rom = NULL;
@@ -145,11 +167,82 @@ void coop_end(void)
 
 int coop_on(void) { lock(); int on = co.on; unlock(); return on; }
 
+static int rd16(const uint8_t *w, int a) { return w[a] | w[a + 1] << 8; }
+static void wr16(uint8_t *w, int a, int v) { w[a] = (uint8_t)v; w[a + 1] = (uint8_t)(v >> 8); }
+
+/* This player's pose into pose_mine, and the partner sharing the room or area (the first one) into the puppet's block */
+static void poses(uint8_t *w, size_t len)
+{
+    if (len < 0x18000) return;
+    int module = w[0x10], shown = (module == 0x07 || module == 0x09 || module == 0x0B) && w[0x11] == 0;
+    int indoors = w[0x1B] != 0, where = indoors ? rd16(w, 0xA0) : w[0x8A], dark = (w[0xF3CA] & 0x40) != 0;
+    uint8_t *m = pose_mine;
+    wr16(m, 0, rd16(w, 0x22)); wr16(m, 2, rd16(w, 0x20)); m[4] = w[0xEE];
+    wr16(m, 5, rd16(w, 0x100) >> 1); m[7] = (uint8_t)indoors; wr16(m, 8, where); m[10] = (uint8_t)dark; m[11] = (uint8_t)shown;
+    uint32_t now = smz3_ws_ms();
+    int pick = -1;
+    for (int s = 0; s < 4 && pick < 0; s++) {
+        const uint8_t *p = pose_of[s];
+        if (s == co.seat || !pose_at[s] || now - pose_at[s] > POSE_STALE_MS || !p[11] || !shown) continue;
+        if (p[7] == indoors && rd16(p, 8) == where && (indoors || p[10] == dark)) pick = s;
+    }
+    if (pick < 0) { w[0x17700] = 0; return; }
+    const uint8_t *p = pose_of[pick];
+    wr16(w, 0x17710, rd16(p, 0)); wr16(w, 0x17712, rd16(p, 2)); w[0x17714] = p[4];
+    wr16(w, 0x17716, rd16(p, 5)); w[0x17718] = (uint8_t)pick; w[0x17700] = 0x07;
+}
+
 void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
 {
     lock();
-    if (co.on && wram) { smz_coop_frame(&co, wram, len, t); smz_coop_where(wram, len, co_where); }
+    if (co.on && wram) { smz_coop_frame(&co, wram, len, t); smz_coop_where(wram, len, co_where); poses(wram, len); }
     unlock();
+#ifdef __EMSCRIPTEN__
+    fast_step();   /* the browser's socket never blocks: one step a frame */
+#endif
+}
+
+/* The channel: connects once the seat is known, sends this player's pose every POSE_MS and files the partners' */
+static void fast_step(void)
+{
+    static smz3_ws *ws;
+    static uint32_t sent, retry;
+    static char want[16];   /* room/seat the connection is for */
+    {
+        lock();
+        int on = fast_on && co.on && co.seat >= 0 && fast_room[0];
+        char key[16];
+        snprintf(key, sizeof key, "%s/%d", fast_room, co.seat);
+        uint8_t mine[POSE_LEN];
+        memcpy(mine, pose_mine, POSE_LEN);
+        unlock();
+        uint32_t now = smz3_ws_ms();
+        if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
+        if (!ws && on && now - retry > 3000) {
+            retry = now;
+            char host[128], path[96], err[96];
+            int port;
+            server_host(online_server(), host, sizeof host, &port);
+            snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%s", fast_room, strchr(key, '/') + 1);
+            ws = smz3_ws_open(host, port, path, 5000, err, sizeof err);
+            snprintf(want, sizeof want, "%s", key);
+        }
+        if (ws) {
+            uint8_t in[SMZ3_WS_MAX];
+            int n;
+            while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0)
+                if (n == POSE_LEN + 1 && in[0] < 4) { lock(); memcpy(pose_of[in[0]], in + 1, POSE_LEN); pose_at[in[0]] = now ? now : 1; unlock(); }
+            if (n < 0 || (now - sent >= POSE_MS && smz3_ws_send(ws, mine, POSE_LEN) < 0)) { smz3_ws_close(ws); ws = NULL; }
+            else if (now - sent >= POSE_MS) sent = now;
+        }
+    }
+}
+
+static int fast_loop(void *arg)
+{
+    (void)arg;
+    for (;;) { fast_step(); SDL_Delay(10); }
+    return 0;
 }
 
 void coop_poll_fields(char *out, size_t cap, int *count)
