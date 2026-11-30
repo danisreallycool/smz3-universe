@@ -45,7 +45,7 @@ Rules used in the table:
 | $7EF000-$7EF24F | One word per room ($128 rooms). High byte `dddd b k u t`: doors, boss/HC, key, 2nd key, chest4/floor. Low byte `s e h c qqqq`: chests 3-0, quadrants (Z sram.asm:14-45) | OR on mask `$FFF0`; quadrants `$000F` per | Only the water bits below. **But** `Dung_SaveDataForCurrentRoom` *assigns* the current room's word from the live copies on every room exit or stairs (V dungeon.c:8059-8064, called at 2059/2099/2142/7972/8056) | The live copies are `$0400` (doors, &F000), `$0402-$0403` (=(save&$FF0)<<4) and `$0408` (quadrants), loaded at V dungeon.c:3724-3728. **Fix:** never write the word of the room you are in (`$1B!=0 && $A0==room`); hold it until `$A0` changes. Writing `$0402` would not redraw anything. In ALttP alone the partner's chests and doors in your current room open in front of you (§6); in SMZ3 they keep their old look until you leave. Re-opening it is deduped by cnt |
 | room `$10B` lo bit 7, `$28` hi bit 0, `$37` lo bit 7, `$35` lo bit 7 | Dam and Swamp water state | per (masked out of the OR) | **Yes**: FloodGateReset clears them (Z floodgatesoftlock.asm:9-24). Vanilla does the same at V overworld.c:893-897 and messaging.c:1001-1005 | With OR the water would come back drained after a reset (softlock fix bypassed) |
 | $7EF250-$7EF27F | unused room slots (Z sram.asm:17) | never | n/a | n/a |
-| $7EF280-$7EF33F | OW event byte per area **incl. special areas $80-$BF** (pedestal `$7EF300`, V variables.h:1062, overworld.c:444). Bits `- i o - - - b -` (Z sram.asm:55-69) | OR | Only water: `$7EF2BB` bit 5, `$7EF2FB` bit 5 (Z floodgatesoftlock.asm:9-10) → per | The current area's sprites and overlays are already loaded. **Accepted quirk:** a free-standing item the partner took is still visible and can be taken again (deduped by cnt); an opened entrance overlay appears on the next load |
+| $7EF280-$7EF33F | OW event byte per area **incl. special areas $80-$BF** (pedestal `$7EF300`, V variables.h:1062, overworld.c:444). Bits `- i o - - - b -` (Z sram.asm:55-69) | OR | Only water: `$7EF2BB` bit 5, `$7EF2FB` bit 5 (Z floodgatesoftlock.asm:9-10) → per | The current area's sprites and overlays are already loaded. In ALttP alone the partner's item sprite goes away and an event overlay or bombed entrance is drawn at once (§6); in SMZ3 a free-standing item the partner took stays visible (deduped by cnt) and overlays appear on the next load |
 
 ### Equipment
 
@@ -239,7 +239,7 @@ Notes:
 7. **Safe moment.** Confirmed, but it needs `$02E4`, `$03EF`, the `$5D` whitelist and a 10-frame settle (C z3/multiworld.asm:118-152). Also, in the combo, it must check which game is running (SM → write the SRAM image).
 8. **Rupees row.** Correct. Add: `$7EF362` (the shown count) is never written.
 
-## 6. Chests and doors opened live (ALttP alone)
+## 6. Chests, doors, items and events opened live (ALttP alone)
 
 The current room's word still waits (§1), but its chests and doors no longer have to. `tools/coop/live_open.asm`
 (assembled with the puppet into `core/z3gen/z3_puppet_data.c`, called by `PuppetFrame` after the game's frame) does what
@@ -256,19 +256,52 @@ the game's own routines do, one change a frame, only at module `$07` submodule 0
   (`$1C`-`$2E` but `$2C`), still closed (attribute `$F0`+slot at its tilemap address / 2 + 65): `$068E` = that
   position and `JSL $81D467` (OpenCrackedDoor: `Dungeon_OpeningLockedDoor_Combined(skip_anim)`), which draws it open,
   sets `$0400`/`$068C` and the attributes; then the room's word. No key is spent: the shared count already has it.
-  Only when `$18` is 0 (the overlay upload is free this frame). Not live: the big blast walls (`$30`), curtains (`$32`),
-  shutters and the other room events (save bits 10-11); they show when the player comes back.
+  Only when `$18` is 0 (the overlay upload is free this frame).
+- A curtain (`$32`, still closed by the same attribute test): `X` = its attribute position, `$0C` = 0 and
+  `JSL $81D18A`, the sword slash's own path past its sword test (bits in `$0400`/`$068C`, the cut tiles, attributes and
+  the overlay upload; it ends in RTL).
+- A big blast wall (`$30`): blown up by the room's own tag routine, as its switch would (`Dung_TagRoutine_BlastWallStuff`
+  past the switch test, `$01:C68A`, `$0E` = the tag, ends in RTS), when the room's tag 20 (floor switch) or 28 (pull
+  switch) is still set, which means it has not gone off here, and `$0454` is 0 (no wall blowing up). The explosion
+  plays and Link waits through it, as with the switch; the game sets the door's bit and the quadrant flags at the end.
+- A door bit the ROM has no way to open (a closed door of another kind: shutters and the like, which the room's own
+  trigger drives on each visit) goes to `$7F7788` (ORed; not when the door shows open from the other side). The host
+  reads and clears it, and shows the notice below.
 - A door opened from the other side: when a neighbour's word gets door bits the ROM runs the room load's check again
   (`Dungeon_CheckAdjacentRoomsForOpenDoors`, `$01:B759`, for the four neighbours, with `$19A0` holding the room's
   door list from the room data as during the load), keeps and puts back everything it writes (`$068C`, `$0468`,
   `$B7`-`$B9`, `$1100`-`$112F`, `$19A0`-`$19BF`), and opens the doors it would have opened. The bank `$01` routines end
   in RTS: they are called with the return pushed to the RTL at `$81:D50D`.
-- The give: a partner's item from a chest of the room the player stands in no longer waits. The host writes `$7F7742`
-  (the chest's `$0402` bit) and `$7F7744` (the room) with the request; the give hook gives nothing if `$0402` already has
-  the bit (the player opened it first, in an earlier frame), else gives and puts the bit in `$7F7746`, which `LiveOpen`
-  opens in the same frame, under the held-up item. The host leaves that chest out of `$7F7782` until the give is taken.
-  Other locations of the room (a heart container on the floor) still wait for the player to leave.
+- The give: a partner's item from a location of the room the player stands in no longer waits. The host writes
+  `$7F7742` (the location's `$0402` bit) and `$7F7744` (the room) with the request; `GiveMark` (called by the give hook
+  before the game's frame) gives nothing if `$0402` already has the bit (the player took it first, in an earlier frame).
+  Else, for a chest (an index under `$0498`), it gives and puts the bit in `$7F7746`, which `LiveOpen` opens in the same
+  frame, under the held-up item; the host leaves that chest out of `$7F7782` until the give is taken. For any other
+  location of the room (`$0402` bits `$2000`/`$4000`: heart pieces and items standing on the floor, an item under a
+  torch, an NPC's gift) it sets the bit in `$0402` and the save, and takes away a sprite of it lying there, as its pickup
+  does (`$0DD0` = 0): an `EB` heart piece or `EA` heart container (bit `$2000` if its x high byte `$0D30` is odd, else
+  `$4000`, as `HeartUpgrade_SetObtainedFlag`), or a `3B` item under a torch indoors (`$4000` for the room's first,
+  `$2000` for its second, `kDashItemMask[$0CBA]`). A later spawn sees the bit and does not appear. A boss's heart
+  container (`$8000`) goes this way only while it lies there (`EA` with `$0D90` set): that bit before it would end the
+  fight (it starts the prize), so until then it waits for the player to leave, as before.
+- An overworld area's item (`$7EF280`+area bit 6: Spectacle Rock, the floating island, Zora's ledge, the lake island,
+  the desert ledge, the maze race, the digging game) goes the same way: `$7F7744` = `$8000`+area, `$7F7742` the bit.
+  `GiveMark` gives nothing if the area byte has it, else sets it and, when the player stands in that area, takes away
+  any `EB`/`EA` sprite there (one item per area). The item `$FF` gives nothing and only marks: the host sends it for a
+  location whose item is rupees the finder's counter already shares, so its sprite goes too.
 - Overworld (module `$09`, submodule 0): a bombed entrance (`$7EF280`+area bit 1) whose map16 tiles are not there yet
   is drawn as the area load does (`$0DB4`/`$0DB5` at `kSecondaryOverlayPerOw[area]`, `$02:EB29`; tiles from `$0F:8000`
-  as `Overworld_AlterTileHardcore`). The overlay events (bit 5: the castle gate, Turtle Rock, Misery Mire and the
-  pyramid hole, the weathervane, the dam) still show only on the next area load.
+  as `Overworld_AlterTileHardcore`).
+- An area event (`$7EF280`+area bit 5: the castle gate and Agahnim's barrier, Turtle Rock, Misery Mire, the pyramid
+  hole, the weathervane and the like) is drawn at once, in three steps with the host (`$7F778A`, the area in
+  `$7F778B`): when the host writes the partner's bit 5 for the area the player stands in, it keeps a copy of the map16
+  tilemap (`$7E2000`, 8 KB) and writes 1; the ROM runs the area load's `Overworld_LoadEventOverlay` (`JSL $87FAE2`,
+  X = area) and writes 2; the host lists the cells that changed and are on screen or within 32 pixels of it at
+  `$7F7800` (byte positions, count `$7F778C`) and writes 3; the ROM draws them a few a frame (`$7F778E` the next) with
+  the bombed entrance's routine and writes 0. The cells off screen are already in the tilemap and come in as the
+  screen scrolls (the VRAM tilemap wraps at 512 pixels, so drawing them would overwrite what is shown). Collision
+  follows the map16 tilemap. The dam's bit 5 is not shared at all (§1).
+- A notice where nothing can be drawn: while the player stands in a room, the partner's bits for it that no live path
+  shows (the room's events: save bits 4-11 past its chests that are no location's own, such as water, moving walls,
+  torches or a bombed floor; and the door bits from `$7F7788`) show "Opened by a partner: re-enter if you don't see
+  it" through `notice`/`notice_seq` (PC, 3DS and Android), once per bit while the player stays in that room.

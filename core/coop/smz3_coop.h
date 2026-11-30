@@ -48,6 +48,8 @@ typedef struct {
     int where[4][5], where_on[4];            /* each seat's smz_coop_where from the poll, and whether it is in and not away */
     char notice[96];                         /* the latest "Name found ..." line; notice_seq goes up with each */
     int notice_seq;
+    int noticed_where, noticed_bits;         /* the room a "partner opened something here" line was for, and its bits */
+    uint8_t ow_snap[0x2000];                 /* the map16 tilemap before an area event's overlay was drawn live */
 } SmzCoop;
 
 void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);

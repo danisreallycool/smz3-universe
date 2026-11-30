@@ -12,12 +12,20 @@
 #define SAVE 0xF000
 #define GIVE_ITEM 0x17740  /* $7F7740/41: the item and the request z3_rom_coop_hooks gives once Link is free */
 #define GIVE_ASK 0x17741
-#define GIVE_CHEST 0x17742 /* $7F7742/44: the item's chest when it is in the room the player stands in ($0402 bit), its room */
-#define GIVE_ROOM 0x17744
+#define GIVE_BIT 0x17742   /* $7F7742/44: the location's bit and where, when the ROM marks it taken as it gives (GiveMark): */
+#define GIVE_ROOM 0x17744  /* a $0402 bit of the room the player stands in, or an overworld area's bit ($8000 + area) */
 #define LIVE_ROOM 0x17780  /* $7F7780-86: that room's shared chests and doors, opened in front of the player (live_open.asm) */
 #define LIVE_CHESTS 0x17782
 #define LIVE_DOORS 0x17784
 #define LIVE_NEXT 0x17786  /* 1: a neighbour's doors changed */
+#define LIVE_UNDONE 0x17788 /* door bits of this room the ROM has no way to open */
+#define OW_STEP 0x1778A    /* an area event drawn live: 1 overlay asked, 2 done, 3 cells listed (live_open.asm) */
+#define OW_AREA 0x1778B
+#define OW_COUNT 0x1778C
+#define OW_NEXT 0x1778E
+#define OW_CELLS 0x17800   /* up to OW_MAX words: byte positions in the map16 tilemap */
+#define OW_MAX 0x200
+#define MAP16 0x2000       /* the map16 tilemap ($7E2000), 64 x 64 cells */
 #define SETTLE_FRAMES 10
 #define TICK_FRAMES 30
 
@@ -60,6 +68,7 @@ void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom,
     c->rupees_shared = rupees_shared;
     c->rom = rom;
     c->rom_len = rom_len;
+    c->noticed_where = -1;
 }
 
 void smz_coop_set_sram(SmzCoop *c, uint8_t *sram, size_t len) { c->sram = sram; c->sram_len = len; }   /* hosts may call it every frame */
@@ -170,6 +179,24 @@ static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
 static int get16(const uint8_t *w, int at) { return w[at] | w[at + 1] << 8; }
 static void put16(uint8_t *w, int at, int v) { w[at] = (uint8_t)v; w[at + 1] = (uint8_t)(v >> 8); }
 
+/* A line for the player when a partner's change cannot be drawn where the player stands; once per change there */
+static void notice_here(SmzCoop *c, int where, int bits)
+{
+    if (where != c->noticed_where) { c->noticed_where = where; c->noticed_bits = 0; }
+    bits &= ~c->noticed_bits;
+    if (!bits) return;
+    c->noticed_bits |= bits;
+    snprintf(c->notice, sizeof c->notice, "Opened by a partner: re-enter if you don't see it");
+    c->notice_seq++;
+}
+
+/* A boss's heart container lying in the room (sprite EA, sprite_A set): until then that bit would end the fight */
+static int boss_heart_lying(const uint8_t *w)
+{
+    for (int k = 0; k < 16; k++) if (w[0x0DD0 + k] && w[0x0E20 + k] == 0xEA && w[0x0D90 + k]) return 1;
+    return 0;
+}
+
 /* The others' progress into RAM, at the safe moment only */
 static void apply(SmzCoop *c, uint8_t *w)
 {
@@ -180,6 +207,11 @@ static void apply(SmzCoop *c, uint8_t *w)
         if (!want || (o < 0x250 && o / 2 == here)) continue;
         w[SAVE + o] |= (uint8_t)want;
         c->base[o] |= (uint8_t)want;
+        if (!c->smz3 && o - 0x280 == w[0x8A] && w[0x10] == 0x09 && w[0x8A] < 0x80 && (want & 0x20) && !w[OW_STEP]) {
+            memcpy(c->ow_snap, w + MAP16, sizeof c->ow_snap);   /* the area's event: its overlay drawn live (ow_cells) */
+            w[OW_AREA] = w[0x8A];
+            w[OW_STEP] = 1;
+        }
         int d = o / 2 - here;   /* a neighbour's door may open one of this room's from the other side */
         if (live && o < 0x250 && (o & 1) && (want & 0xF0) && (d == 1 || d == -1 || d == 16 || d == -16)) w[LIVE_NEXT] = 1;
     }
@@ -205,17 +237,19 @@ static void apply(SmzCoop *c, uint8_t *w)
     }
     /* one item at a time; the next waits for a new settle. A location whose flag the save already has (back in the room
      * after a restart, or opened here while it waited) gives nothing. SMZ3 gives through the combo's queue instead.
-     * A chest of the room the player stands in gives now: the ROM gives the item only if the player has not opened that
-     * chest, and opens it in the same frame. Any other location of this room (a heart container on the floor) waits for
-     * the player to leave, or they could take it again. */
+     * A location of the room the player stands in gives now: the ROM gives the item only if the player has not taken it,
+     * and marks it taken in the same frame (GiveMark: the chest opens, an item lying there goes away). A boss's heart
+     * container waits until it lies there (its bit before that would end the fight), else for the player to leave. An
+     * overworld area's item goes the same way: its sprite goes if the player stands in that area. */
     int bit, o = c->ngive ? smz_coop_z3_loc_flag(c->give_loc[0], &bit) : -1;
-    int in_room = o >= 0 && o < 0x250 && o / 2 == here, chest = in_room ? bit << (o & 1 ? 12 : 4) : 0;
-    if (chest & ~0x3F00) chest = 0;
-    if (!c->smz3 && c->ngive && w[GIVE_ASK] == 0 && (!in_room || (live && chest))) {
-        int has = (o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit)) || (get16(w, 0x402) & chest);
+    int in_room = o >= 0 && o < 0x250 && o / 2 == here, m = in_room ? bit << (o & 1 ? 12 : 4) : 0;
+    int mark = in_room && live && ((m & 0x7F00) || (m == 0x8000 && boss_heart_lying(w)));
+    int area = o >= 0x280 && o < 0x280 + 0x82 ? o - 0x280 : -1;
+    if (!c->smz3 && c->ngive && w[GIVE_ASK] == 0 && (!in_room || mark)) {
+        int has = (o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit)) || (mark && (get16(w, 0x402) & m));
         if (!has) {
-            put16(w, GIVE_CHEST, chest);
-            put16(w, GIVE_ROOM, here);
+            put16(w, GIVE_BIT, mark ? m : area >= 0 ? bit : 0);
+            put16(w, GIVE_ROOM, mark ? here : area >= 0 ? 0x8000 | area : 0);
             w[GIVE_ITEM] = (uint8_t)c->give[0];
             w[GIVE_ASK] = 1;
         }
@@ -228,11 +262,35 @@ static void apply(SmzCoop *c, uint8_t *w)
     }
     if (live) {   /* the chest of an item not given yet stays shut until the ROM gives it */
         int word = (c->room[here * 2] & or_mask(here * 2)) | (c->room[here * 2 + 1] & or_mask(here * 2 + 1)) << 8;
-        int hold = w[GIVE_ASK] && get16(w, GIVE_ROOM) == here ? get16(w, GIVE_CHEST) : 0;
+        int hold = w[GIVE_ASK] && get16(w, GIVE_ROOM) == here ? get16(w, GIVE_BIT) : 0;
         put16(w, LIVE_ROOM, here);
         put16(w, LIVE_CHESTS, (word & 0x3F0) << 4 & ~hold);
         put16(w, LIVE_DOORS, word & 0xF000);
+        /* what the ROM does not draw: the room's events (save bits 4-11 past its chests that are no location's: water,
+         * moving walls, torches, a bombed floor) and the doors it has no way to open (shutters and the like) */
+        int chests = ((1 << (w[0x498] / 2)) - 1) << 4, locs = loc_bits(here * 2) | loc_bits(here * 2 + 1) << 8;
+        int events = word & 0x0FF0 & ~(get16(w, 0x402) >> 4) & ~chests & ~locs;
+        int doors = get16(w, LIVE_UNDONE) & word & ~get16(w, 0x400);
+        put16(w, LIVE_UNDONE, 0);
+        if (events | doors) notice_here(c, here, events | doors);
     }
+}
+
+/* An area event's overlay, step 2: the map16 cells it changed, those on screen (or near) for the ROM to draw; the rest
+ * come in from the tilemap as the screen scrolls to them */
+static void ow_cells(SmzCoop *c, uint8_t *w)
+{
+    if (w[OW_STEP] != 2) return;
+    if (w[0x10] != 0x09 || w[0x8A] != w[OW_AREA]) { w[OW_STEP] = 0; return; }
+    int a = w[0x8A] & 0x3F, ox = (a & 7) << 9, oy = (a >> 3) << 9, cx = get16(w, 0xE2), cy = get16(w, 0xE8), n = 0;
+    for (int i = 0; i < (int)sizeof c->ow_snap && n < OW_MAX; i += 2) {
+        if (w[MAP16 + i] == c->ow_snap[i] && w[MAP16 + i + 1] == c->ow_snap[i + 1]) continue;
+        int x = ox + (i / 2 & 63) * 16, y = oy + (i / 128) * 16;
+        if (x + 16 > cx - 32 && x < cx + 288 && y + 16 > cy - 32 && y < cy + 256) put16(w, OW_CELLS + 2 * n++, i);
+    }
+    put16(w, OW_COUNT, n);
+    put16(w, OW_NEXT, 0);
+    w[OW_STEP] = 3;
 }
 
 static void mode_of_run(SmzCoop *c)
@@ -275,6 +333,7 @@ void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker
     if (wram_len < 0x18000) return;
     int playing = wram[0x10] == 0x07 || wram[0x10] == 0x09;
     c->cleared = t->cleared;
+    ow_cells(c, wram);
     if (playing && ++c->frame % TICK_FRAMES == 0) scan(c, wram, t);
     c->settle = safe_now(wram) ? c->settle + 1 : 0;
     if (c->settle >= SETTLE_FRAMES) apply(c, wram);
@@ -323,8 +382,10 @@ static void partner_loc(SmzCoop *c, int j, int seat)
     int bit, o = c->sm ? -1 : smz_coop_z3_loc_flag(j, &bit), flag = o >= 0 && o < SMZ_COOP_BLOCK;
     int item = cleared && cleared[j] ? -1 : c->smz3 ? smz_coop_smz3_item(c, j) : c->sm ? smz_coop_sm_item(c, j) : item_for(c, j);
     static const uint8_t RUPEES[] = {0x34, 0x35, 0x36, 0x40, 0x41, 0x46, 0x47, 0x59};   /* the finder's counter sends them */
-    int give = item >= 0 && !(!c->sm && c->rupees_shared && memchr(RUPEES, item, sizeof RUPEES)) && c->ngive < SMZ_COOP_GIVE;
-    if (give) { c->give_loc[c->ngive] = j; c->give_seat[c->ngive] = seat; c->give[c->ngive++] = item; }   /* its flag goes with the item */
+    int rupees = item >= 0 && !c->sm && c->rupees_shared && memchr(RUPEES, item, sizeof RUPEES);
+    int give = item >= 0 && !rupees && c->ngive < SMZ_COOP_GIVE;
+    int mark = rupees && flag && !c->smz3 && c->ngive < SMZ_COOP_GIVE;   /* no item (FF), but its sprite goes */
+    if (give || mark) { c->give_loc[c->ngive] = j; c->give_seat[c->ngive] = seat; c->give[c->ngive++] = give ? item : 0xFF; }   /* its flag goes with the item */
     else if (flag) c->room[o] |= (uint8_t)bit;
     else if (c->smz3 && (o = smz_coop_sm_loc_flag(j, &bit)) >= 0) c->sm_locs[o - 0xB0] |= (uint8_t)bit;
     if (item < 0) return;
