@@ -1,5 +1,5 @@
 // Online co-op (docs/PLAN_COOP.md, phase 1): up to 4 players on one seed sharing their progress. Rooms live in Redis.
-//   POST /api/coop/create {install, player, country, version, game}            -> {token, id, code}
+//   POST /api/coop/create {install, player, country, version, game}            -> {token, id, code}; game z3, sm or smz3 (none: smz3)
 //   POST /api/coop/join   {install, player, country, version, code, game}      -> {token, id, code}
 //   POST /api/coop/start  {token, rupees?, ammo?}   creator: makes the seed; rupees 'shared' (default) or 'own',
 //                                                   ammo (bombs, arrows) 'own' (default) or 'shared'
@@ -25,7 +25,7 @@ const EVENTS_PER_POLL = 64;
 const LOCS = 1024, BLOCK = 0x500, SM_BLOCK = 0x150, KEY_DUNGEONS = 15;
 const AWAY_MS = 15 * 1000;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const GAMES = { z3: true, sm: true };   // SMZ3 comes in phase 5
+const GAMES = { z3: true, sm: true, smz3: true };
 
 module.exports = function coop(ctx) {
   const { hmac, send, readJson, onlyKeys, limited, clean } = ctx;
@@ -123,7 +123,7 @@ module.exports = function coop(ctx) {
   const fail = (res, code, error, more) => send(res, code, Object.assign({ error }, more));
   const okVersion = v => !VERSION || v === VERSION;
   const validInstall = i => /^[0-9a-f-]{16,40}$/.test(String(i)) && !/^[0-]+$/.test(String(i));
-  const gameOf = v => GAMES[v] ? v : null;
+  const gameOf = v => v === undefined ? 'smz3' : GAMES[v] ? v : null;   // SMZ3 clients send no game, as in races
 
   function onRoom(res, token, fn) {
     const t = readToken(token);

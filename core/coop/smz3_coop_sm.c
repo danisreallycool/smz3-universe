@@ -24,6 +24,9 @@ int smz_coop_sm_or_mask(int o)
     if (o >= 0x68 && o <= 0x6C) return 0x07;    /* bosses, mini-bosses, torizos of Crateria to Maridia */
     if (o >= 0xF0 && o < 0x130) return 0xFF;    /* doors */
     if (o >= 0x148 && o < 0x150) return 0xFF;   /* map stations */
+    if (smz3_sm_alone()) return 0;
+    if (o == 0x70 || o == 0x71 || o == 0x74 || o == 0x75) return 0xFF;   /* SMZ3: keycards, map markers */
+    if (o == 0x72) return 0x0F;                 /* SMZ3: boss tokens */
     return 0;
 }
 
@@ -66,8 +69,7 @@ const char *smz_coop_sm_item_name(int item)
 
 int smz_coop_sm_safe(const uint8_t *w) { return rd16(w, 0x0998) == 8; }
 
-/* Location id's item PLM is alive in this room: touching it would give the item again (S4 §0.5) */
-static int plm_live(const uint8_t *w, int id)
+int smz_coop_sm_plm_live(const uint8_t *w, int id)
 {
     for (int i = 0; i < PLM_SLOTS; i++) {
         int plm = rd16(w, PLM_IDS + 2 * i);
@@ -104,7 +106,7 @@ static void push(SmzCoop *c, int kind, int a, int b)
 void smz_coop_sm_scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
 {
     for (unsigned j = 0; j < smz3_location_count && j < SMZ_TRK_MAX_LOCS; j++)
-        if (t->cleared[j] && !c->known[j] && smz3_locations[j].game == SMZ3_GAME_METROID) { c->known[j] = 1; push(c, SMZ_COOP_LOC, (int)j, 0); }
+        if (t->cleared[j] && !c->known[j] && (smz3_locations[j].game == SMZ3_GAME_METROID || c->smz3)) { c->known[j] = 1; push(c, SMZ_COOP_LOC, (int)j, 0); }
     for (int o = 0; o < SMZ_COOP_SM_BLOCK && c->nout < SMZ_COOP_OUT - 16; o++) {
         int m = smz_coop_sm_or_mask(o);
         if (!m) continue;
@@ -115,7 +117,7 @@ void smz_coop_sm_scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
     }
 }
 
-void smz_coop_sm_apply(SmzCoop *c, uint8_t *w)
+void smz_coop_sm_apply_flags(SmzCoop *c, uint8_t *w)
 {
     int boss = in_boss_room(w), area = w[0x079F];
     for (int o = 0; o < SMZ_COOP_SM_BLOCK; o++) {
@@ -125,19 +127,29 @@ void smz_coop_sm_apply(SmzCoop *c, uint8_t *w)
         c->sm_base[o] |= (uint8_t)want;
         if (o == 0x148 + area) w[0x0789] = 1;   /* the pause map of the area the player is in */
     }
+    for (int b = 0; b < 0x40; b++) {   /* SMZ3: locations whose items the ROM gave, unless the item still lies here */
+        int want = c->sm_locs[b] & ~w[SLOT + 0xB0 + b];
+        for (int i = 0; want && i < 8; i++)
+            if ((want >> i & 1) && !smz_coop_sm_plm_live(w, b * 8 + i)) w[SLOT + 0xB0 + b] |= (uint8_t)(1 << i);
+    }
+}
+
+void smz_coop_sm_apply(SmzCoop *c, uint8_t *w)
+{
+    smz_coop_sm_apply_flags(c, w);
     if (!queue_ready(c)) return;
     int rptr = rd16(c->sram, Q_READ), wptr = rd16(c->sram, Q_WRITE);
     /* the ROM has given these: their location bits now, unless the item still lies in this room */
     for (int k = 0; k < rptr && k < Q_MAX; k++) {
         int id = c->sram[Q_SHADOW + k];
-        if (id == 0xFF || plm_live(w, id)) continue;
+        if (id == 0xFF || smz_coop_sm_plm_live(w, id)) continue;
         int o = 0xB0 + id / 8, bit = 1 << (id % 8);
         w[SLOT + o] |= (uint8_t)bit;
     }
     for (int i = 0; i < c->ngive;) {
         int j = c->give_loc[i], bit, o = smz_coop_sm_loc_flag(j, &bit), id = loc_id(j);
         int drop = o < 0 || (w[SLOT + o] & bit) || queued(c, id, wptr);
-        if (!drop && plm_live(w, id)) { i++; continue; }   /* the player may still take it here */
+        if (!drop && smz_coop_sm_plm_live(w, id)) { i++; continue; }   /* the player may still take it here */
         if (!drop) {
             if (wptr >= Q_MAX) return;
             wr16(c->sram, Q_BASE + 4 * wptr, c->give_seat[i] + 1);

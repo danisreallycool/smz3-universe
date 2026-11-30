@@ -8,6 +8,7 @@
 #include "../../core/net/smz3_ws.h"
 #include "../../core/coop/smz3_coop.h"
 #include "../../core/coop/smz3_coop_pose.h"
+#include "../../core/smz3_state.h"
 #include "pc_coop.h"
 
 #define RATE_HZ 12
@@ -180,7 +181,7 @@ void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
                     co.sram && co.sram_len > 0x2700 ? co.sram[0x26FE] | co.sram[0x26FF] << 8 : 0,
                     co.sram && co.sram_len > 0x2700 ? co.sram[0x2600] : -1, co.sram && co.sram_len > 0x2700 ? co.sram[0x2602] : -1);
         smz_coop_where(wram, len, co_where);
-        if (!co.sm) {   /* the puppet is Link's; Samus has none yet */
+        if (smz3_z3_alone()) {   /* Link's puppet, in ALttP alone only: SMZ3's ROM has no puppet code, and $7F is SM's while it runs */
             int n = smz_pose_mine(wram, len, pose_mine);
             if (n) mine_len = n;
             smz_pose_apply(&poses_of, wram, len, co.seat, smz3_ws_ms());

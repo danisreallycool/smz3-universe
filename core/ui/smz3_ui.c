@@ -546,7 +546,7 @@ static void race_reset(SmzUi *u) { memset(&u->race.room, 0, sizeof u->race.room)
 void ui_race_end(SmzUi *u) { race_reset(u); u->race.coop = 0; u->screen = UI_HOME; }
 
 /* Championship's way screen also offers Co-op in A Link to the Past (docs/PLAN_COOP.md) */
-static int coop_row(const SmzUi *u) { return u->race.coop_ok && !u->race.coop && u->race.format != RACE_DRAFT && (z3_mode(u) || sm_mode(u)); }
+static int coop_row(const SmzUi *u) { return u->race.coop_ok && !u->race.coop && u->race.format != RACE_DRAFT && (z3_mode(u) || sm_mode(u) || u->game_mode == SMZ_MODE_SMZ3); }
 
 void ui_race_set_paused(SmzUi *u, const char *code, int64_t resume_at)
 {

@@ -26,6 +26,9 @@ void smz_rom_sm_default_controls(uint8_t *rom, int combined);
  * calls its own refresh routine (SM beam tiles and palette, ALttP Y item icon). 0 when written, -1 when the ROM is not the
  * expected one (then it is left as it was). */
 int smz_rom_shortcut_hooks(uint8_t *rom);
+/* Co-op (docs/coop/S4_SM_SHARING.md §1.2): the seats' names in rows 1-4 of the multiworld player table, which the combo's
+ * receive queue shows as the item's finder ("Player n" for an empty name). The caller fixes the checksum. */
+void smz_rom_coop_names(uint8_t *rom, const char *const names[4]);
 /* A new game that starts elsewhere (Draft races). Super Metroid: at the save station `station` of `area` (0 Crateria,
  * 1 Brinstar, 2 Norfair, 3 Wrecked Ship, 4 Maridia, 5 Tourian). ALttP: through entry `exit` of the combined ROM's
  * teleport table (0 to 3, the exits of the portals from Super Metroid). 0 when written, -1 when the ROM is not the

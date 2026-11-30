@@ -145,9 +145,11 @@ Recommendation: run S3 on B first (one or two days); if B is not workable, A.
   map stations: OR; energy and reserve tanks, missiles/supers/power bombs maximums: max; current ammo and energy: per
   player. Same `base`/merge flow.
 - SM puppet: Samus's position and pose ($0AF6/$0AFA, room $079B; pose bytes found in a spike); same A/B choice.
-- SMZ3: both games' blocks are shared at all times, whether a block is live in WRAM or parked in SRAM (the client
-  writes to wherever `core/smz3_state.c` says it is now). One player can be in Hyrule while the other is in Zebes; the
-  puppet shows only when both are in the same game and the same room or area.
+- SMZ3 (built, [coop/S4_SM_SHARING.md](coop/S4_SM_SHARING.md) §8): partner items of both games go through the combo
+  ROM's receive queue, which each game reads on its own terms, so an item is given whichever game the player is in.
+  Flags are written only while their game runs (the parked blocks sit behind checksums and buffers); small keys travel
+  as counts and rupees as deltas, as in ALttP alone. One player can be in Hyrule while the other is in Zebes. No puppet in
+  SMZ3 yet: the ALttP puppet's ROM code fits only the ALttP-alone layout.
 
 ### 6. Platforms and performance
 

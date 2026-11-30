@@ -3,6 +3,7 @@
 #include <string.h>
 #include "smz3_coop.h"
 #include "smz3_coop_sm.h"
+#include "smz3_coop_smz3.h"
 #include "smz3_json.h"
 #include "smz3_state.h"
 #include "z3_world_gen.h"
@@ -57,8 +58,10 @@ void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom,
 
 void smz_coop_set_sram(SmzCoop *c, uint8_t *sram, size_t len) { c->sram = sram; c->sram_len = len; }   /* hosts may call it every frame */
 
+static int where_game;   /* SMZ3: the game the last frame saw running, for smz_coop_where */
+
 /* A location's flag in the save block, as the tracker reads it */
-static int loc_flag(int j, int *bit)
+int smz_coop_z3_loc_flag(int j, int *bit)
 {
     const smz3_location *l = &smz3_locations[j];
     if (l->game != SMZ3_GAME_ZELDA) return -1;
@@ -75,7 +78,7 @@ static int loc_bits(int o)
     static int ready;
     if (!ready) {
         for (unsigned j = 0; j < smz3_location_count; j++) {
-            int bit, at = loc_flag((int)j, &bit);
+            int bit, at = smz_coop_z3_loc_flag((int)j, &bit);
             if (at >= 0 && at < SMZ_COOP_BLOCK) mask[at] |= (uint8_t)bit;
         }
         ready = 1;
@@ -136,7 +139,7 @@ static int safe_now(const uint8_t *w)
 static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
 {
     for (unsigned j = 0; j < smz3_location_count && j < SMZ_TRK_MAX_LOCS; j++)
-        if (t->cleared[j] && !c->known[j] && smz3_locations[j].game == SMZ3_GAME_ZELDA) { c->known[j] = 1; push(c, SMZ_COOP_LOC, (int)j, 0, NULL); }
+        if (t->cleared[j] && !c->known[j] && (smz3_locations[j].game == SMZ3_GAME_ZELDA || c->smz3)) { c->known[j] = 1; push(c, SMZ_COOP_LOC, (int)j, 0, NULL); }
     for (int o = 0; o < SMZ_COOP_BLOCK && c->nout < SMZ_COOP_OUT - 16; o++) {
         int m = or_mask(o);
         if (!m) continue;
@@ -189,9 +192,9 @@ static void apply(SmzCoop *c, uint8_t *w)
         c->rup_in = 0;
     }
     /* one item at a time; the next waits for a new settle. A location whose flag the save already has (back in the room
-     * after a restart) gives nothing. */
-    if (c->ngive && w[GIVE_ASK] == 0) {
-        int bit, o = loc_flag(c->give_loc[0], &bit), has = o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit);
+     * after a restart) gives nothing. SMZ3 gives through the combo's queue instead. */
+    if (!c->smz3 && c->ngive && w[GIVE_ASK] == 0) {
+        int bit, o = smz_coop_z3_loc_flag(c->give_loc[0], &bit), has = o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit);
         if (!has) { w[GIVE_ITEM] = (uint8_t)c->give[0]; w[GIVE_ASK] = 1; }
         if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)bit;
         c->ngive--;
@@ -202,10 +205,36 @@ static void apply(SmzCoop *c, uint8_t *w)
     }
 }
 
+static void mode_of_run(SmzCoop *c)
+{
+    c->sm = smz3_sm_alone();   /* the host sets the mode after the run's ROM is loaded */
+    c->smz3 = !c->sm && !smz3_z3_alone();
+}
+
+/* SMZ3: each game's flags only while it runs (the other one's are parked behind checksums), items through the queue */
+static void smz3_frame(SmzCoop *c, uint8_t *w, size_t wl, const SmzTracker *t)
+{
+    smz3_game g = c->sram ? smz3_current_game(c->sram, c->sram_len) : SMZ3_GAME_NONE;
+    where_game = g == SMZ3_GAME_METROID ? 2 : 1;
+    c->cleared = t->cleared;
+    if (wl < 0x18000) return;
+    if (g == SMZ3_GAME_ZELDA) {
+        if ((w[0x10] == 0x07 || w[0x10] == 0x09) && ++c->frame % TICK_FRAMES == 0) scan(c, w, t);
+        c->settle = safe_now(w) ? c->settle + 1 : 0;
+        if (c->settle >= SETTLE_FRAMES) apply(c, w);
+    } else if (g == SMZ3_GAME_METROID && smz_coop_sm_safe(w)) {
+        c->settle = 0;
+        if (++c->frame % TICK_FRAMES == 0) smz_coop_sm_scan(c, w, t);
+        smz_coop_sm_apply_flags(c, w);
+    } else c->settle = 0;
+    smz_coop_smz3_queue(c, w, wl, g);
+}
+
 void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker *t)
 {
     if (!c->on || !t->started) return;
-    c->sm = smz3_sm_alone();   /* the host sets the mode after the run's ROM is loaded */
+    mode_of_run(c);
+    if (c->smz3) { smz3_frame(c, wram, wram_len, t); return; }
     if (c->sm) {   /* Super Metroid alone: items through the queue, no settle (flags are read at room loads) */
         if (wram_len < 0x10000 || !smz_coop_sm_safe(wram)) return;
         c->cleared = t->cleared;
@@ -261,15 +290,16 @@ static void partner_loc(SmzCoop *c, int j, int seat)
     const uint8_t *cleared = c->cleared;
     if (j < 0 || j >= SMZ_TRK_MAX_LOCS || (unsigned)j >= smz3_location_count || c->known[j]) return;
     c->known[j] = 1;
-    int bit, o = c->sm ? -1 : loc_flag(j, &bit), flag = o >= 0 && o < SMZ_COOP_BLOCK;
-    int item = cleared && cleared[j] ? -1 : c->sm ? smz_coop_sm_item(c, j) : item_for(c, j);
+    int bit, o = c->sm ? -1 : smz_coop_z3_loc_flag(j, &bit), flag = o >= 0 && o < SMZ_COOP_BLOCK;
+    int item = cleared && cleared[j] ? -1 : c->smz3 ? smz_coop_smz3_item(c, j) : c->sm ? smz_coop_sm_item(c, j) : item_for(c, j);
     static const uint8_t RUPEES[] = {0x34, 0x35, 0x36, 0x40, 0x41, 0x46, 0x47, 0x59};   /* the finder's counter sends them */
     int give = item >= 0 && !(!c->sm && c->rupees_shared && memchr(RUPEES, item, sizeof RUPEES)) && c->ngive < SMZ_COOP_GIVE;
     if (give) { c->give_loc[c->ngive] = j; c->give_seat[c->ngive] = seat; c->give[c->ngive++] = item; }   /* its flag goes with the item */
     else if (flag) c->room[o] |= (uint8_t)bit;
+    else if (c->smz3 && (o = smz_coop_sm_loc_flag(j, &bit)) >= 0) c->sm_locs[o - 0xB0] |= (uint8_t)bit;
     if (item < 0) return;
     if (seat < 0) return;   /* from a state: given back after a reconnect, no news */
-    const char *what = c->sm ? smz_coop_sm_item_name(item) : item_name(item);
+    const char *what = c->smz3 ? smz_coop_smz3_item_name(item) : c->sm ? smz_coop_sm_item_name(item) : item_name(item);
     if (seat < 4 && c->names[seat][0]) snprintf(c->notice, sizeof c->notice, "%s found %s", c->names[seat], what);
     else snprintf(c->notice, sizeof c->notice, "Player %d found %s", seat + 1, what);
     c->notice_seq++;
@@ -277,7 +307,7 @@ static void partner_loc(SmzCoop *c, int j, int seat)
 
 void smz_coop_take_json(SmzCoop *c, const char *answer)
 {
-    c->sm = smz3_sm_alone();   /* an answer can come before the first frame */
+    mode_of_run(c);   /* an answer can come before the first frame */
     const char *state = sj_get(answer, "state"), *log = sj_get(answer, "events");
     long long seat_now = sj_int(sj_get(answer, "seat"), -1);
     if (seat_now >= 0) c->seat = (int)seat_now;
@@ -331,7 +361,7 @@ void smz_coop_where(const uint8_t *w, size_t len, int out[5])
 {
     memset(out, 0, sizeof(int) * 5);
     if (len < 0x10000) return;
-    if (smz3_sm_alone()) { smz_coop_sm_where(w, out); return; }
+    if (smz3_sm_alone() || (!smz3_z3_alone() && where_game == 2)) { smz_coop_sm_where(w, out); return; }
     out[0] = 1;
     out[1] = w[SAVE + 0x3CA] & 0x40 ? 1 : 0;
     out[2] = w[0x1B] ? (w[0xA0] | w[0xA1] << 8) : w[0x8A];

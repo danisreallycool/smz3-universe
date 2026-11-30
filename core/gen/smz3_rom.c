@@ -202,3 +202,19 @@ const char *const SMZ_DEFAULT_CAS_IPS[] = {
     "red_tower.ips", "spazer.ips", "kraid_save.ips", "nova_boost_platform.ips", "high_jump.ips",
 };
 const int SMZ_DEFAULT_CAS_IPS_COUNT = (int)(sizeof SMZ_DEFAULT_CAS_IPS / sizeof SMZ_DEFAULT_CAS_IPS[0]);
+
+void smz_rom_coop_names(uint8_t *rom, const char *const names[4])
+{
+    for (int r = 0; r < 4; r++) {   /* as the patch's metadata writes row 0: 12 characters centred, then 4 zero bytes */
+        char name[16], row[16];
+        const char *n = names && names[r] && names[r][0] ? names[r] : NULL;
+        if (!n) { memcpy(name, "Player ", 7); name[7] = (char)('1' + r); name[8] = 0; n = name; }
+        size_t len = strlen(n);
+        if (len > 12) len = 12;
+        while (len > 0 && n[len - 1] == ' ') len--;
+        memset(row, ' ', 12);
+        memset(row + 12, 0, 4);
+        for (size_t i = 0; i < len; i++) row[(12 - len) / 2 + i] = n[i] >= 0x20 && n[i] < 0x7F ? n[i] : '?';   /* the tables stop at ASCII */
+        memcpy(rom + 0x385000 + 16 * (r + 1), row, 16);
+    }
+}

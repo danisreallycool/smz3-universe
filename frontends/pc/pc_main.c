@@ -2344,11 +2344,12 @@ static void play(int slot, int game_save_only)
     /* a run made before the item shortcuts; Super Metroid alone has no hooks */
     if (run.mode == SMZ_MODE_SMZ3 && !smz_rom_shortcut_hooks(rom)) smz_rom_checksum(rom);
     else if (run.mode == SMZ_MODE_Z3 && !z3_rom_shortcut_hooks(rom)) z3_rom_update_checksum(rom);
-    if (slot + 1 == COOP_SLOT) {   /* ALttP: the give hook and the puppet; Super Metroid: the base patch's receive queue */
+    if (slot + 1 == COOP_SLOT) {   /* ALttP: the give hook and the puppet; Super Metroid and SMZ3: the receive queue */
         const char *names[4] = {0};
         for (int i = 0; i < ui.race.room.n && i < 4; i++) names[i] = ui.race.room.p[i].name;
         int sm_ok = run.mode == SMZ_MODE_SM && !(smz3_mode_flags(run.settings) & SMZ3_MAPRANDO);
         if (sm_ok) sm_rom_coop(rom, names);
+        else if (run.mode == SMZ_MODE_SMZ3) { smz_rom_coop_names(rom, names); smz_rom_checksum(rom); }
         else if (run.mode != SMZ_MODE_Z3 || z3_rom_coop_hooks(rom)) { free(rom); note("this co-op run cannot be played"); return; }
         else z3_rom_update_checksum(rom);
     }

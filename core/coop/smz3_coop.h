@@ -1,5 +1,5 @@
-/* Online co-op, client side (docs/PLAN_COOP.md, phase 1; byte rules in docs/coop/S2_ALTTP_SHARING.md). A Link to the Past
- * alone for now. Each frame the host calls smz_coop_frame with the work RAM; once a second it sends the events
+/* Online co-op, client side (docs/PLAN_COOP.md; byte rules in docs/coop/S2_ALTTP_SHARING.md and S4_SM_SHARING.md), for
+ * A Link to the Past alone, Super Metroid alone and SMZ3. Each frame the host calls smz_coop_frame with the work RAM; once a second it sends the events
  * smz_coop_events_json writes to /api/coop/poll and hands the answer to smz_coop_take_json.
  * Locations travel as checks: a partner's check gives its item through z3_rom_coop_hooks (the ROM's own
  * Link_ReceiveItem) and sets the location's flag. Room, overworld and progress bits travel as OR, small keys as counts the
@@ -23,10 +23,12 @@ typedef struct { int kind, a, b; char cause[24]; } SmzCoopEvent;
 
 typedef struct {
     int on, seat, rupees_shared;
-    int sm;                                  /* Super Metroid alone (docs/coop/S4_SM_SHARING.md), else ALttP alone */
-    uint8_t *sram;                           /* the run's save RAM (the SM receive queue lives there) */
+    int sm;                                  /* Super Metroid alone (docs/coop/S4_SM_SHARING.md) */
+    int smz3;                                /* SMZ3: items of both games through the combo's queue (S4 §1.2) */
+    uint8_t *sram;                           /* the run's save RAM (the receive queues live there) */
     size_t sram_len;
     uint8_t sm_room[SMZ_COOP_SM_BLOCK], sm_base[SMZ_COOP_SM_BLOCK];
+    uint8_t sm_locs[0x40];                   /* SMZ3: Super Metroid location bits to set ($7ED870), written while SM runs */
     const uint8_t *rom;                      /* the running ROM: the item at a partner's location is read from it */
     size_t rom_len;
     uint8_t known[SMZ_TRK_MAX_LOCS];         /* in the room's set of checks: ours, or given by a partner */
@@ -58,7 +60,8 @@ int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count);
 void smz_coop_sent(SmzCoop *c, int count);
 /* Takes a poll answer: the others' events, or the room's state after a reconnect, its seq for the next esince, and the seat. */
 void smz_coop_take_json(SmzCoop *c, const char *answer);
-/* Where the player is, for the others' coarse marker: game 1 ALttP, world 0 light 1 dark, area or room, x, y. */
+/* Where the player is, for the others' coarse marker: game 1 ALttP (world 0 light 1 dark, area or room) or 2 Super Metroid
+ * (area, room), x, y. In SMZ3 the game is the one the last smz_coop_frame saw running. */
 void smz_coop_where(const uint8_t *wram, size_t wram_len, int out[5]);
 
 /* tools/coop/gen_z3_locmap.py: per smz3_locations entry, the item byte's ROM offset in an ALttP seed and the dungeon's
@@ -66,5 +69,10 @@ void smz_coop_where(const uint8_t *wram, size_t wram_len, int out[5]);
 extern const int32_t smz_coop_z3_item_addr[];
 extern const int8_t smz_coop_z3_dungeon[];
 extern const unsigned smz_coop_z3_map_count;
+/* tools/coop/gen_smz3_locmap.py: per smz3_locations entry, its SMZ3 location id (the row of the item table at 0x386000);
+ * per dungeon of smz_coop_z3_dungeon, the ids of its map, compass and big key (0: none). */
+extern const int16_t smz_coop_smz3_loc_id[];
+extern const uint8_t smz_coop_smz3_ditems[14][3];
+extern const unsigned smz_coop_smz3_map_count;
 
 #endif

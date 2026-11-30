@@ -1836,7 +1836,7 @@ static void coop_hook(uint8_t *wram, size_t wl, uint8_t *sram, size_t sl)
         if (sram && g_co_frames++ % CO_TRACK_FRAMES == 0) co_track(wram, wl, sram, sl);
         smz_coop_frame(&g_co, wram, wl, &g_co_trk);
         smz_coop_where(wram, wl, g_co_where);
-        if (!g_co.sm) {   /* the puppet is Link's; Samus has none yet */
+        if (smz3_z3_alone()) {   /* Link's puppet, in ALttP alone only: SMZ3's ROM has no puppet code, and $7F is SM's while it runs */
             int n = smz_pose_mine(wram, wl, g_pose_mine);
             if (n) g_pose_len = n;
             smz_pose_apply(&g_poses, wram, wl, g_co.seat, smz3_ws_ms());
@@ -1980,18 +1980,19 @@ JNIEXPORT jstring JNICALL NATIVE(coopNotice)(JNIEnv *env, jclass cls)
 }
 
 /* A co-op run's ROM. A Link to the Past alone: the item shortcuts if missing, the give hook and the puppet, checksum.
- * Super Metroid alone (sm): the base patch's receive queue and the room's player names. False when it cannot be done. */
+ * Super Metroid alone (sm) and SMZ3 (told by its size): the receive queue's player names. False when it cannot be done. */
 JNIEXPORT jboolean JNICALL NATIVE(coopRom)(JNIEnv *env, jclass cls, jbyteArray rom, jboolean sm)
 {
     jsize n = (*env)->GetArrayLength(env, rom);
-    if (sm ? n < SM_ROM_SIZE : n != 0x200000) return JNI_FALSE;
+    int smz3 = !sm && n == SMZ_ROM_SIZE;
+    if (sm ? n < SM_ROM_SIZE : n != 0x200000 && !smz3) return JNI_FALSE;
     jbyte *b = (*env)->GetByteArrayElements(env, rom, NULL);
     int ok = 1;
-    if (sm) {
-        const char *names[4] = {0};
-        for (int i = 0; i < g_ui.race.room.n && i < 4; i++) names[i] = g_ui.race.room.p[i].name;
-        sm_rom_coop((uint8_t *)b, names);
-    } else {
+    const char *names[4] = {0};
+    for (int i = 0; i < g_ui.race.room.n && i < 4; i++) names[i] = g_ui.race.room.p[i].name;
+    if (sm) sm_rom_coop((uint8_t *)b, names);
+    else if (smz3) { smz_rom_coop_names((uint8_t *)b, names); smz_rom_checksum((uint8_t *)b); }
+    else {
         z3_rom_shortcut_hooks((uint8_t *)b);
         ok = z3_rom_coop_hooks((uint8_t *)b) == 0;
         if (ok) z3_rom_update_checksum((uint8_t *)b);

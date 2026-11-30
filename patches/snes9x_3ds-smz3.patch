@@ -1370,7 +1370,7 @@ new file mode 100644
 index 0000000..a28fecb
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,163 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1384,6 +1384,7 @@ index 0000000..a28fecb
 +#include "smz3_coop.h"
 +#include "smz3_coop_pose.h"
 +#include "smz3_ws.h"
++#include "smz3_state.h"
 +}
 +
 +#define COOP_SOC 0x100000   // the soc:u buffer, as the S1 spike measured it on hardware
@@ -1493,7 +1494,7 @@ index 0000000..a28fecb
 +    if (co.on && wram) {
 +        smz_coop_frame(&co, wram, len, t);
 +        smz_coop_where(wram, len, coWhere);
-+        if (!co.sm) {   // the puppet is Link's; Samus has none yet
++        if (smz3_z3_alone()) {   // Link's puppet, in ALttP alone only: SMZ3's ROM has no puppet code, and $7F is SM's while it runs
 +            int n = smz_pose_mine(wram, len, poseMine);
 +            if (n) mineLen = n;
 +            smz_pose_apply(&poses, wram, len, co.seat, smz3_ws_ms());
@@ -3843,7 +3844,7 @@ new file mode 100644
 index 0000000..254cbf9
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7149 @@
+@@ -0,0 +1,7150 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3885,6 +3886,7 @@ index 0000000..254cbf9
 +int z3_rom_coop_hooks(uint8_t *rom);
 +// and from sm_patch.h
 +void sm_rom_coop(uint8_t *rom, const char *const names[4]);
++void smz_rom_coop_names(uint8_t *rom, const char *const names[4]);
 +void z3_rom_update_checksum(uint8_t *rom);
 +}
 +
@@ -5105,19 +5107,19 @@ index 0000000..254cbf9
 +}
 +
 +// The co-op hooks in the run's ROM file; false when it cannot take them. ALttP: the give hook and the puppet, once.
-+// Super Metroid (not Map Rando): the base patch's receive queue and the room's names, written again at every start.
++// Super Metroid (not Map Rando) and SMZ3: the receive queue and the room's names, written again at every start.
 +static bool coopHooks(const SmzRun *r, const SmzUi *u)
 +{
-+    bool sm = r->mode == SMZ_MODE_SM && !(smz3_mode_flags(r->settings) & SMZ3_MAPRANDO);
-+    if (!sm && r->mode != SMZ_MODE_Z3) return false;
++    bool sm = r->mode == SMZ_MODE_SM && !(smz3_mode_flags(r->settings) & SMZ3_MAPRANDO), smz3 = r->mode == SMZ_MODE_SMZ3;
++    if (!sm && !smz3 && r->mode != SMZ_MODE_Z3) return false;
 +    size_t len = 0;
 +    unsigned char *rom = readFile(r->rom_path, &len);
 +    bool ok = rom && len == smz_mode_rom_size(r->mode);
-+    if (ok && sm) {
-+        const char *names[4] = {0};
-+        for (int i = 0; i < u->race.room.n && i < 4; i++) names[i] = u->race.room.p[i].name;
-+        sm_rom_coop(rom, names);
-+    } else if (ok) {
++    const char *names[4] = {0};
++    for (int i = 0; i < u->race.room.n && i < 4; i++) names[i] = u->race.room.p[i].name;
++    if (ok && sm) sm_rom_coop(rom, names);
++    else if (ok && smz3) { smz_rom_coop_names(rom, names); smz_rom_checksum(rom); }
++    else if (ok) {
 +        z3_rom_shortcut_hooks(rom);   // first: the co-op hook chains after it
 +        ok = z3_rom_coop_hooks(rom) == 0;
 +        if (ok) z3_rom_update_checksum(rom);
@@ -5141,7 +5143,7 @@ index 0000000..254cbf9
 +    if (FILE *f = fopen(codePath, "rb")) { size_t n = fread(kept, 1, sizeof kept - 1, f); kept[n] = 0; fclose(f); }
 +    SmzRun r;
 +    if (kept[0] && !strcmp(kept, u->race.room.code) && runLoad(runPath, &r) == 0 && access(r.rom_path, F_OK) == 0) {
-+        if (r.mode != SMZ_MODE_SM || coopHooks(&r, u)) return true;   // Super Metroid: the names of who is in now
++        if (r.mode == SMZ_MODE_Z3 || coopHooks(&r, u)) return true;   // Super Metroid and SMZ3: the names of who is in now
 +        snprintf(message, cap, "This co-op run cannot be played");
 +        return false;
 +    }
