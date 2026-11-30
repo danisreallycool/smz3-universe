@@ -248,10 +248,23 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
 - Besides items, a few bit sets still travel as `{flag, offset, mask}` with OR (doors opened, overworld events and
   entrances, NPC flags, dungeons completed, progress flags; masks from S2 §1, water bits excluded), small keys follow
   S2 §2, and rupees travel as deltas when the room shares them.
-- Over HTTP like the race poll (one request a second): `POST /api/coop/poll {token, since, events}` returns the events
-  of the others since `since`. Rooms (`server/ladder/coop.js`): create, join by code, up to 4 seats, the host's seed
+- Over HTTP like the race poll (one request a second): `POST /api/coop/poll {token, since, esince, events, where}`
+  returns the room's system lines after `since` in `log` (shaped like a race's, so the race screens read the room) and
+  the others' events after `esince` in `events`. Rooms (`server/ladder/coop.js`): create, join by code, up to 4 seats, the host's seed
   settings, everyone on the same app version; the room keeps the merged state so a player who comes back gets it all.
 - The client side is one shared C module (`core/coop/`), used by PC, web and 3DS directly and by Android through JNI.
+- PC and web (first host): Championship shows a Co-op row in A Link to the Past (`race.coop_ok`, set by the host), with
+  Create a room and Join with a code. The room screen is the race's, with Start co-op for the creator (one player is
+  enough; others can join a running room and get its state). The race thread (`pc_race.c`) talks to `/api/coop/` and
+  its poll carries `coop_poll_fields`; the run is built in `COOP_SLOT` from the room's settings, and `pc_coop.c` runs
+  `smz_coop_frame` after every emulated frame and shows the partners' finds as notes. Leaving the run keeps the room:
+  its code takes the same device back in, with the run and its save as they were (`runs/slot<COOP_SLOT>.coop`).
+- The partner's puppet (PC and web): co-op ROMs get tools/coop/puppet.asm (generated into `core/z3gen/z3_puppet_data.c`
+  by tools/coop/gen_puppet_c.py; `$B8:8100`, chained after the give hook, and the NMI hook at `$00:8B62`). `pc_coop.c`
+  keeps the fast channel open (`/api/coop/ws`, room = the code, seat = the player's) and sends 12 bytes every 50 ms:
+  x, y, layer, body frame (`$0100`/2), indoors, room or area, dark world, shown. Each frame the first partner in the
+  same room (or the same area and world outdoors), heard from in the last second, goes into the puppet's block with
+  their seat as the marker. One puppet for now, without shadow or sword.
 
 ## Decisions (owner, 2026-11-30)
 
