@@ -224,6 +224,32 @@ overworld: the puppet stays at its world position while the camera moves, goes b
 front when above, and shows a body frame of its own (facing up, walking down, walking sideways, jumping) while Link
 stands still, with the partner's number (1-4, white on a dark outline from Link's own palette) over its head so it is never taken for your own Link ([screenshots](coop/s3_puppet_proto.png)). Not done yet: shadow, sword, the SMZ3 build, recorded movement.
 
+## Phase 1 design (after the spikes)
+
+Items travel as **location checks**, the way multiworld does it, not as copied inventory bytes:
+
+- A client sends `{loc}` when the tracker sees one of its locations become cleared (`SmzTracker.cleared`). The server
+  keeps the room's set of checked locations; a location already in the set is a duplicate and goes no further.
+- A client that receives `{loc}` for a location it has not cleared itself:
+  1. gives the item placed there (`smz_logic_item_at`) through the ROM's own receive path, so progressive levels,
+     keys, graphics and the HUD come out as on an own pickup;
+  2. sets the location's flag (the room or overworld bit, as the tracker reads it), so the chest is open and the item
+     can't be taken again. The flag of the room the player stands in waits until they leave it (S2 §1).
+- The ROM's receive path:
+  - ALttP alone: the base patch's service mailbox (`$7F5300`, command `SCM_GIVE`, item in `+8`, status `$7F537F`), which
+    calls `Link_ReceiveItem`. It has no gate of its own, so the client writes it only after ten frames in a row at the
+    safe moment (S2 §3) and one item at a time.
+  - SMZ3: the combo ROM's own multiworld queue (`$A26000`, read and write pointers at `$A26600`/`$A26602`), gated in the
+    ROM and with its "received from another player" message, switched on by `config_multiworld` (`$F47000`) in co-op
+    seeds only. The Super Metroid side has the same queue.
+- Besides items, a few bit sets still travel as `{flag, offset, mask}` with OR (doors opened, overworld events and
+  entrances, NPC flags, dungeons completed, progress flags; masks from S2 §1, water bits excluded), small keys follow
+  S2 §2, and rupees travel as deltas when the room shares them.
+- Over HTTP like the race poll (one request a second): `POST /api/coop/poll {token, since, events}` returns the events
+  of the others since `since`. Rooms (`server/ladder/coop.js`): create, join by code, up to 4 seats, the host's seed
+  settings, everyone on the same app version; the room keeps the merged state so a player who comes back gets it all.
+- The client side is one shared C module (`core/coop/`), used by PC, web and 3DS directly and by Android through JNI.
+
 ## Decisions (owner, 2026-11-30)
 
 1. Fast channel: plain `ws://` on PC, Android and 3DS (one code path, cheap on the 3DS; the puppet messages carry no
