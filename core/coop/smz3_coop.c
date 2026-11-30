@@ -312,9 +312,17 @@ void smz_coop_take_json(SmzCoop *c, const char *answer)
     const char *state = sj_get(answer, "state"), *log = sj_get(answer, "events");
     long long seat_now = sj_int(sj_get(answer, "seat"), -1);
     if (seat_now >= 0) c->seat = (int)seat_now;
-    for (const char *p = sj_first(sj_get(sj_get(answer, "room"), "players")); p; p = sj_next(p)) {
+    const char *players = sj_get(sj_get(answer, "room"), "players");
+    if (players) memset(c->where_on, 0, sizeof c->where_on);
+    for (const char *p = sj_first(players); p; p = sj_next(p)) {
         int s = (int)sj_int(sj_get(p, "seat"), -1);
-        if (s >= 0 && s < 4) sj_str(sj_get(p, "name"), c->names[s], sizeof c->names[s]);
+        if (s < 0 || s >= 4) continue;
+        sj_str(sj_get(p, "name"), c->names[s], sizeof c->names[s]);
+        const char *w = sj_get(p, "where"), *away = sj_get(p, "away");
+        if (!w || (away && !strncmp(away, "true", 4))) continue;
+        static const char *const K[5] = {"g", "w", "a", "x", "y"};
+        for (int k = 0; k < 5; k++) c->where[s][k] = (int)sj_int(sj_get(w, K[k]), 0);
+        c->where_on[s] = c->where[s][0] != 0;
     }
     if (state) {
         for (const char *e = sj_first(sj_get(state, "locs")); e; e = sj_next(e)) partner_loc(c, (int)sj_int(e, -1), -1);
@@ -364,7 +372,7 @@ void smz_coop_where(const uint8_t *w, size_t len, int out[5])
     if (len < 0x10000) return;
     if (smz3_sm_alone() || (!smz3_z3_alone() && where_game == 2)) { smz_coop_sm_where(w, out); return; }
     out[0] = 1;
-    out[1] = w[SAVE + 0x3CA] & 0x40 ? 1 : 0;
+    out[1] = (w[SAVE + 0x3CA] & 0x40 ? 1 : 0) | (w[0x1B] ? 2 : 0) | ((w[0x40C] + 1) & 0xFF) << 2;   /* dark, indoors, dungeon + 1 */
     out[2] = w[0x1B] ? (w[0xA0] | w[0xA1] << 8) : w[0x8A];
     out[3] = w[0x22] | w[0x23] << 8;
     out[4] = w[0x20] | w[0x21] << 8;

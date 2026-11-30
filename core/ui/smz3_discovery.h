@@ -50,6 +50,8 @@ int smz_disc_metroid_room_centre(const SmzDiscovery *d, int ptr, float *x, float
 /* Boss markers: the dungeon bosses (letter '?') and the four Super Metroid bosses (K, P, D, R), at their map positions. */
 typedef struct { float x, y; char letter; int done; } SmzBossMark;
 int smz_disc_boss_marks(const SmzDiscovery *d, const uint8_t *wram, size_t wram_len, SmzBossMark *out, int cap);
+/* Where a co-op partner is on the map (ALttP only), from smz_coop_where's numbers; 0 when it cannot be placed. */
+int smz_disc_place(const SmzDiscovery *d, const int where[5], float *x, float *y);
 /* Marker of a location, 0 when it has none. */
 const SmzMarker *smz_disc_marker(const SmzDiscovery *d, int index);
 

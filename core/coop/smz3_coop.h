@@ -45,6 +45,7 @@ typedef struct {
     SmzCoopEvent out[SMZ_COOP_OUT];
     int nout;
     char names[4][24];                       /* each seat's player name, from the poll's room */
+    int where[4][5], where_on[4];            /* each seat's smz_coop_where from the poll, and whether it is in and not away */
     char notice[96];                         /* the latest "Name found ..." line; notice_seq goes up with each */
     int notice_seq;
 } SmzCoop;
@@ -60,7 +61,7 @@ int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count);
 void smz_coop_sent(SmzCoop *c, int count);
 /* Takes a poll answer: the others' events, or the room's state after a reconnect, its seq for the next esince, and the seat. */
 void smz_coop_take_json(SmzCoop *c, const char *answer);
-/* Where the player is, for the others' coarse marker: game 1 ALttP (world 0 light 1 dark, area or room) or 2 Super Metroid
+/* Where the player is, for the others' coarse marker: game 1 ALttP (bit 0 dark world, bit 1 indoors, bits 2+ dungeon + 1 from $040C; area or room) or 2 Super Metroid
  * (area, room), x, y. In SMZ3 the game is the one the last smz_coop_frame saw running. */
 void smz_coop_where(const uint8_t *wram, size_t wram_len, int out[5]);
 

@@ -1370,7 +1370,7 @@ new file mode 100644
 index 0000000..a28fecb
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,176 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1534,12 +1534,25 @@ index 0000000..a28fecb
 +    unlock();
 +    return fresh;
 +}
++
++int smzCoopPartners(int seat[3], int where[3][5])
++{
++    int n = 0;
++    lock();
++    for (int s = 0; co.on && s < 4 && n < 3; s++) {
++        if (s == co.seat || !co.where_on[s]) continue;
++        seat[n] = s;
++        memcpy(where[n++], co.where[s], sizeof co.where[s]);
++    }
++    unlock();
++    return n;
++}
 diff --git a/source/smz3coop.h b/source/smz3coop.h
 new file mode 100644
 index 0000000..2c4c994
 --- /dev/null
 +++ b/source/smz3coop.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,33 @@
 +#ifndef SMZ3COOP_H
 +#define SMZ3COOP_H
 +
@@ -1569,6 +1582,8 @@ index 0000000..2c4c994
 +void smzCoopPollDone(int count, const char *answer);
 +// true with the newest "Name found X" not shown yet.
 +bool smzCoopNotice(char *out, size_t cap);
++// The partners the last poll placed (in the room, not away): their seats and smz_coop_where's numbers; returns how many.
++int smzCoopPartners(int seat[3], int where[3][5]);
 +
 +#endif
 diff --git a/source/smz3music.cpp b/source/smz3music.cpp
@@ -3844,7 +3859,7 @@ new file mode 100644
 index 0000000..254cbf9
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7150 @@
+@@ -0,0 +1,7159 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -6563,6 +6578,15 @@ index 0000000..254cbf9
 +        dot(px, py, pr * 1.6f, 0x000000);
 +        dot(px, py, pr * 1.3f, 0xFFFFFF);
 +        dot(px, py, pr, 0xE05A4F);
++    }
++    int pseat[3], pwhere[3][5];
++    for (int k = 0, n = z3 ? smzCoopPartners(pseat, pwhere) : 0; k < n; k++) {   // co-op partners, one colour a seat
++        static const int SEAT[4] = {0x4F9DE0, 0x5CC26B, 0xB07CE8, 0xE86A5A};
++        float x, y;
++        if (!smz_disc_place(&disc, pwhere[k], &x, &y)) continue;
++        float px = ox + x * v.zoom, py = oy + y * v.zoom, pr = mini ? 3.5f : 3 + 2 * v.zoom;
++        dot(px, py, pr * 1.4f, 0x000000);
++        dot(px, py, pr, SEAT[pseat[k] & 3]);
 +    }
 +    // frame
 +    fill(ax, ay, ax + aw, ay + 1, theme.panel);

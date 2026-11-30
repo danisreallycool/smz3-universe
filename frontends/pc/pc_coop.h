@@ -15,5 +15,8 @@ void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t);   /* after ever
 /* The poll's co-op fields (esince, events, where) without braces; count: the events in it, for coop_poll_done. */
 void coop_poll_fields(char *out, size_t cap, int *count);
 void coop_poll_done(int count, const char *answer);   /* a poll the server answered (200) */
-int coop_notice(char *out, size_t cap);   /* 1 with the newest "Player N found X" not shown yet */
+int coop_notice(char *out, size_t cap);
+/* The partners the last poll placed (in the room, not away): their seats, names' first letters and smz_coop_where's
+ * numbers; returns how many. */
+int coop_partners(int seat[3], char letter[3], int where[3][5]);   /* 1 with the newest "Player N found X" not shown yet */
 #endif

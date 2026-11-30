@@ -180,6 +180,32 @@ static void update_zelda(SmzDiscovery *d, const uint8_t *w)
     d->has_position = d->has_overworld = 1;
 }
 
+int smz_disc_place(const SmzDiscovery *d, const int where[5], float *x, float *y)
+{
+    if (where[0] != 1) return 0;
+    int dark = where[1] & 1, indoors = where[1] >> 1 & 1, dungeon = dungeon_of((where[1] >> 2) - 1), a = where[2];
+    if (indoors && dungeon >= 0) {
+        const float *b = smz_disc_zelda_box(d, DUNGEON_NAMES[dungeon]);
+        if (!b) return 0;
+        *x = (b[0] + b[2]) / 2; *y = (b[1] + b[3]) / 2;
+        return 1;
+    }
+    if (indoors) {
+        int loc = smz3_zelda_room_location((unsigned)a);
+        const SmzMarker *m = loc >= 0 ? smz_disc_marker(d, loc) : NULL;
+        if (!m) return 0;
+        *x = (float)m->x; *y = (float)(m->y + smz3_marker_dy(loc));
+        return 1;
+    }
+    if (a == 0x80 && d->has_pedestal) { *x = d->pedestal_x; *y = d->pedestal_y; return 1; }
+    if (a == 0x81 && d->has_zora) { *x = d->zora_x; *y = d->zora_y; return 1; }
+    if (a >= 0x80) return 0;
+    int px = where[3] > 4095 ? 4095 : where[3], py = where[4] > 4095 ? 4095 : where[4];
+    float scale = 958.0f / 4096.0f / 2.0f;
+    *x = px * scale; *y = py * scale + (dark ? 479.0f : 0.0f);
+    return 1;
+}
+
 void smz_disc_update(SmzDiscovery *d, const uint8_t *wram, size_t wram_len, int game)
 {
     if (wram_len < 0x10000) return;

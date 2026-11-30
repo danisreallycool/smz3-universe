@@ -8,6 +8,7 @@
 #include "pc_assets.h"
 #include "pc_gfx.h"
 #include "pc_map.h"
+#include "pc_coop.h"
 #include "pc_emu.h"
 #include "smz3_smmap.h"
 #include "smz3_z3.h"
@@ -358,6 +359,18 @@ void map_draw(SDL_Renderer *r, MapView *v, SDL_Rect area, const SmzTracker *t, c
         float px = ox + d->x * z, py = oy + d->y * z, pr = fminf(14, fmaxf(7, 6 + 2 * z));
         if ((ticks / 350) % 2 == 0) { map_circle(r, px, py, pr * 1.5f, black, 0); map_circle(r, px, py, pr * 1.15f, white, 0); map_circle(r, px, py, pr, (SDL_Color){0xE9, 0xA2, 0x3B, 255}, 0); }
         else map_circle(r, px, py, pr * 0.45f, white, 0);
+    }
+    int pseat[3], pwhere[3][5];
+    char pletter[3];
+    for (int k = 0, n = smz3_z3_alone() ? coop_partners(pseat, pletter, pwhere) : 0; k < n; k++) {   /* co-op partners: a disc with the name's letter */
+        static const SDL_Color SEAT[4] = {{0x4F, 0x9D, 0xE0, 255}, {0x5C, 0xC2, 0x6B, 255}, {0xB0, 0x7C, 0xE8, 255}, {0xE8, 0x6A, 0x5A, 255}};
+        float x, y;
+        if (!smz_disc_place(d, pwhere[k], &x, &y) || x < hx || x > he) continue;
+        float px = ox + x * z, py = oy + y * z, pr = fminf(12, fmaxf(6, 5 + 2 * z));
+        char s[2] = {pletter[k], 0};
+        map_circle(r, px, py, pr * 1.25f, black, 0);
+        map_circle(r, px, py, pr, SEAT[pseat[k] & 3], 0);
+        gfx_text(px, py - pr * 0.8f, pr * 1.6f, white, 1, s);
     }
     SDL_RenderSetClipRect(r, NULL);
 }

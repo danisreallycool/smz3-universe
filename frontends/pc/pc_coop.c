@@ -165,6 +165,20 @@ void coop_end(void)
     unlock();
 }
 
+int coop_partners(int seat[3], char letter[3], int where[3][5])
+{
+    int n = 0;
+    lock();
+    for (int s = 0; co.on && s < 4 && n < 3; s++) {
+        if (s == co.seat || !co.where_on[s]) continue;
+        seat[n] = s;
+        letter[n] = co.names[s][0] >= 'a' && co.names[s][0] <= 'z' ? (char)(co.names[s][0] - 32) : co.names[s][0] ? co.names[s][0] : (char)('1' + s);
+        memcpy(where[n++], co.where[s], sizeof co.where[s]);
+    }
+    unlock();
+    return n;
+}
+
 void coop_set_sram(uint8_t *sram, size_t len) { lock(); smz_coop_set_sram(&co, sram, len); unlock(); }
 
 int coop_on(void) { lock(); int on = co.on; unlock(); return on; }
