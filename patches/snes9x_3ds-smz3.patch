@@ -399,7 +399,7 @@ index c8b5241..d7673cd 100644
  
  }
 diff --git a/source/3dsmain.cpp b/source/3dsmain.cpp
-index 3692a54..3d15201 100644
+index 3692a54..d0146fc 100644
 --- a/source/3dsmain.cpp
 +++ b/source/3dsmain.cpp
 @@ -14,6 +14,7 @@
@@ -804,8 +804,8 @@ index 3692a54..3d15201 100644
 +    // The global config is stock Snes9x's own file: scanlines turned on there would darken every other row of the game,
 +    // and SMZ3 has no menu to turn them off.
 +    settings3DS.ScanlineIntensity = 0;
-+    // Fast forward is the 3D slider, the tracker's save bar or a button bound in the game menu (smz3FastForward), never a
-+    // Snes9x hotkey; the slider no longer drives the stereoscopic 3D.
++    // Fast forward is the tracker's save bar or a button bound in the game menu (smz3FastForward), never a Snes9x hotkey
++    // nor the 3D slider; the slider does not drive the stereoscopic 3D either.
 +    settings3DS.UseGlobalEmuControlKeys = true;
 +    settings3DS.GlobalButtonHotkeys[HOTKEY_FAST_FORWARD_TOGGLE].SetSingleMapping(0);
 +    settings3DS.GlobalButtonHotkeys[HOTKEY_FAST_FORWARD_HOLD].SetSingleMapping(0);
@@ -3834,10 +3834,10 @@ index 0000000..765f488
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..d34f4d4
+index 0000000..c672887
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7140 @@
+@@ -0,0 +1,7133 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -6736,7 +6736,7 @@ index 0000000..d34f4d4
 +
 +// ---- the 3DS's own controls in a run, the same for every run (IN_FILE): the save bar on the RUN tab, whether its SAVE and
 +// LOAD ask first, and on a New 3DS what ZL, ZR and the C-stick do (ZL rewinds and ZR holds fast forward until changed).
-+// Fast forward comes from the 3D slider held up, the bar's toggle or a held bound button, never in a daily challenge.
++// Fast forward comes from the bar's toggle or a held bound button, never in a daily challenge.
 +
 +#define IN_FILE SMZ_DIR "/3ds_input.txt"
 +#define BTN_COUNT 6
@@ -6748,7 +6748,7 @@ index 0000000..d34f4d4
 +static const u32 BTN_KEYS[BTN_COUNT] = {KEY_ZL, KEY_ZR, KEY_CSTICK_UP, KEY_CSTICK_DOWN, KEY_CSTICK_LEFT, KEY_CSTICK_RIGHT};
 +static const char *const BTN_NAMES[BTN_COUNT] = {"ZL", "ZR", "C Up", "C Down", "C Left", "C Right"};
 +static int inBar = 1, inConfirm = 0, inBtn[BTN_COUNT] = {BIND_REWIND, BIND_FAST};
-+static bool ffToggle, ffSlider, ffOn;   // the bar's toggle, the slider up, the speed in effect
++static bool ffToggle, ffOn;   // the bar's toggle, the speed in effect
 +static int askState = -1;   // a SAVE (1) or LOAD (0) waiting for A or B
 +static int barY = -1;   // where the save bar was drawn, -1 hidden
 +static char barNote[16];
@@ -7117,16 +7117,13 @@ index 0000000..d34f4d4
 +
 +bool smz3FastForward(unsigned held)
 +{
-+    bool slider = false, on = false;
++    bool on = false;
 +    if (smz3IsRun() && !gChallenge) {
-+        slider = osGet3DSliderState() > 0.02f;
-+        if (ffSlider && !slider) ffToggle = false;   // the slider back at 0 turns the bar's toggle off too
 +        u32 keys = boundKeys();
 +        for (int i = 0; i < BTN_COUNT; i++) if (inBtn[i] == BIND_FAST && (held & keys & BTN_KEYS[i])) on = true;
-+        on = on || slider || ffToggle;
++        on = on || ffToggle;
 +    } else ffToggle = false;
-+    if (slider != ffSlider || on != ffOn) dirty = true;
-+    ffSlider = slider;
++    if (on != ffOn) dirty = true;
 +    ffOn = on;
 +    return on;
 +}
@@ -7167,16 +7164,12 @@ index 0000000..d34f4d4
 +    g = noFast ? 0.35f : 1.0f;
 +    int ink = mixC(theme.bg, lit ? LIT : INK, g);
 +    barButton(xf, xf + BAR_FF_W, y, mixC(theme.bg, lit ? LIT : BORDER, g), mixC(theme.bg, lit ? LIT_BACK : BACK, g), ink, NULL);
-+    int cx = xf + (ffSlider && lit ? 12 : BAR_FF_W / 2) - 8, cy = y + SC_ROW_H / 2;
++    int cx = xf + BAR_FF_W / 2 - 8, cy = y + SC_ROW_H / 2;
 +    for (int k = 0; k < 2; k++)
 +        for (int i = 0; i < 8; i++) {   // two triangles pointing right
 +            int h = 6 - i * 6 / 8;
 +            fill(cx + k * 8 + i, cy - h, cx + k * 8 + i + 1, cy + h + 1, ink);
 +        }
-+    if (ffSlider && lit) {   // driven by the 3D slider
-+        fill(xf + BAR_FF_W - 22, cy - 7, xf + BAR_FF_W - 3, cy + 7, LIT);
-+        text(xf + BAR_FF_W - 22, cy - 7, 0x1A1004, "3D", HALIGN_CENTER, xf + BAR_FF_W - 3);
-+    }
 +}
 +
 +static bool barTap(int x, int y)
@@ -7184,7 +7177,7 @@ index 0000000..d34f4d4
 +    if (barY < 0 || y < barY || y >= barY + SC_ROW_H || x < SC_ROW_X || x >= SC_ROW_X + SC_ROW_W) return false;
 +    int xf = SC_ROW_X + SC_ROW_W - BAR_FF_W, xr = xf - 3 - BAR_RW_W;
 +    if (x >= xf) {
-+        if (!gChallenge && !ffSlider) ffToggle = !ffToggle;   // the slider, while up, decides alone
++        if (!gChallenge) ffToggle = !ffToggle;
 +    } else if (x >= xr) rewindAsk();
 +    else if (barNoteUntil && osGetTime() < barNoteUntil) return true;   // the note stands where SAVE and LOAD were: no button
 +    else if (x < SC_ROW_X + BAR_BTN_W) requestState(true);
@@ -10624,7 +10617,7 @@ index 0000000..d34f4d4
 +    case PM_COLOURS: return "The 3DS's screen shows the SNES palette pale. A shows it on the game.";
 +    case PM_ROW0: return "The item slots or the beams over the tracker's map.";
 +    case PM_ROW1: return "Missiles, Super Missiles and Power Bombs under the beams.";
-+    case PM_BAR: return "SAVE, LOAD and fast forward under the shortcuts. The 3D slider up is fast forward too.";
++    case PM_BAR: return "SAVE, LOAD and fast forward under the shortcuts.";
 +    case PM_CONFIRM: return "SAVE and LOAD from the bar or a button ask first.";
 +    case PM_OVERLAY: return "The rivals' news and the chat over the game. The strip and the CHAT tab keep them.";
 +    case PM_WGOALS: return "A notice over the game when this run adds to a world goal of the month.";
