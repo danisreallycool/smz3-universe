@@ -2778,7 +2778,7 @@ index 0000000..4b4c6ab
 +    int64_t got = 0;   // the 3DS's way out (opening the connection) is slow and uneven: halving the trip put its clock ~300 ms ahead
 +    if (find) {   // a list asked for by hand: one more try before saying there is no connection (fields: the game, "" for SMZ3)
 +        char path[48];
-+        snprintf(path, sizeof path, "/api/race/open%s%s", fields[0] ? "?game=" : "", fields);
++        snprintf(path, sizeof path, "/api/%s/open%s%s", gRaceCoop ? "coop" : "race", fields[0] ? "?game=" : "", fields);
 +        code = httpRequest("GET", path, NULL, buf, RACE_ANS_CAP);
 +        if (code < 0) { svcSleepThread(1000 * 1000 * 1000LL); code = httpRequest("GET", path, NULL, buf, RACE_ANS_CAP); }
 +    }
@@ -5192,12 +5192,12 @@ index 0000000..254cbf9
 +        smzRaceWho(u->player, u->country, who, sizeof who);
 +        if (act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"format\":\"%s\",\"size\":%d,\"public\":%s", who, ui_race_format_key(u), u->race.size, u->race.is_public ? "true" : "false");
 +        else snprintf(f, sizeof f, "%s,\"code\":\"%s\"", who, u->race.code);
-+        if (u->race.coop) snprintf(f, sizeof f, act == ACT_RACE_CREATE ? "%s" : "%s,\"code\":\"%s\"", who, u->race.code);   // a co-op room takes no format
++        if (u->race.coop && act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"public\":%s", who, u->race.is_public ? "true" : "false");   // a co-op room takes no format
 +        smzRaceForget();
 +        smzRaceSetApi(u->race.coop);
 +        smzRaceSend(act == ACT_RACE_CREATE ? "create" : "join", f, false);
 +    }
-+    else if (act == ACT_RACE_FIND) smzRaceFind();
++    else if (act == ACT_RACE_FIND) { smzRaceSetApi(u->race.coop); smzRaceFind(); }
 +    else if (act == ACT_RACE_CLOSE) smzRaceSend(u->race.coop ? "start" : "close", "", true);
 +    else if (act == ACT_RACE_KICK && slot >= 0 && slot < u->race.room.n) { snprintf(f, sizeof f, "\"pid\":\"%s\"", u->race.room.p[slot].pid); smzRaceSend("kick", f, true); }
 +    else if (act == ACT_RACE_LEAVE) smzRaceSend("leave", "", true);

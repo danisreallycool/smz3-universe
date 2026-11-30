@@ -2421,12 +2421,12 @@ index 0000000..79d760d
 +                val f = RaceClient.who(context)
 +                val coop = Smz3Native.uiRaceCoop()
 +                if (act == Act.RACE_JOIN) f.put("code", info[3])
-+                else if (!coop) f.put("format", info[0]).put("size", info[1].toInt()).put("public", info[2] == "1")   // a co-op room takes no format
++                else if (coop) f.put("public", info[2] == "1") else f.put("format", info[0]).put("size", info[1].toInt()).put("public", info[2] == "1")   // a co-op room takes no format
 +                RaceClient.forget()
 +                RaceClient.coop = coop
 +                RaceClient.send(if (act == Act.RACE_CREATE) "create" else "join", f, false)
 +            }
-+            Act.RACE_FIND -> RaceClient.find()
++            Act.RACE_FIND -> { RaceClient.coop = Smz3Native.uiRaceCoop(); RaceClient.find() }
 +            Act.RACE_CLOSE -> RaceClient.send(if (Smz3Native.uiRaceCoop()) "start" else "close", null, true)
 +            Act.RACE_KICK -> Smz3Native.uiRacePid(slot).takeIf { it.isNotEmpty() }?.let { RaceClient.send("kick", JSONObject().put("pid", it), true) }
 +            Act.RACE_LEAVE -> RaceClient.send("leave", null, true)
@@ -13977,7 +13977,7 @@ index 0000000..0392c1d
 +            "handover" -> { synchronized(lock) { token = ""; since = 0; progress = 0; events.clear(); chats.clear() }; return true }
 +        }
 +        val sent = System.currentTimeMillis()
-+        val (code0, text) = if (r.what == "open") http("GET", "/api/race/open" + RunStore.gameQuery(r.fields?.optString("game") ?: "smz3", true), null) else {
++        val (code0, text) = if (r.what == "open") http("GET", "/api/" + (if (coop) "coop" else "race") + "/open" + RunStore.gameQuery(r.fields?.optString("game") ?: "smz3", true), null) else {
 +            val body = JSONObject(r.fields?.toString() ?: "{}")
 +            if (r.withToken) body.put("token", synchronized(lock) { token })
 +            // a leave lost to the rate limit or the network would keep this player in the room

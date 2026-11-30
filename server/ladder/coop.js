@@ -1,5 +1,7 @@
 // Online co-op (docs/PLAN_COOP.md, phase 1): up to 4 players on one seed sharing their progress. Rooms live in Redis.
-//   POST /api/coop/create {install, player, country, version, game}            -> {token, id, code}; game z3, sm or smz3 (none: smz3)
+//   POST /api/coop/create {install, player, country, version, game, public?}   -> {token, id, code}; game z3, sm or smz3 (none: smz3)
+//   GET  /api/coop/open?game=z3   -> {rooms: [{code, format, size, players, creator}]}: public rooms with a free seat and
+//                                     someone in them lately, started ones too (a player can join a run at any time)
 //   POST /api/coop/join   {install, player, country, version, code, game}      -> {token, id, code}
 //   POST /api/coop/start  {token, rupees?, ammo?}   creator: makes the seed; rupees 'shared' (default) or 'own',
 //                                                   ammo (bombs, arrows) 'own' (default) or 'shared'
@@ -24,6 +26,7 @@ const LOG_KEEP = 4000;
 const EVENTS_PER_POLL = 64;
 const LOCS = 1024, BLOCK = 0x500, SM_BLOCK = 0x150, KEY_DUNGEONS = 15;
 const AWAY_MS = 15 * 1000;
+const LISTED_MS = 2 * 60 * 1000;   // a public room nobody polled for this long leaves the list
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const GAMES = { z3: true };   // ALttP alone for now; sm and smz3 rooms work too but are not offered
 
@@ -44,7 +47,11 @@ module.exports = function coop(ctx) {
   }
 
   async function load(id) { const s = await r.cmd('GET', K('room:' + id)); return s ? JSON.parse(s) : null; }
-  const store = room => r.cmd('SET', K('room:' + room.id), JSON.stringify(room), 'EX', room.state === 'open' ? OPEN_S : ROOM_S);
+  async function store(room) {
+    await r.cmd('SET', K('room:' + room.id), JSON.stringify(room), 'EX', room.state === 'open' ? OPEN_S : ROOM_S);
+    if (room.public && room.players.some(p => !p.left) && freeSeat(room) >= 0) await r.cmd('ZADD', K('open'), room.createdAt, room.id);
+    else if (room.public) await r.cmd('ZREM', K('open'), room.id);
+  }
 
   const tokenOf = (id, pid) => id + '.' + pid + '.' + hmac('coop:' + id + '.' + pid);
   function readToken(t) {
@@ -142,18 +149,36 @@ module.exports = function coop(ctx) {
 
   return function routes(req, res, url, ip) {
     const p = url.pathname;
+    if (req.method === 'GET' && p === '/api/coop/open') {
+      const game = gameOf(url.searchParams.get('game'));
+      if (!game) { fail(res, 400, 'unknown game'); return true; }
+      if (limited('co', ip, 3 * 3600)) { fail(res, 429, 'slow down'); return true; }
+      r.cmd('ZREMRANGEBYSCORE', K('open'), '-inf', String(clock() - ROOM_S * 1000)).then(() => r.cmd('ZREVRANGE', K('open'), '0', '49')).then(async ids => {
+        const rooms = [];
+        for (const id of ids || []) {
+          const room = await load(id);
+          if (!room) { await r.cmd('ZREM', K('open'), id); continue; }
+          const here = room.players.filter(q => !q.left);
+          if (room.game !== game || here.length >= SEATS || !here.some(q => clock() - q.lastSeen <= LISTED_MS)) continue;
+          const creator = here.find(q => q.pid === room.creator) || here[0];
+          rooms.push({ code: room.code, format: 'coop', size: SEATS, players: here.length, creator: creator ? creator.name : 'Player' });
+        }
+        send(res, 200, { rooms });
+      }).catch(() => fail(res, 503, 'co-op server unavailable'));
+      return true;
+    }
     if (req.method !== 'POST' || !p.startsWith('/api/coop/') || p === '/api/coop/ws') return false;
     const what = p.slice('/api/coop/'.length);
     if (what === 'poll' ? limited('cp', ip, 8 * 3 * 3600) : limited('c', ip, 3600)) { fail(res, 429, 'slow down'); return true; }
     readJson(req, res, b => {
       if (what === 'create') {
         const game = gameOf(b.game);
-        if (!onlyKeys(b, ['install', 'player', 'country', 'version', 'game']) || !validInstall(b.install) || !game) return fail(res, 400, 'invalid');
+        if (!onlyKeys(b, ['install', 'player', 'country', 'version', 'game', 'public']) || !validInstall(b.install) || !game) return fail(res, 400, 'invalid');
         if (!okVersion(b.version)) return fail(res, 409, 'version', { need: VERSION });
         if (limited('cc', ip, 30)) return fail(res, 429, 'slow down');
         return newCode().then(code => {
           const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b, 0);
-          const room = { id, code, game, version: String(b.version || ''), creator: me.pid, state: 'open', createdAt: clock(),
+          const room = { id, code, game, public: b.public === true, version: String(b.version || ''), creator: me.pid, state: 'open', createdAt: clock(),
             options: { rupees: 'shared', ammo: 'own' }, players: [me], seq: 0, log: [], locs: [], flags: {}, mflags: {},
             keys: Array.from({ length: KEY_DUNGEONS }, () => ({ count: 0, got: [], spent: [] })) };
           note(room, 'system', 0, { text: me.name + ' made the room' });

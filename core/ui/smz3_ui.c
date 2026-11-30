@@ -160,10 +160,17 @@ void ui_set_sprites(SmzUi *u, int game, const char *const *names, int n)
 }
 
 #define LOGO_MS 2000
-#define HOME_ROWS 5
-static const char *const HOME_NAMES[HOME_ROWS] = {"Start / Load game", "Online draft", "Championship", "Options", "Quit"};
-/* Quit on the start menu only where the host asks for it (the PC builds, Linux handhelds among them). */
-static int home_rows(const SmzUi *u) { return u->options_mask & UI_OPT_HOME_QUIT ? 5 : 4; }
+enum { HOME_START, HOME_DRAFT, HOME_CHAMP, HOME_COOP, HOME_OPTIONS, HOME_QUIT, HOME_ROWS };
+static const char *const HOME_NAMES[HOME_ROWS] = {"Start / Load game", "Online draft", "Championship", "Co-op", "Options", "Quit"};
+/* The rows shown, as HOME_* each: Co-op in A Link to the Past only for now (docs/PLAN_COOP.md), Quit only where the host
+ * asks for it (the PC builds, Linux handhelds among them) */
+static int home_rows(const SmzUi *u, int *row)
+{
+    int n = 0;
+    for (int r = 0; r < HOME_ROWS; r++)
+        if ((r != HOME_COOP || (u->race.coop_ok && u->game_mode == SMZ_MODE_Z3)) && (r != HOME_QUIT || u->options_mask & UI_OPT_HOME_QUIT)) row[n++] = r;
+    return n;
+}
 static const struct { int bit; const char *name, *desc; } OPTION_ROWS[] = {   /* bit 0: the Player row, -1: the Update row, -2: Credits, -3: Cloud sync, -4: Recovery code */
     {-1, "Update", ""}, {UI_OPT_BUTTONS, "Buttons and keys", ""}, {UI_OPT_VIDEO, "Video", "resolution, screen"}, {UI_OPT_SOUND, "Menu music", ""},
     {UI_OPT_SEED, "Seed code", "on the RUN tab"}, {UI_OPT_MAPRANDO, "Map Rando seeds", ""},
@@ -355,17 +362,18 @@ static void games_input(SmzUi *u, UiButton b)
 static void home_input(SmzUi *u, UiButton b)
 {
     if (b == BTN_B) { u->screen = UI_GAMES; u->notice[0] = 0; return; }
-    int rows = home_rows(u);
+    int row[HOME_ROWS], rows = home_rows(u, row);
     if (u->home_cursor >= rows) u->home_cursor = 0;
+    int r = row[u->home_cursor];
     if (b == BTN_UP || b == BTN_DOWN) u->home_cursor = (u->home_cursor + (b == BTN_UP ? rows - 1 : 1)) % rows;
     else if (b != BTN_A) return;
-    else if (u->home_cursor == 4) { u->action = ACT_OPTIONS; u->action_slot = UI_OPT_QUIT; }
-    else if (u->home_cursor == 0) u->screen = UI_SLOTS_SCREEN;
-    else if (u->home_cursor == 3) { u->screen = UI_OPTIONS; u->options_cursor = 0; }
+    else if (r == HOME_QUIT) { u->action = ACT_OPTIONS; u->action_slot = UI_OPT_QUIT; }
+    else if (r == HOME_START) u->screen = UI_SLOTS_SCREEN;
+    else if (r == HOME_OPTIONS) { u->screen = UI_OPTIONS; u->options_cursor = 0; }
     else if (!online_game(u)) snprintf(u->notice, sizeof u->notice, "Online races come later for this game");
     else if (u->race.on) {   /* one kind of race, up to 8: the first screen is there only to pick a paused race back up */
-        u->race.format = u->home_cursor == 1 ? RACE_DRAFT : 0; u->race.size = 8; u->race.cursor = 0; u->race.coop = 0;
-        u->screen = paused_row(u) ? UI_RACE_SIZE : UI_RACE_WAY;
+        u->race.format = r == HOME_DRAFT ? RACE_DRAFT : 0; u->race.size = 8; u->race.cursor = 0; u->race.coop = r == HOME_COOP;
+        u->screen = paused_row(u) && !u->race.coop ? UI_RACE_SIZE : UI_RACE_WAY;
         if (!u->player[0]) { u->name_for = 6; u->name[0] = 0; u->name_len = 0; u->key_cursor = 0; u->screen = UI_NAME; }   /* the others see this name */
     }
     else snprintf(u->notice, sizeof u->notice, "Online races need a connection");
@@ -545,9 +553,6 @@ static void race_reset(SmzUi *u) { memset(&u->race.room, 0, sizeof u->race.room)
 
 void ui_race_end(SmzUi *u) { race_reset(u); u->race.coop = 0; u->screen = UI_HOME; }
 
-/* Championship's way screen also offers Co-op in A Link to the Past (docs/PLAN_COOP.md) */
-/* ALttP alone only for now: the Super Metroid and SMZ3 co-op code (docs/coop/S4_SM_SHARING.md) is kept but not offered */
-static int coop_row(const SmzUi *u) { return u->race.coop_ok && !u->race.coop && u->race.format != RACE_DRAFT && z3_mode(u); }
 
 void ui_race_set_paused(SmzUi *u, const char *code, int64_t resume_at)
 {
@@ -625,7 +630,7 @@ static int race_rows(const SmzUi *u)
     switch (u->screen) {
     case UI_RACE_SIZE: return 1 + paused_row(u);
     case UI_RACE_FORMAT: case UI_RACE_LENGTH: case UI_RACE_PUBLIC: return 2;
-    case UI_RACE_WAY: return u->race.coop ? 2 : 3 + coop_row(u);
+    case UI_RACE_WAY: return 3;
     case UI_RACE_LIST: return u->race.room_count;
     case UI_RACE_ROOM: return u->race.room.n + (!strcmp(u->race.room.you, u->race.room.creator));   /* the creator also has Close */
     case UI_RACE_READY: return 3;
@@ -658,11 +663,11 @@ static void race_input(SmzUi *u, UiButton b)
     if (b == BTN_B) {
         switch (u->screen) {
         case UI_RACE_SIZE: u->screen = UI_HOME; break;
-        case UI_RACE_WAY: if (u->race.coop) { u->race.coop = 0; *c = 3; } else if (paused_row(u)) { u->screen = UI_RACE_SIZE; *c = paused_row(u); } else u->screen = UI_HOME; break;
+        case UI_RACE_WAY: if (u->race.coop) { u->race.coop = 0; u->screen = UI_HOME; } else if (paused_row(u)) { u->screen = UI_RACE_SIZE; *c = paused_row(u); } else u->screen = UI_HOME; break;
         case UI_RACE_FORMAT: u->screen = UI_RACE_WAY; *c = 0; break;
         case UI_RACE_LENGTH: u->screen = UI_RACE_FORMAT; *c = 1; break;
         case UI_RACE_PUBLIC:
-            if (u->race.format == RACE_DRAFT || sm_mode(u)) { u->screen = UI_RACE_WAY; *c = 0; break; }
+            if (u->race.format == RACE_DRAFT || sm_mode(u) || u->race.coop) { u->screen = UI_RACE_WAY; *c = 0; break; }
             u->screen = u->race.format ? UI_RACE_LENGTH : UI_RACE_FORMAT; *c = u->race.format ? u->race.format - 1 : 0;
             break;
         case UI_RACE_LIST: u->screen = UI_RACE_WAY; *c = 2; break;
@@ -680,9 +685,7 @@ static void race_input(SmzUi *u, UiButton b)
         break;
     }
     case UI_RACE_WAY:
-        if (u->race.coop && *c == 0) { race_reset(u); u->action = ACT_RACE_CREATE; u->screen = UI_BUSY; snprintf(u->status, sizeof u->status, "Making the room..."); }
-        else if (*c == 3) { u->race.coop = 1; *c = 0; }
-        else if (*c == 0) { u->race.format = u->race.format == RACE_DRAFT ? RACE_DRAFT : 0; u->screen = u->race.format == RACE_DRAFT || sm_mode(u) ? UI_RACE_PUBLIC : UI_RACE_FORMAT; *c = 0; }   /* Super Metroid: Full only */
+        if (*c == 0) { u->race.format = u->race.format == RACE_DRAFT ? RACE_DRAFT : 0; u->screen = u->race.format == RACE_DRAFT || sm_mode(u) || u->race.coop ? UI_RACE_PUBLIC : UI_RACE_FORMAT; *c = 0; }   /* Super Metroid and co-op: no format */
         else if (*c == 1) { u->name_for = 2; u->name[0] = 0; u->name_len = 0; u->key_cursor = 0; u->screen = UI_NAME; }
         else { u->race.rooms_loaded = 0; u->race.room_count = 0; u->screen = UI_RACE_LIST; *c = 0; u->race.find_ms = 0; u->action = ACT_RACE_FIND; }
         break;
@@ -2482,15 +2485,15 @@ static void race_draw(SmzUi *u)
             text(u, 10, 144, C_DIM, 0, "Up to 4 players on one seed, sharing items and keys");
             race_row(u, 0, 36, "Create a room", "", C_TEXT);
             race_row(u, 1, 70, "Join with a code", "", C_TEXT);
+            race_row(u, 2, 104, "Find a room", "public rooms", C_TEXT);
             legend(u, "A Choose  B Back");
             break;
         }
         title(u, u->race.format == RACE_DRAFT ? "Online draft" : "Championship");
-        text(u, 10, coop_row(u) ? 172 : 144, C_DIM, 0, "2 to 8 players: start once the ones you want are in");
+        text(u, 10, 144, C_DIM, 0, "2 to 8 players: start once the ones you want are in");
         race_row(u, 0, 36, "Create a room", "", C_TEXT);
         race_row(u, 1, 70, "Join with a code", "", C_TEXT);
         race_row(u, 2, 104, "Find a race", "public rooms", C_TEXT);
-        if (coop_row(u)) race_row(u, 3, 138, "Co-op", "play together, 1 to 4", C_TEXT);
         legend(u, "A Choose  B Back");
         break;
     case UI_RACE_FORMAT:
@@ -2506,13 +2509,13 @@ static void race_draw(SmzUi *u)
         legend(u, "A Choose  B Back");
         break;
     case UI_RACE_PUBLIC:
-        title(u, "New room");
+        title(u, u->race.coop ? "New co-op room" : "New room");
         race_row(u, 0, 36, "Private room", "only with its code", C_TEXT);
-        race_row(u, 1, 70, "Public room", "listed in Find a race", C_TEXT);
+        race_row(u, 1, 70, "Public room", u->race.coop ? "listed in Find a room" : "listed in Find a race", C_TEXT);
         legend(u, "A Make it  B Back");
         break;
     case UI_RACE_LIST:
-        snprintf(buf, sizeof buf, "Find a race - %s", GAME_NAMES[u->game_mode]);
+        snprintf(buf, sizeof buf, "%s - %s", u->race.coop ? "Find a co-op room" : "Find a race", GAME_NAMES[u->game_mode]);
         title(u, buf);
         if (!u->race.room_count)
             text(u, UI_W / 2, 100, C_DIM, 1, u->race.rooms_loaded == 0 ? "Looking..." : u->race.rooms_loaded < 0 ? "No connection" : "No open rooms right now");
@@ -2867,21 +2870,24 @@ void ui_draw(SmzUi *u)
         site_mark(u);
         break;
     }
-    case UI_HOME:
+    case UI_HOME: {
         put(u, 2, UI_W / 2 - 16, 10, 32, 32, C_TEXT, 0, GAME_PICS[u->game_mode]);
         text(u, UI_W / 2, 48, C_ACCENT, 1, GAME_NAMES[u->game_mode]);
-        for (int r = 0, n = home_rows(u), pitch = n > 4 ? 28 : 34, h = n > 4 ? 24 : 28; r < n; r++) {   /* five rows: closer, above the notice line */
-            int y = (n > 4 ? 64 : 70) + r * pitch, off = (r == 1 || r == 2) && (!u->race.on || !online_game(u));   /* the online rows, without a connection */
+        int hrow[HOME_ROWS], n = home_rows(u, hrow), pitch = n > 5 ? 24 : n > 4 ? 28 : 34, h = n > 5 ? 21 : n > 4 ? 24 : 28;   /* more rows: closer, above the notice line */
+        for (int r = 0; r < n; r++) {
+            int id = hrow[r], y = (n > 5 ? 62 : n > 4 ? 64 : 70) + r * pitch;
+            int off = (id == HOME_DRAFT || id == HOME_CHAMP || id == HOME_COOP) && (!u->race.on || !online_game(u));   /* the online rows, without a connection */
             rect(u, 24, y, UI_W - 48, h, r == u->home_cursor ? C_SEL : C_PANEL);
             rect(u, 24, y, 5, h, off ? C_DIM : C_ACCENT);
             hit(u, H_HOME, r, 24, y, UI_W - 48, h);
-            text(u, 38, y + h / 2 - 6, off ? C_DIM : C_TEXT, 0, HOME_NAMES[r]);
+            text(u, 38, y + h / 2 - 6, off ? C_DIM : C_TEXT, 0, HOME_NAMES[id]);
             if (off) text(u, UI_W - 32, y + h / 2 - 6, C_DIM, 2, "Offline");
         }
         if (u->notice[0]) text(u, UI_W / 2, UI_H - 30, C_WARN, 1, u->notice);
         else if (u->update[0]) { snprintf(buf, sizeof buf, "%s is out: Options > Update", u->update); text(u, UI_W / 2, UI_H - 30, C_GOLD, 1, buf); }
         legend(u, "A Choose  B Games");
         break;
+    }
     case UI_CREDITS: {
         title(u, "Credits");
         int shown = CREDITS_SHOWN, top = u->credits_scroll, more = CREDITS_COUNT > shown;

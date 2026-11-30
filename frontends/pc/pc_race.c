@@ -66,7 +66,7 @@ static int request(const char *what, const char *fields, int with_token, int fin
     int64_t sent = online_now_ms();
     if (find) {   /* fields: the game whose rooms are listed, "" for SMZ3's */
         char path[48];
-        snprintf(path, sizeof path, "/api/race/open%s%s", fields[0] ? "?game=" : "", fields);
+        snprintf(path, sizeof path, "/api/%s/open%s%s", coop_api ? "coop" : "race", fields[0] ? "?game=" : "", fields);
         code = online_http("GET", path, NULL, buf, ANS_CAP);
     }
     else {

@@ -3856,12 +3856,12 @@ static void window_main(int start_slot)
                 race_who(who, sizeof who);
                 if (act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"format\":\"%s\",\"size\":%d,\"public\":%s", who, ui_race_format_key(&ui), ui.race.size, ui.race.is_public ? "true" : "false");
                 else snprintf(f, sizeof f, "%s,\"code\":\"%s\"", who, ui.race.code);
-                if (ui.race.coop) snprintf(f, sizeof f, act == ACT_RACE_CREATE ? "%s" : "%s,\"code\":\"%s\"", who, ui.race.code);   /* a co-op room takes no format */
+                if (ui.race.coop && act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"public\":%s", who, ui.race.is_public ? "true" : "false");   /* a co-op room takes no format */
                 race_forget();
                 race_set_api(ui.race.coop);
                 race_send(act == ACT_RACE_CREATE ? "create" : "join", f, 0);
             }
-            else if (act == ACT_RACE_FIND) race_find(ui.game_mode == SMZ_MODE_SMZ3 ? "" : smz_mode_id(ui.game_mode));
+            else if (act == ACT_RACE_FIND) { race_set_api(ui.race.coop); race_find(ui.game_mode == SMZ_MODE_SMZ3 ? "" : smz_mode_id(ui.game_mode)); }
             else if (act == ACT_RACE_CLOSE) race_send(ui.race.coop ? "start" : "close", "", 1);
             else if (act == ACT_RACE_KICK && slot >= 0 && slot < ui.race.room.n) { char f[48]; snprintf(f, sizeof f, "\"pid\":\"%s\"", ui.race.room.p[slot].pid); race_send("kick", f, 1); }
             else if (act == ACT_RACE_LEAVE) race_send("leave", "", 1);

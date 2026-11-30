@@ -255,8 +255,9 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
   the others' events after `esince` in `events`. Rooms (`server/ladder/coop.js`): create, join by code, up to 4 seats, the host's seed
   settings, everyone on the same app version; the room keeps the merged state so a player who comes back gets it all.
 - The client side is one shared C module (`core/coop/`), used by PC, web and 3DS directly and by Android through JNI.
-- PC and web (first host): Championship shows a Co-op row in A Link to the Past (`race.coop_ok`, set by the host), with
-  Create a room and Join with a code. The room screen is the race's, with Start co-op for the creator (one player is
+- PC and web (first host): the start menu shows a Co-op row in A Link to the Past (`race.coop_ok`, set by the host), with
+  Create a room (private, or public and listed), Join with a code and Find a room (`GET /api/coop/open`: public rooms
+  with a free seat and someone in them lately, running ones too). The room screen is the race's, with Start co-op for the creator (one player is
   enough; others can join a running room and get its state). The race thread (`pc_race.c`) talks to `/api/coop/` and
   its poll carries `coop_poll_fields`; the run is built in `COOP_SLOT` from the room's settings, and `pc_coop.c` runs
   `smz_coop_frame` after every emulated frame and shows the partners' finds as notes. Leaving the run keeps the room:
