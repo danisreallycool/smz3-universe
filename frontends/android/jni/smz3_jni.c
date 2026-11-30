@@ -1794,3 +1794,228 @@ JNIEXPORT jstring JNICALL NATIVE(routeRooms)(JNIEnv *env, jclass cls)
     smz_route_toggle_rooms(&g_route);
     return route_file_text(env);
 }
+
+/* ---- online co-op (core/coop, docs/PLAN_COOP.md): the game's process plays the room's run. LibretroDroid calls coop_hook
+ * after every emulated frame, the room's poll (RaceClient) carries coopPollFields, and a thread keeps the fast channel. ---- */
+
+#include <unistd.h>
+#include "smz3_coop.h"
+#include "smz3_coop_pose.h"
+#include "smz3_ws.h"
+#include "sm_patch.h"
+
+static pthread_mutex_t g_co_lock = PTHREAD_MUTEX_INITIALIZER;
+static SmzCoop g_co;
+static SmzTracker g_co_trk;   /* only started and cleared, read every CO_TRACK_FRAMES */
+static uint8_t *g_co_rom;
+static int g_co_where[5], g_co_shown, g_co_sent;
+static unsigned g_co_frames;
+static char g_co_room[8], g_co_host[128];
+static int g_co_port = 80;
+static uint8_t g_pose_mine[SMZ_POSE_MAX];
+static int g_pose_len;
+static SmzPoses g_poses;
+static int g_fast_started;
+#define CO_TRACK_FRAMES 6
+
+static void co_track(const uint8_t *w, size_t wl, const uint8_t *s, size_t sl)
+{
+    smz3_game game = smz3_current_game(s, sl);
+    g_co_trk.started = game != SMZ3_GAME_NONE && smz3_started(w, wl, s, sl);
+    if (!g_co_trk.started) return;
+    for (unsigned i = 0; i < smz3_location_count && i < SMZ_TRK_MAX_LOCS; i++)
+        g_co_trk.cleared[i] = smz3_location_cleared(&smz3_locations[i], game, w, wl, s, sl) > 0;
+}
+
+/* LibretroDroid::FrameHook: on the emulation thread, under the core's lock */
+static void coop_hook(uint8_t *wram, size_t wl, uint8_t *sram, size_t sl)
+{
+    pthread_mutex_lock(&g_co_lock);
+    if (g_co.on && wram) {
+        smz_coop_set_sram(&g_co, sram, sl);   /* the live save RAM: Super Metroid's receive queue is there */
+        if (sram && g_co_frames++ % CO_TRACK_FRAMES == 0) co_track(wram, wl, sram, sl);
+        smz_coop_frame(&g_co, wram, wl, &g_co_trk);
+        smz_coop_where(wram, wl, g_co_where);
+        if (!g_co.sm) {   /* the puppet is Link's; Samus has none yet */
+            int n = smz_pose_mine(wram, wl, g_pose_mine);
+            if (n) g_pose_len = n;
+            smz_pose_apply(&g_poses, wram, wl, g_co.seat, smz3_ws_ms());
+        }
+    }
+    pthread_mutex_unlock(&g_co_lock);
+}
+
+/* Connects once the seat is known, sends this player's pose every SMZ_POSE_MS and files the partners' */
+static void *fast_loop(void *arg)
+{
+    (void)arg;
+    smz3_ws *ws = NULL;
+    uint32_t sent = 0, retry = 0;
+    char want[16] = "";
+    for (;;) {
+        pthread_mutex_lock(&g_co_lock);
+        int on = g_co.on && g_co.seat >= 0 && g_co_room[0];
+        char key[16], host[128], room[8];
+        snprintf(key, sizeof key, "%s/%d", g_co_room, g_co.seat);
+        snprintf(host, sizeof host, "%s", g_co_host);
+        snprintf(room, sizeof room, "%s", g_co_room);
+        int port = g_co_port, seat = g_co.seat;
+        uint8_t mine[SMZ_POSE_MAX];
+        int mlen = g_pose_len ? g_pose_len : SMZ_POSE_LEN;
+        memcpy(mine, g_pose_mine, (size_t)mlen);
+        pthread_mutex_unlock(&g_co_lock);
+        uint32_t now = smz3_ws_ms();
+        if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
+        if (!ws && on && now - retry > 3000) {
+            retry = now;
+            char path[96], err[96];
+            snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%d", room, seat);
+            ws = smz3_ws_open(host, port, path, 5000, err, sizeof err);
+            snprintf(want, sizeof want, "%s", key);
+        }
+        if (ws) {
+            uint8_t in[SMZ3_WS_MAX];
+            int n;
+            while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0) {
+                pthread_mutex_lock(&g_co_lock);
+                smz_pose_in(&g_poses, in, n, now);
+                pthread_mutex_unlock(&g_co_lock);
+            }
+            if (n < 0 || (now - sent >= SMZ_POSE_MS && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
+            else if (now - sent >= SMZ_POSE_MS) sent = now;
+        }
+        usleep(on ? 10000 : 100000);
+    }
+    return NULL;
+}
+
+/* The co-op run starts: its ROM (a partner's item is read from it), the room code and the online server's address. */
+JNIEXPORT jboolean JNICALL NATIVE(coopBegin)(JNIEnv *env, jclass cls, jbyteArray rom, jstring room, jstring server)
+{
+    jsize n = (*env)->GetArrayLength(env, rom);
+    const char *r = (*env)->GetStringUTFChars(env, room, NULL);
+    const char *s = (*env)->GetStringUTFChars(env, server, NULL);
+    pthread_mutex_lock(&g_co_lock);
+    snprintf(g_co_room, sizeof g_co_room, "%s", r);
+    const char *h = strstr(s, "://");   /* ws:// on port 80 unless the address names a port */
+    snprintf(g_co_host, sizeof g_co_host, "%s", h ? h + 3 : s);
+    g_co_host[strcspn(g_co_host, "/")] = 0;
+    char *colon = strchr(g_co_host, ':');
+    g_co_port = colon ? atoi(colon + 1) : 80;
+    if (colon) *colon = 0;
+    free(g_co_rom);
+    g_co_rom = malloc((size_t)n);
+    if (g_co_rom) (*env)->GetByteArrayRegion(env, rom, 0, n, (jbyte *)g_co_rom);
+    smz_coop_reset(&g_co, -1, 1, g_co_rom, g_co_rom ? (size_t)n : 0);   /* the seat and the room's rupee rule come with the first poll */
+    g_co.on = g_co_rom != NULL;
+    memset(&g_co_trk, 0, sizeof g_co_trk);
+    smz_pose_reset(&g_poses);
+    g_pose_len = 0;
+    g_co_shown = 0;
+    memset(g_co_where, 0, sizeof g_co_where);
+    int ok = g_co.on;
+    pthread_mutex_unlock(&g_co_lock);
+    if (ok && !g_fast_started) {
+        pthread_t t;
+        if (!pthread_create(&t, NULL, fast_loop, NULL)) { pthread_detach(t); g_fast_started = 1; }
+    }
+    (*env)->ReleaseStringUTFChars(env, room, r);
+    (*env)->ReleaseStringUTFChars(env, server, s);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL NATIVE(coopEnd)(JNIEnv *env, jclass cls)
+{
+    pthread_mutex_lock(&g_co_lock);
+    g_co.on = 0;
+    g_co.rom = NULL;
+    free(g_co_rom);
+    g_co_rom = NULL;
+    pthread_mutex_unlock(&g_co_lock);
+}
+
+/* coop_hook's address, for LibretroDroid.setFrameHook */
+JNIEXPORT jlong JNICALL NATIVE(coopHook)(JNIEnv *env, jclass cls) { return (jlong)(intptr_t)coop_hook; }
+
+/* The poll's co-op fields without braces (esince, events, where); coopPollDone drops the events once answered. */
+JNIEXPORT jstring JNICALL NATIVE(coopPollFields)(JNIEnv *env, jclass cls)
+{
+    static char out[8192];
+    pthread_mutex_lock(&g_co_lock);
+    g_co_sent = 0;
+    int k = snprintf(out, sizeof out, "\"esince\":%lld,\"events\":", g_co.on ? g_co.since : 0LL);
+    if (!g_co.on || smz_coop_events_json(&g_co, out + k, sizeof out - k, &g_co_sent) < 0) { k += snprintf(out + k, sizeof out - k, "[]"); g_co_sent = 0; }
+    else k += (int)strlen(out + k);
+    if (g_co.on) snprintf(out + k, sizeof out - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", g_co_where[0], g_co_where[1], g_co_where[2], g_co_where[3], g_co_where[4]);
+    jstring r = (*env)->NewStringUTF(env, out);
+    pthread_mutex_unlock(&g_co_lock);
+    return r;
+}
+
+/* A poll the server answered (200) */
+JNIEXPORT void JNICALL NATIVE(coopPollDone)(JNIEnv *env, jclass cls, jstring answer)
+{
+    const char *a = (*env)->GetStringUTFChars(env, answer, NULL);
+    pthread_mutex_lock(&g_co_lock);
+    if (g_co.on) {
+        smz_coop_sent(&g_co, g_co_sent);
+        const char *o = strstr(a, "\"rupees\":\"");   /* the room's options: rupees shared or each player's own */
+        if (o) g_co.rupees_shared = !strncmp(o + 10, "shared", 6);
+        smz_coop_take_json(&g_co, a);
+    }
+    g_co_sent = 0;
+    pthread_mutex_unlock(&g_co_lock);
+    (*env)->ReleaseStringUTFChars(env, answer, a);
+}
+
+/* The newest "Name found X" not shown yet, else null */
+JNIEXPORT jstring JNICALL NATIVE(coopNotice)(JNIEnv *env, jclass cls)
+{
+    char t[96];
+    pthread_mutex_lock(&g_co_lock);
+    int fresh = g_co.on && g_co.notice_seq != g_co_shown;
+    if (fresh) { g_co_shown = g_co.notice_seq; snprintf(t, sizeof t, "%s", g_co.notice); }
+    pthread_mutex_unlock(&g_co_lock);
+    return fresh ? (*env)->NewStringUTF(env, t) : NULL;
+}
+
+/* A co-op run's ROM. A Link to the Past alone: the item shortcuts if missing, the give hook and the puppet, checksum.
+ * Super Metroid alone (sm): the base patch's receive queue and the room's player names. False when it cannot be done. */
+JNIEXPORT jboolean JNICALL NATIVE(coopRom)(JNIEnv *env, jclass cls, jbyteArray rom, jboolean sm)
+{
+    jsize n = (*env)->GetArrayLength(env, rom);
+    if (sm ? n < SM_ROM_SIZE : n != 0x200000) return JNI_FALSE;
+    jbyte *b = (*env)->GetByteArrayElements(env, rom, NULL);
+    int ok = 1;
+    if (sm) {
+        const char *names[4] = {0};
+        for (int i = 0; i < g_ui.race.room.n && i < 4; i++) names[i] = g_ui.race.room.p[i].name;
+        sm_rom_coop((uint8_t *)b, names);
+    } else {
+        z3_rom_shortcut_hooks((uint8_t *)b);
+        ok = z3_rom_coop_hooks((uint8_t *)b) == 0;
+        if (ok) z3_rom_update_checksum((uint8_t *)b);
+    }
+    (*env)->ReleaseByteArrayElements(env, rom, b, ok ? 0 : JNI_ABORT);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+/* The co-op room's run settings in the app's format: the room's, with the Link picked; no race marks. "" when they do not fit. */
+JNIEXPORT jstring JNICALL NATIVE(coopSettingsJson)(JNIEnv *env, jclass cls)
+{
+    static SmzUi u;
+    char buf[4096];
+    if (g_ui.race.room.settings[0] != '{') return (*env)->NewStringUTF(env, "");
+    u = g_ui;
+    ui_preset(&u, 1);
+    ui_apply_run_settings(&u, g_ui.race.room.settings);
+    u.value[UIO_LINK] = g_ui.value[UIO_LINK]; u.value[UIO_SAMUS] = g_ui.value[UIO_SAMUS];
+    u.value[UIO_PLANDO] = 0;
+    snprintf(u.start_label, sizeof u.start_label, "Co-op %s", g_ui.race.room.code);
+    if (ui_settings_json(&u, 1, buf, sizeof buf) < 0) buf[0] = 0;
+    return (*env)->NewStringUTF(env, buf);
+}
+
+JNIEXPORT void JNICALL NATIVE(uiCoopEnable)(JNIEnv *env, jclass cls, jboolean on) { g_ui.race.coop_ok = on; }
+/* The race screens are a co-op room's (Championship's Co-op row) */
+JNIEXPORT jboolean JNICALL NATIVE(uiRaceCoop)(JNIEnv *env, jclass cls) { return g_ui.race.coop ? JNI_TRUE : JNI_FALSE; }

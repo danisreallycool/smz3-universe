@@ -276,6 +276,14 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
   partner's item is read from the ROM the emulator has loaded, so the host keeps no copy of it. The partners' finds show
   as the game's top right notes. The fast channel runs in its own thread below the game's priority, and soc:u is up
   only while a co-op run plays.
+- Android: the same Co-op row and room screens (`uiCoopEnable`, `uiRaceCoop` in `frontends/android/jni/smz3_jni.c`);
+  `RaceClient.coop` sends the room's requests to `/api/coop/`. On Start co-op the menu builds the run in
+  `RaceClient.COOP_SLOT` with `z3_rom_coop_hooks` (Super Metroid: `sm_rom_coop` with the room's names) already in the ROM
+  file, and keeps it while `runs/slot<COOP_SLOT>.coop` holds the same room code. The game runs in its own process: `Smz3CoopOverlay` takes the room's token over, calls
+  `coopBegin`, and hands `coopHook` to LibretroDroid's frame hook (`patches/libretrodroid-readmemory.patch`), so
+  `smz_coop_frame` and the puppet's `smz_pose_mine`/`smz_pose_apply` (ALttP only) run on the emulator's own work RAM after
+  every frame, on the emulation thread, with the live save RAM handed to `smz_coop_set_sram`. The poll carries `coopPollFields` and its answer goes to `coopPollDone`; a native thread keeps
+  the fast channel; the partners' finds show top left for four seconds.
 
 ## Decisions (owner, 2026-11-30)
 

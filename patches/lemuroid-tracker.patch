@@ -1456,10 +1456,10 @@ index 0000000..5004db1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
 new file mode 100644
-index 0000000..ec2d986
+index 0000000..79d760d
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
-@@ -0,0 +1,1283 @@
+@@ -0,0 +1,1330 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.graphics.Paint
@@ -1687,10 +1687,11 @@ index 0000000..ec2d986
 +    }
 +    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
 +    val rejoining = remember { booleanArrayOf(false) }   // "Back to the race" after a crash: the join's answer decides
-+    val startRace = {   // the game's process takes the room over; a race is played once
-+        RunStore.load(context, RaceClient.SLOT)?.let {
++    val startRace = {   // the game's process takes the room over; a race is played once, a co-op room's run is kept
++        val coop = Smz3Native.uiRaceCoop()
++        RunStore.load(context, if (coop) RaceClient.COOP_SLOT else RaceClient.SLOT)?.let {
 +            rejoining[0] = false
-+            if (RaceClient.live(context)?.code != Smz3Native.uiRaceInfo()[4]) RaceClient.forgetLive(context)   // another race's autosave
++            if (!coop && RaceClient.live(context)?.code != Smz3Native.uiRaceInfo()[4]) RaceClient.forgetLive(context)   // another race's autosave
 +            RaceClient.handOver()
 +            play(it, false)
 +            Smz3Native.uiRaceEnd()
@@ -1820,6 +1821,7 @@ index 0000000..ec2d986
 +        Smz3Native.uiLadderEnable(true)
 +        Smz3Native.uiDailyEnable(true)
 +        Smz3Native.uiRaceEnable(true)
++        Smz3Native.uiCoopEnable(true)
 +        RaceClient.init(context)
 +        racePausedRow(context)
 +        Smz3Native.uiHomeEnable(UI_OPT_BUTTONS or UI_OPT_SOUND or UI_OPT_SEED or UI_OPT_QUIT)
@@ -2249,7 +2251,45 @@ index 0000000..ec2d986
 +        }
 +    }
 +
++    /** A co-op room starts (or this device comes back to it): its run is made in the co-op slot unless the one there is
++     * this room's, then [then] plays it. */
++    fun buildCoop(then: () -> Unit) {
++        scope.launch {
++            val outcome = runCatching {
++                val code = Smz3Native.uiRaceInfo()[4]
++                val kept = RunStore.load(context, RaceClient.COOP_SLOT)
++                val same = runCatching { RaceClient.coopFile(context).readText() }.getOrDefault("") == code
++                if (same && kept != null && File(kept.romPath).exists()) return@runCatching
++                val (sm, z3) = onlineBases() ?: error(singleRomMissing() ?: "Add the ALttP JP ROM first")
++                val made = Smz3Native.coopSettingsJson().ifEmpty { error("The room's settings do not fit") }
++                if (MapRando.isMapRando(made)) error("Map Rando runs have no co-op")
++                Smz3Native.uiSetPlando(null)
++                val (rom, usedSeed, raw) = onlineGame(sm, z3, made)
++                if (!Smz3Native.coopRom(rom, RunStore.mode == "sm")) error("This co-op run cannot be played")
++                val settings = JSONObject(raw)
++                RunStore.delete(context, RaceClient.COOP_SLOT)
++                RunStore.goalsFile(context, RaceClient.COOP_SLOT).delete()
++                val romFile = RunStore.newRomFile(context, usedSeed, raw)
++                romFile.writeBytes(rom)
++                val totals = Smz3Native.summarize(ByteArray(0), ByteArray(0))
++                RunStore.save(
++                    context,
++                    Run(
++                        slot = RaceClient.COOP_SLOT, name = "Co-op $code", gameId = 0, createdAt = System.currentTimeMillis(),
++                        zeldaTotal = totals[3], metroidTotal = totals[5], keysanity = settings.optString("keysanity") != "None",
++                        logic = "Vanilla", romPath = romFile.path, seed = usedSeed, settings = raw, mapMode = settings.optString("mapMode", "all"),
++                    ),
++                )
++                RaceClient.coopFile(context).writeText(code)
++            }.onFailure { android.util.Log.e("NativeMenu", "co-op build failed", it) }
++            val failed = outcome.exceptionOrNull()
++            if (failed != null) Smz3Native.uiRaceFail((failed.message ?: "Cannot make the co-op run").take(31)) else then()
++            version++
++        }
++    }
++
 +    fun resumePausedRace(p: RaceClient.Paused, run: Run) {
++        RaceClient.coop = false
 +        RaceClient.resumePaused(context, p)
 +        RaceClient.handOver()
 +        play(run, false)
@@ -2379,17 +2419,23 @@ index 0000000..ec2d986
 +            Act.RACE_CREATE, Act.RACE_JOIN -> {
 +                val info = Smz3Native.uiRaceInfo()
 +                val f = RaceClient.who(context)
-+                if (act == Act.RACE_CREATE) f.put("format", info[0]).put("size", info[1].toInt()).put("public", info[2] == "1") else f.put("code", info[3])
++                val coop = Smz3Native.uiRaceCoop()
++                if (act == Act.RACE_JOIN) f.put("code", info[3])
++                else if (!coop) f.put("format", info[0]).put("size", info[1].toInt()).put("public", info[2] == "1")   // a co-op room takes no format
 +                RaceClient.forget()
++                RaceClient.coop = coop
 +                RaceClient.send(if (act == Act.RACE_CREATE) "create" else "join", f, false)
 +            }
 +            Act.RACE_FIND -> RaceClient.find()
-+            Act.RACE_CLOSE -> RaceClient.send("close", null, true)
++            Act.RACE_CLOSE -> RaceClient.send(if (Smz3Native.uiRaceCoop()) "start" else "close", null, true)
 +            Act.RACE_KICK -> Smz3Native.uiRacePid(slot).takeIf { it.isNotEmpty() }?.let { RaceClient.send("kick", JSONObject().put("pid", it), true) }
 +            Act.RACE_LEAVE -> RaceClient.send("leave", null, true)
 +            Act.RACE_READY -> buildRace()
 +            Act.UPDATE -> update()
-+            Act.RACE_START -> if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) startRace() else raceStartLater.set(true)
++            Act.RACE_START -> {
++                val go: () -> Unit = { if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) startRace() else raceStartLater.set(true) }
++                if (Smz3Native.uiRaceCoop()) buildCoop(go) else go()   // a co-op run is built when the room starts: no ready room
++            }
 +            Act.RACE_RESUME -> {   // the paused race: its game loads the state kept and tells the server
 +                val p = RaceClient.paused(context)
 +                val run = RunStore.load(context, RaceClient.SLOT)
@@ -2399,6 +2445,7 @@ index 0000000..ec2d986
 +                else {   // left running by a crash: the same device joins again and gets its seat back; the room's state decides
 +                    rejoining[0] = true
 +                    RaceClient.forget()
++                    RaceClient.coop = false
 +                    RaceClient.send("join", RaceClient.who(context).put("code", live!!.code), false)
 +                }
 +            }
@@ -3883,7 +3930,7 @@ index b3a4e58..2eeede2 100644
          if (activity.isBusy()) {
              activity.activity().displayToast(R.string.game_interactory_busy)
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
-index 6d06420..f1b3c41 100644
+index 6d06420..807609f 100644
 --- a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/BaseGameActivity.kt
 @@ -21,6 +21,7 @@ import com.swordfish.lemuroid.app.shared.ImmersiveActivity
@@ -3894,13 +3941,14 @@ index 6d06420..f1b3c41 100644
  import com.swordfish.lemuroid.app.shared.input.InputDeviceManager
  import com.swordfish.lemuroid.app.shared.rumble.RumbleManager
  import com.swordfish.lemuroid.app.shared.settings.ControllerConfigsManager
-@@ -87,13 +88,22 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -87,13 +88,23 @@ abstract class BaseGameActivity : ImmersiveActivity() {
      private lateinit var baseGameScreenViewModel: BaseGameScreenViewModel
  
      private val startGameTime = System.currentTimeMillis()
 +    private var dailyOverlay: com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3DailyOverlay? = null
 +    private var raceOverlay: com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3RaceOverlay? = null
 +    private var worldGoalNotice: com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3WorldGoalNotice? = null
++    private var coopOverlay: com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3CoopOverlay? = null
      private var finishTriggered = false
 +    private var touchControlsShown = false
  
@@ -3917,17 +3965,18 @@ index 6d06420..f1b3c41 100644
          systemCoreConfig = intent.getSerializableExtra(EXTRA_SYSTEM_CORE_CONFIG) as SystemCoreConfig
          system = GameSystem.findById(game.systemId)
  
-@@ -126,6 +136,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -126,6 +137,10 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
          }
 +        dailyOverlay = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3DailyOverlay(this) { baseGameScreenViewModel.requestFinish() }.also { it.start() }
 +        raceOverlay = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3RaceOverlay(this) { baseGameScreenViewModel.requestFinish() }.also { it.start() }
 +        worldGoalNotice = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3WorldGoalNotice(this).also { it.start() }
++        coopOverlay = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3CoopOverlay(this).also { it.start() }
  
          lifecycleScope.launch {
              baseGameScreenViewModel.loadGame(
-@@ -141,10 +154,14 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -141,10 +156,14 @@ abstract class BaseGameActivity : ImmersiveActivity() {
              this,
              object : OnBackPressedCallback(true) {
                  override fun handleOnBackPressed() {
@@ -3943,7 +3992,7 @@ index 6d06420..f1b3c41 100644
  
          initialiseFlows()
      }
-@@ -152,10 +169,36 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -152,10 +171,36 @@ abstract class BaseGameActivity : ImmersiveActivity() {
      @Composable
      abstract fun GameScreen(viewModel: BaseGameScreenViewModel)
  
@@ -3980,7 +4029,7 @@ index 6d06420..f1b3c41 100644
      }
  
      private fun setUpExceptionsHandler() {
-@@ -204,19 +247,22 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -204,19 +249,22 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                      baseGameScreenViewModel.retroGameView.retroGameView?.getAvailableDisks() ?: 0,
                  )
                  this.putExtra(GameMenuContract.EXTRA_GAME, game)
@@ -4006,7 +4055,7 @@ index 6d06420..f1b3c41 100644
              }
          startActivityForResult(intent, DIALOG_REQUEST)
          overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-@@ -244,7 +290,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -244,7 +292,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                              it.currentTiltConfiguration,
                              it.tiltConfigurations,
                          )
@@ -4015,7 +4064,7 @@ index 6d06420..f1b3c41 100644
                      is GameViewModelSideEffects.UiEffect.SuccessfulFinish -> performSuccessfulActivityFinish()
                      is GameViewModelSideEffects.UiEffect.FailureFinish -> performErrorFinish(it.message)
                      is GameViewModelSideEffects.UiEffect.SaveQuickSave -> performSaveQuickSave()
-@@ -262,11 +308,57 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -262,11 +310,57 @@ abstract class BaseGameActivity : ImmersiveActivity() {
          baseGameScreenViewModel.loadQuickSave()
      }
  
@@ -4073,15 +4122,16 @@ index 6d06420..f1b3c41 100644
          val handled = baseGameScreenViewModel.sendMotionEvent(event)
          if (handled) {
              return true
-@@ -331,6 +423,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -331,6 +425,8 @@ abstract class BaseGameActivity : ImmersiveActivity() {
  
      private fun finishAndExitProcess() {
          onFinishTriggered()
 +        raceOverlay?.stop(true)   // the leave goes out now: the process can end before onDestroy
++        coopOverlay?.stop(true)
          GlobalScope.launch {
              delay(animationDuration().toLong())
              GameService.requestTermination()
-@@ -343,7 +436,13 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -343,7 +439,13 @@ abstract class BaseGameActivity : ImmersiveActivity() {
          finishTriggered = true
      }
  
@@ -4095,7 +4145,7 @@ index 6d06420..f1b3c41 100644
          if (!finishTriggered && !isFinishing && !isChangingConfigurations) {
              baseGameScreenViewModel.requestBackgroundSave()
          }
-@@ -351,6 +450,22 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -351,6 +453,23 @@ abstract class BaseGameActivity : ImmersiveActivity() {
      }
  
      override fun onDestroy() {
@@ -4115,10 +4165,11 @@ index 6d06420..f1b3c41 100644
 +        dailyOverlay?.stop()
 +        raceOverlay?.stop(!isChangingConfigurations)
 +        worldGoalNotice?.stop()
++        coopOverlay?.stop(!isChangingConfigurations)
          if (!isChangingConfigurations) {
              GameService.requestTermination()
          }
-@@ -381,7 +496,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -381,7 +500,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
              if (data?.getBooleanExtra(GameMenuContract.RESULT_QUIT, false) == true) {
@@ -4127,7 +4178,7 @@ index 6d06420..f1b3c41 100644
              }
              if (data?.hasExtra(GameMenuContract.RESULT_CHANGE_DISK) == true) {
                  val index = data.getIntExtra(GameMenuContract.RESULT_CHANGE_DISK, 0)
-@@ -397,16 +512,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -397,16 +516,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
              if (data?.hasExtra(GameMenuContract.RESULT_ENABLE_FAST_FORWARD) == true) {
@@ -7840,10 +7891,10 @@ index 0000000..a5aaa3c
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
 new file mode 100644
-index 0000000..ba89ed0
+index 0000000..449acda
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,321 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8058,6 +8109,23 @@ index 0000000..ba89ed0
 +
 +    /** The major items picked up since the last call, as rival news ("got the Hookshot"). */
 +    @JvmStatic external fun raceItemNews(inventory: IntArray): Array<String>
++
++    /** Online co-op (core/coop): Championship's Co-op row, and whether the race screens are a co-op room's. */
++    @JvmStatic external fun uiCoopEnable(on: Boolean)
++    @JvmStatic external fun uiRaceCoop(): Boolean
++    /** The co-op room's run settings in the app's format, "" when they do not fit. */
++    @JvmStatic external fun coopSettingsJson(): String
++    /** Adds the co-op hooks to a run's ROM in place (A Link to the Past alone, or Super Metroid alone with [sm]); false when they cannot go in. */
++    @JvmStatic external fun coopRom(rom: ByteArray, sm: Boolean): Boolean
++    /** The game's process: the run starts and ends; [coopHook] goes to LibretroDroid.setFrameHook in between. */
++    @JvmStatic external fun coopBegin(rom: ByteArray, room: String, server: String): Boolean
++    @JvmStatic external fun coopEnd()
++    @JvmStatic external fun coopHook(): Long
++    /** The room's poll: its co-op fields (JSON without braces), then the server's answer. */
++    @JvmStatic external fun coopPollFields(): String
++    @JvmStatic external fun coopPollDone(answer: String)
++    /** The newest "Name found X" not shown yet, null when none. */
++    @JvmStatic external fun coopNotice(): String?
 +    /** A goal that defeats one boss ("Defeat Arrghus"): {name, goal icon ("" when none), place}; null for the other goals. */
 +    @JvmStatic external fun goalBoss(text: String): Array<String>?
 +    /** The daily chat's quick lines, emotes among them. */
@@ -13719,10 +13787,10 @@ index c3c69c7..13cb599 100644
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
 new file mode 100644
-index 0000000..a8c4787
+index 0000000..0392c1d
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RaceClient.kt
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,251 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -13743,6 +13811,10 @@ index 0000000..a8c4787
 +    const val ERROR = 2
 +    /** The race game's slot, after the daily challenge's; never listed with the runs. */
 +    const val SLOT = RunStore.SLOTS + 1
++    /** The co-op room's run; [coopFile] names the room it was made for, so the same code takes this device back to it. */
++    const val COOP_SLOT = RunStore.SLOTS + 2
++
++    fun coopFile(context: Context) = File(RunStore.runsDir(context), "slot$COOP_SLOT.coop")
 +
 +    private class Req(val what: String, val fields: JSONObject?, val withToken: Boolean)
 +
@@ -13756,6 +13828,8 @@ index 0000000..a8c4787
 +    private var since = 0L
 +    private var progress = 0
 +    @Volatile var slow = false
++    /** The room is a co-op one: requests go to /api/coop/ and the poll carries the run's events (Smz3Native.coopPollFields). */
++    @Volatile var coop = false
 +    private var tokenFile: File? = null
 +    private var offlineSince = 0L   // elapsedRealtime of the first failed poll in a row; 0 while the server answers
 +    private var worker: Thread? = null
@@ -13907,11 +13981,12 @@ index 0000000..a8c4787
 +            val body = JSONObject(r.fields?.toString() ?: "{}")
 +            if (r.withToken) body.put("token", synchronized(lock) { token })
 +            // a leave lost to the rate limit or the network would keep this player in the room
-+            var got = http("POST", "/api/race/${r.what}", body.toString())
++            val api = if (coop) "coop" else "race"
++            var got = http("POST", "/api/$api/${r.what}", body.toString())
 +            for (t in 1..3) {
 +                if (r.what != "leave" || (got.first > 0 && got.first != 429 && got.first < 500)) break
 +                Thread.sleep(2000)
-+                got = http("POST", "/api/race/${r.what}", body.toString())
++                got = http("POST", "/api/$api/${r.what}", body.toString())
 +            }
 +            got
 +        }
@@ -13927,6 +14002,7 @@ index 0000000..a8c4787
 +            return true
 +        }
 +        if (r.what == "open") { answer(ROOMS, text); return true }
++        if (r.what == "poll" && coop) Smz3Native.coopPollDone(text)
 +        if (r.what == "create" || r.what == "join") {
 +            val t = runCatching { JSONObject(text).optString("token") }.getOrDefault("")
 +            if (t.isNotEmpty()) { synchronized(lock) { token = t; saveToken() }; return true }   // the room itself comes with the next poll, at once
@@ -13952,7 +14028,8 @@ index 0000000..a8c4787
 +                if (token.isEmpty() || now - last < if (slow) 2000 else 1000) null
 +                else {
 +                    sentEvents = events.size; sentChats = chats.size
-+                    JSONObject().put("token", token).put("since", since).put("progress", progress)
++                    if (coop) JSONObject("{" + Smz3Native.coopPollFields() + "}").put("token", token).put("since", since)
++                    else JSONObject().put("token", token).put("since", since).put("progress", progress)
 +                        .put("events", JSONArray(events.toList())).put("chat", JSONArray(chats.toList()))
 +                }
 +            }
@@ -16456,5 +16533,91 @@ index 0000000..bd755f1
 +        box?.visibility = View.VISIBLE
 +        main.removeCallbacks(hide)
 +        main.postDelayed(hide, 4000)
++    }
++}
+diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt
+new file mode 100644
+index 0000000..7e89e37
+--- /dev/null
++++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt
+@@ -0,0 +1,80 @@
++package com.swordfish.lemuroid.app.shared.game.viewmodel
++
++import android.app.Activity
++import android.graphics.Color
++import android.os.Handler
++import android.os.Looper
++import android.view.Gravity
++import android.view.View
++import android.view.ViewGroup
++import android.widget.FrameLayout
++import android.widget.TextView
++import com.swordfish.lemuroid.app.mobile.feature.runs.OnlineLadder
++import com.swordfish.lemuroid.app.mobile.feature.runs.RaceClient
++import com.swordfish.lemuroid.app.mobile.feature.runs.RunStore
++import com.swordfish.libretrodroid.LibretroDroid
++
++/**
++ * A co-op room's run (docs/PLAN_COOP.md), as on PC: the shared C code (core/coop) runs after every emulated frame through
++ * LibretroDroid's frame hook, the room's poll goes on in this process with the run's events, and the partners' finds show
++ * top left for four seconds. Leaving keeps the room: its code takes this device back to the same run.
++ */
++class Smz3CoopOverlay(private val activity: Activity) {
++    companion object {
++        /** The run is on in this process: a remade activity (a turn of the screen) keeps it as it was. */
++        @Volatile private var began = false
++    }
++
++    private val main = Handler(Looper.getMainLooper())
++    private var on = false
++    private var news: TextView? = null
++    private val hide = Runnable { news?.visibility = View.GONE }
++    private val tick = object : Runnable {
++        override fun run() {
++            while (RaceClient.take() != null) Unit   // the room's answers: the run needs only what the poll hands to the C code
++            Smz3Native.coopNotice()?.let { show(it) }
++            main.postDelayed(this, 250)
++        }
++    }
++
++    fun start() {
++        if (RunStore.activeSlot(activity) != RaceClient.COOP_SLOT) return
++        if (!began) {
++            val code = runCatching { RaceClient.coopFile(activity).readText().trim() }.getOrDefault("")
++            val rom = runCatching { RunStore.romFile(activity, RaceClient.COOP_SLOT).readBytes() }.getOrNull() ?: return
++            if (code.isEmpty() || !Smz3Native.coopBegin(rom, code, OnlineLadder.server())) return
++            LibretroDroid.setFrameHook(Smz3Native.coopHook())
++            RaceClient.coop = true
++            RaceClient.resume(activity)
++            began = true
++        }
++        on = true
++        val pad = (8 * activity.resources.displayMetrics.density).toInt()
++        news = TextView(activity).apply {
++            setTextColor(Color.rgb(0xE8, 0xEC, 0xF2)); textSize = 14f; typeface = Smz3Box.face(activity)
++            setPadding(pad * 2, pad, pad * 2, pad); visibility = View.GONE
++            setBackgroundColor(Color.argb(215, 8, 11, 17))
++            activity.addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(pad, pad, pad, pad) })
++        }
++        main.post(tick)
++    }
++
++    private fun show(text: String) {
++        news?.text = text
++        news?.visibility = View.VISIBLE
++        main.removeCallbacks(hide)
++        main.postDelayed(hide, 4000)
++    }
++
++    /** The game closes ([closing]) or its activity is only made again. The room stays on the server. */
++    fun stop(closing: Boolean) {
++        main.removeCallbacks(tick)
++        main.removeCallbacks(hide)
++        if (!on || !closing || !began) return
++        on = false
++        began = false
++        LibretroDroid.setFrameHook(0L)
++        Smz3Native.coopEnd()
++        Thread { RaceClient.drain(1500); RaceClient.now("forget"); RaceClient.coop = false }.apply { start(); join(3000) }
 +    }
 +}
