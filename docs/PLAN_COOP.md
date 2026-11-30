@@ -296,3 +296,18 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
 3. Puppet: B, if S3 shows it can be done, with each partner in a palette of their own when free sprite palettes allow it
    (S3 answers how many there are). A is the fallback.
 4. Rooms of up to 4 players (3 puppets each). The protocol and the relay take 4 from S1 on.
+
+## Tested on staging (PC, 2026-11-30)
+
+Two PC clients and a scripted partner on the staging server:
+
+- ALttP: rooms, a chest opened by one player gives its item to the other with the finder's name; rejoin keeps run and
+  save; shared rupees not doubled; a partner's small key reaches the dungeon's counter (a repeated key with the same cause
+  is counted once); puppets with sword, shield and shadow, in front of or behind the body as the partner's game drew them,
+  several partners taking turns.
+- Super Metroid: a partner's item comes through the receive queue ("YOU RECEIVED ... FROM name"), the queue's read
+  pointer moves and the location is recorded in the shadow.
+- SMZ3: both clients receive a partner's item, from either game, while in Super Metroid; a run left unsaved and started
+  again gets the partner's item once more, once.
+
+Not run: 3DS and Android (they build), two real players picking up SMZ3 items or sharing bosses and doors.
