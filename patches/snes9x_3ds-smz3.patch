@@ -1367,10 +1367,10 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
 new file mode 100644
-index 0000000..a678dbf
+index 0000000..a28fecb
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,162 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1485,15 +1485,19 @@ index 0000000..a678dbf
 +    }
 +}
 +
++void smzCoopSetSram(uint8_t *sram, size_t len) { lock(); smz_coop_set_sram(&co, sram, len); unlock(); }
++
 +void smzCoopFrame(uint8_t *wram, size_t len, const SmzTracker *t)
 +{
 +    lock();
 +    if (co.on && wram) {
 +        smz_coop_frame(&co, wram, len, t);
 +        smz_coop_where(wram, len, coWhere);
-+        int n = smz_pose_mine(wram, len, poseMine);
-+        if (n) mineLen = n;
-+        smz_pose_apply(&poses, wram, len, co.seat, smz3_ws_ms());
++        if (!co.sm) {   // the puppet is Link's; Samus has none yet
++            int n = smz_pose_mine(wram, len, poseMine);
++            if (n) mineLen = n;
++            smz_pose_apply(&poses, wram, len, co.seat, smz3_ws_ms());
++        }
 +    }
 +    unlock();
 +}
@@ -1531,10 +1535,10 @@ index 0000000..a678dbf
 +}
 diff --git a/source/smz3coop.h b/source/smz3coop.h
 new file mode 100644
-index 0000000..06cbe18
+index 0000000..2c4c994
 --- /dev/null
 +++ b/source/smz3coop.h
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,31 @@
 +#ifndef SMZ3COOP_H
 +#define SMZ3COOP_H
 +
@@ -1552,6 +1556,8 @@ index 0000000..06cbe18
 +
 +// rom: the loaded game's, read until smzCoopEnd (a partner's item is read from it); room: the code, for the fast channel.
 +void smzCoopBegin(const uint8_t *rom, size_t len, const char *room);
++// The run's save RAM, the emulator's own (Super Metroid's receive queue lives there), once the ROM is loaded.
++void smzCoopSetSram(uint8_t *sram, size_t len);
 +// Stops the fast channel and lets the socket service go (its memory is the generator's again).
 +void smzCoopEnd(void);
 +// After every emulated frame, on the work RAM.
@@ -3834,10 +3840,10 @@ index 0000000..765f488
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..c672887
+index 0000000..254cbf9
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7133 @@
+@@ -0,0 +1,7149 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3877,6 +3883,8 @@ index 0000000..c672887
 +// and from z3_rom.h
 +int z3_rom_shortcut_hooks(uint8_t *rom);
 +int z3_rom_coop_hooks(uint8_t *rom);
++// and from sm_patch.h
++void sm_rom_coop(uint8_t *rom, const char *const names[4]);
 +void z3_rom_update_checksum(uint8_t *rom);
 +}
 +
@@ -5096,17 +5104,26 @@ index 0000000..c672887
 +    return ok;
 +}
 +
-+// The co-op hooks (the partner's items and puppet) in the run's ROM file; false when it cannot take them.
-+static bool coopHooks(const char *romPath)
++// The co-op hooks in the run's ROM file; false when it cannot take them. ALttP: the give hook and the puppet, once.
++// Super Metroid (not Map Rando): the base patch's receive queue and the room's names, written again at every start.
++static bool coopHooks(const SmzRun *r, const SmzUi *u)
 +{
++    bool sm = r->mode == SMZ_MODE_SM && !(smz3_mode_flags(r->settings) & SMZ3_MAPRANDO);
++    if (!sm && r->mode != SMZ_MODE_Z3) return false;
 +    size_t len = 0;
-+    unsigned char *rom = readFile(romPath, &len);
-+    bool ok = rom && len == SMZ_Z3_ROM_SIZE;
-+    if (ok) z3_rom_shortcut_hooks(rom);   // first: the co-op hook chains after it
-+    ok = ok && z3_rom_coop_hooks(rom) == 0;
++    unsigned char *rom = readFile(r->rom_path, &len);
++    bool ok = rom && len == smz_mode_rom_size(r->mode);
++    if (ok && sm) {
++        const char *names[4] = {0};
++        for (int i = 0; i < u->race.room.n && i < 4; i++) names[i] = u->race.room.p[i].name;
++        sm_rom_coop(rom, names);
++    } else if (ok) {
++        z3_rom_shortcut_hooks(rom);   // first: the co-op hook chains after it
++        ok = z3_rom_coop_hooks(rom) == 0;
++        if (ok) z3_rom_update_checksum(rom);
++    }
 +    if (ok) {
-+        z3_rom_update_checksum(rom);
-+        FILE *f = fopen(romPath, "r+b");
++        FILE *f = fopen(r->rom_path, "r+b");
 +        ok = f && fwrite(rom, 1, len, f) == len;
 +        if (f) fclose(f);
 +    }
@@ -5123,7 +5140,11 @@ index 0000000..c672887
 +    snprintf(runPath, sizeof runPath, "%s/slot%d.run", runDir(), SMZ_COOP_SLOT);
 +    if (FILE *f = fopen(codePath, "rb")) { size_t n = fread(kept, 1, sizeof kept - 1, f); kept[n] = 0; fclose(f); }
 +    SmzRun r;
-+    if (kept[0] && !strcmp(kept, u->race.room.code) && runLoad(runPath, &r) == 0 && access(r.rom_path, F_OK) == 0) return true;
++    if (kept[0] && !strcmp(kept, u->race.room.code) && runLoad(runPath, &r) == 0 && access(r.rom_path, F_OK) == 0) {
++        if (r.mode != SMZ_MODE_SM || coopHooks(&r, u)) return true;   // Super Metroid: the names of who is in now
++        snprintf(message, cap, "This co-op run cannot be played");
++        return false;
++    }
 +    ui_busy(u, "Building the co-op game ...");
 +    drawUi(u);
 +    static SmzUi gu;
@@ -5143,7 +5164,7 @@ index 0000000..c672887
 +        remove(old);
 +        snprintf(old, sizeof old, "%s/slot%d.discovery", runDir(), SMZ_COOP_SLOT);
 +        remove(old);
-+        if (r.mode != SMZ_MODE_Z3 || !coopHooks(r.rom_path)) { ok = false; snprintf(message, cap, "This co-op run cannot be played"); }
++        if (!coopHooks(&r, u)) { ok = false; snprintf(message, cap, "This co-op run cannot be played"); }
 +        else if (FILE *f = fopen(codePath, "wb")) { fputs(u->race.room.code, f); fclose(f); }
 +    } else if (ok) { ok = false; snprintf(message, cap, "Cannot read the co-op game"); }
 +    return ok;
@@ -8671,6 +8692,7 @@ index 0000000..c672887
 +    cg.on = true;
 +    cg.err[0] = 0;
 +    smzCoopBegin(Memory.ROM, Memory.CalculatedSize, cg.code);
++    smzCoopSetSram(Memory.SRAM, 0x20000);   // the buffer the tracker reads too
 +}
 +
 +// Every frame of a co-op run: the shared progress and the puppets on the work RAM; every tenth, the partners' finds as

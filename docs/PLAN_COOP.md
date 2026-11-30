@@ -269,8 +269,10 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
   each with their seat as the marker.
 - 3DS: the same rooms and screens (`patches/snes9x_3ds-smz3.patch`, `source/smz3coop.cpp`). The race thread talks to
   `/api/coop/` (`smzRaceSetApi`) and its poll carries the co-op fields; the run is built in slot 35 with
-  `z3_rom_coop_hooks` written into its ROM file, and the room code in `runs/z3/slot35.coop` keeps the run and save for
-  that room. After every emulated frame `smz_coop_frame`, `smz_pose_mine` and `smz_pose_apply` run on the work RAM. A
+  `z3_rom_coop_hooks` written into its ROM file (Super Metroid: `sm_rom_coop` with the room's names, written again at
+  every start), and the room code in `slot35.coop` beside the run keeps the run and save for that room. After every
+  emulated frame `smz_coop_frame` runs on the work RAM (Super Metroid's queue in the emulator's own save RAM, through
+  `smz_coop_set_sram`), and in ALttP `smz_pose_mine` and `smz_pose_apply` too. A
   partner's item is read from the ROM the emulator has loaded, so the host keeps no copy of it. The partners' finds show
   as the game's top right notes. The fast channel runs in its own thread below the game's priority, and soc:u is up
   only while a co-op run plays.
