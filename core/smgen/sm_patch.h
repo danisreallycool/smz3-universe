@@ -17,5 +17,8 @@ void sm_patch(uint8_t *rom, const SmSeed *seed, const SmPatchIds *ids, uint8_t *
 int sm_apply_ips(uint8_t *rom, size_t len, const uint8_t *ips, size_t ips_len);
 /* PLM id Patch.GetSMItemPLM writes for an item type at a location type. */
 uint16_t sm_item_plm(int item_type, int loc_type);
+/* A co-op run: the receive queue on, and the room's seats as players 1-4 of the "received from" box (NULL or "" for
+ * a seat with no name yet). */
+void sm_rom_coop(uint8_t *rom, const char *const names[4]);
 
 #endif

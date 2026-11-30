@@ -22,10 +22,10 @@ const ROOM_S = 14 * 24 * 3600;      // a co-op run can go on for days; renewed b
 const OPEN_S = 3600;                // a room that never starts
 const LOG_KEEP = 4000;
 const EVENTS_PER_POLL = 64;
-const LOCS = 1024, BLOCK = 0x500, KEY_DUNGEONS = 15;
+const LOCS = 1024, BLOCK = 0x500, SM_BLOCK = 0x150, KEY_DUNGEONS = 15;
 const AWAY_MS = 15 * 1000;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const GAMES = { z3: true };         // A Link to the Past first; Super Metroid and SMZ3 come in phases 4 and 5
+const GAMES = { z3: true, sm: true };   // SMZ3 comes in phase 5
 
 module.exports = function coop(ctx) {
   const { hmac, send, readJson, onlyKeys, limited, clean } = ctx;
@@ -77,7 +77,7 @@ module.exports = function coop(ctx) {
     if (room.state === 'running') { v.seed = room.seed; v.settings = room.settings; v.startAt = room.startAt; }
     return v;
   }
-  const snapshot = room => ({ locs: room.locs, flags: room.flags, keys: room.keys.map(k => k.count) });
+  const snapshot = room => ({ locs: room.locs, flags: room.flags, mflags: room.mflags || {}, keys: room.keys.map(k => k.count) });
 
   // A client's events into the room; returns nothing, the changes go to the log.
   function take(room, me, events) {
@@ -92,6 +92,12 @@ module.exports = function coop(ctx) {
         if (now === was) continue;
         room.flags[e.o] = now;
         note(room, 'flag', me.seat, { o: e.o, m: now & ~was });
+      } else if (e.t === 'mflag' && Number.isInteger(e.o) && e.o >= 0 && e.o < SM_BLOCK && Number.isInteger(e.m) && e.m > 0 && e.m < 256) {
+        room.mflags = room.mflags || {};
+        const was = room.mflags[e.o] || 0, now = was | e.m;
+        if (now === was) continue;
+        room.mflags[e.o] = now;
+        note(room, 'mflag', me.seat, { o: e.o, m: now & ~was });
       } else if (e.t === 'key' && Number.isInteger(e.i) && e.i >= 0 && e.i < KEY_DUNGEONS && (e.d === 1 || e.d === -1)) {
         const k = room.keys[e.i], cause = typeof e.c === 'string' && e.c ? e.c.slice(0, 24) : '';
         const set = e.d > 0 ? k.got : k.spent;
@@ -148,7 +154,7 @@ module.exports = function coop(ctx) {
         return newCode().then(code => {
           const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b, 0);
           const room = { id, code, game, version: String(b.version || ''), creator: me.pid, state: 'open', createdAt: clock(),
-            options: { rupees: 'shared', ammo: 'own' }, players: [me], seq: 0, log: [], locs: [], flags: {},
+            options: { rupees: 'shared', ammo: 'own' }, players: [me], seq: 0, log: [], locs: [], flags: {}, mflags: {},
             keys: Array.from({ length: KEY_DUNGEONS }, () => ({ count: 0, got: [], spent: [] })) };
           note(room, 'system', 0, { text: me.name + ' made the room' });
           return r.cmd('SET', K('code:' + code), id, 'EX', String(ROOM_S)).then(() => store(room))

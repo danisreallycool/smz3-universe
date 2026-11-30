@@ -164,6 +164,8 @@ void coop_end(void)
     unlock();
 }
 
+void coop_set_sram(uint8_t *sram, size_t len) { lock(); smz_coop_set_sram(&co, sram, len); unlock(); }
+
 int coop_on(void) { lock(); int on = co.on; unlock(); return on; }
 
 void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
@@ -172,9 +174,11 @@ void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
     if (co.on && wram) {
         smz_coop_frame(&co, wram, len, t);
         smz_coop_where(wram, len, co_where);
-        int n = smz_pose_mine(wram, len, pose_mine);
-        if (n) mine_len = n;
-        smz_pose_apply(&poses_of, wram, len, co.seat, smz3_ws_ms());
+        if (!co.sm) {   /* the puppet is Link's; Samus has none yet */
+            int n = smz_pose_mine(wram, len, pose_mine);
+            if (n) mine_len = n;
+            smz_pose_apply(&poses_of, wram, len, co.seat, smz3_ws_ms());
+        }
     }
     unlock();
 #ifdef __EMSCRIPTEN__

@@ -66,6 +66,7 @@ static int web_poll_event(SDL_Event *e)
 #include "pc_sync.h"
 #include "pc_coop.h"
 #include "z3_rom.h"
+#include "sm_patch.h"
 #include "smz3_sync.h"
 #include "smz3_host.h"
 #include "smz3_rom.h"
@@ -2343,11 +2344,17 @@ static void play(int slot, int game_save_only)
     /* a run made before the item shortcuts; Super Metroid alone has no hooks */
     if (run.mode == SMZ_MODE_SMZ3 && !smz_rom_shortcut_hooks(rom)) smz_rom_checksum(rom);
     else if (run.mode == SMZ_MODE_Z3 && !z3_rom_shortcut_hooks(rom)) z3_rom_update_checksum(rom);
-    if (slot + 1 == COOP_SLOT && (run.mode != SMZ_MODE_Z3 || z3_rom_coop_hooks(rom))) { free(rom); note("this co-op run cannot be played"); return; }
-    if (slot + 1 == COOP_SLOT) z3_rom_update_checksum(rom);
+    if (slot + 1 == COOP_SLOT) {   /* ALttP: the give hook and the puppet; Super Metroid: the base patch's receive queue */
+        const char *names[4] = {0};
+        for (int i = 0; i < ui.race.room.n && i < 4; i++) names[i] = ui.race.room.p[i].name;
+        int sm_ok = run.mode == SMZ_MODE_SM && !(smz3_mode_flags(run.settings) & SMZ3_MAPRANDO);
+        if (sm_ok) sm_rom_coop(rom, names);
+        else if (run.mode != SMZ_MODE_Z3 || z3_rom_coop_hooks(rom)) { free(rom); note("this co-op run cannot be played"); return; }
+        else z3_rom_update_checksum(rom);
+    }
     int ok = emu_open(rom, rl, romp) == 0;
     map_game_rom(rom, rl);
-    if (slot + 1 == COOP_SLOT) coop_begin(rom, rl, ui.race.room.code);
+    if (slot + 1 == COOP_SLOT) { size_t csl; coop_begin(rom, rl, ui.race.room.code); coop_set_sram(emu_sram(&csl), csl); }
     free(rom);
     if (!ok) { note("the emulator could not load the ROM"); return; }
     smz3_set_mode(run.mode | smz3_mode_flags(run.settings));   /* the tracker reads the memory of this run's game */

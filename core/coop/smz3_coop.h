@@ -12,22 +12,27 @@
 #include "smz3_tracker.h"
 
 #define SMZ_COOP_BLOCK 0x500
+#define SMZ_COOP_SM_BLOCK 0x150   /* Super Metroid: the save slot image $7ED7C0 up to the map stations (S4 §3) */
 #define SMZ_COOP_KEYS 15
 #define SMZ_COOP_GIVE 64
 #define SMZ_COOP_OUT 256
 
-enum { SMZ_COOP_LOC = 1, SMZ_COOP_FLAG, SMZ_COOP_KEY, SMZ_COOP_RUP };
+enum { SMZ_COOP_LOC = 1, SMZ_COOP_FLAG, SMZ_COOP_KEY, SMZ_COOP_RUP, SMZ_COOP_MFLAG };
 
 typedef struct { int kind, a, b; char cause[24]; } SmzCoopEvent;
 
 typedef struct {
     int on, seat, rupees_shared;
+    int sm;                                  /* Super Metroid alone (docs/coop/S4_SM_SHARING.md), else ALttP alone */
+    uint8_t *sram;                           /* the run's save RAM (the SM receive queue lives there) */
+    size_t sram_len;
+    uint8_t sm_room[SMZ_COOP_SM_BLOCK], sm_base[SMZ_COOP_SM_BLOCK];
     const uint8_t *rom;                      /* the running ROM: the item at a partner's location is read from it */
     size_t rom_len;
     uint8_t known[SMZ_TRK_MAX_LOCS];         /* in the room's set of checks: ours, or given by a partner */
     uint8_t room[SMZ_COOP_BLOCK];            /* the room's merged OR bits */
     uint8_t base[SMZ_COOP_BLOCK];            /* our shared bits as last read or written */
-    int give[SMZ_COOP_GIVE], give_loc[SMZ_COOP_GIVE], ngive;   /* items waiting to be given, and their locations */
+    int give[SMZ_COOP_GIVE], give_loc[SMZ_COOP_GIVE], give_seat[SMZ_COOP_GIVE], ngive;   /* items waiting, their locations, who found them */
     int settle;                              /* frames in a row at the safe moment */
     int key_room[SMZ_COOP_KEYS], key_new[SMZ_COOP_KEYS];   /* the server's counts, and which are not written yet */
     int key_base[SMZ_COOP_KEYS], have_keys;
@@ -43,6 +48,8 @@ typedef struct {
 } SmzCoop;
 
 void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);
+/* The run's save RAM, before the first frame (Super Metroid needs it; it stays the emulator's). */
+void smz_coop_set_sram(SmzCoop *c, uint8_t *sram, size_t len);
 /* Every frame while the run plays, after the emulator ran it. t is the run's tracker (its cleared locations). */
 void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker *t);
 /* The events waiting to be sent, as a JSON array (the first 64; count says how many). Returns its length, -1 if it does not

@@ -120,6 +120,16 @@ static void write_guid(uint8_t *rom, uint32_t at, const char *guid)
     if (guid) memcpy(rom + at, guid, strlen(guid) < 32 ? strlen(guid) : 32);
 }
 
+void sm_rom_coop(uint8_t *rom, const char *const names[4])
+{
+    put16(rom, 0x277F00, 1);   /* config_multiworld: the base patch's receive queue (docs/coop/S4_SM_SHARING.md §1.1) */
+    for (int s = 0; s < 4; s++) {
+        char fallback[16];
+        snprintf(fallback, sizeof fallback, "Player %d", s + 1);
+        write_player_name(rom, 0x1C5000 + 16 * (uint32_t)(s + 1), names && names[s] && names[s][0] ? names[s] : fallback);
+    }
+}
+
 void sm_patch(uint8_t *rom, const SmSeed *seed, const SmPatchIds *ids, uint8_t *hash_out)
 {
     const SmGenSettings *s = &seed->s;
