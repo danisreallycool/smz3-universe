@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 31fa536..39f27b9 100644
+index 31fa536..7928d43 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -90,13 +90,17 @@ LDFLAGS     = -specs=3dsx.specs $(ARCH) -Wl,-Map,$(notdir $*.map)
@@ -51,7 +51,7 @@ index 31fa536..39f27b9 100644
  			3dsconfig.cpp 3dsfiles.cpp 3dsinput.cpp 3dslcd.cpp \
  			3dsimpl.cpp 3dsimpl_tilecache.cpp 3dsimpl_gpu.cpp 3dsthemes.cpp 3dssettings.cpp \
 -			3dslog.cpp 3dsra.cpp 3dsra_http.cpp 3dsra_ui.cpp
-+			3dslog.cpp 3dsra.cpp 3dsra_http.cpp 3dsra_ui.cpp smz3run.cpp smz3online.cpp smz3music.cpp smz3sync.cpp
++			3dslog.cpp 3dsra.cpp 3dsra_http.cpp 3dsra_ui.cpp smz3run.cpp smz3online.cpp smz3music.cpp smz3sync.cpp smz3coop.cpp
  SFILES             := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
  PICAFILES          := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.v.pica)))
  SHLISTFILES        := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.shlist)))
@@ -1365,6 +1365,205 @@ index 3004c87..4e0cc82 100644
      // returns bytes written
      size_t write(const void* ptr, size_t count) {
          if (!RawFilePointer) return 0;
+diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
+new file mode 100644
+index 0000000..a678dbf
+--- /dev/null
++++ b/source/smz3coop.cpp
+@@ -0,0 +1,158 @@
++#include "smz3coop.h"
++#include "smz3online.h"
++
++#include <3ds.h>
++#include <malloc.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++extern "C" {
++#include "smz3_coop.h"
++#include "smz3_coop_pose.h"
++#include "smz3_ws.h"
++}
++
++#define COOP_SOC 0x100000   // the soc:u buffer, as the S1 spike measured it on hardware
++
++static LightLock gLock;
++static bool gLockReady;
++static SmzCoop co;
++static int coWhere[5], coShown;
++
++static char fastRoom[8];
++static uint8_t poseMine[SMZ_POSE_MAX];
++static int mineLen;
++static SmzPoses poses;
++static Thread fastThread;
++static volatile bool fastRun;
++
++static void lock() { if (!gLockReady) { LightLock_Init(&gLock); gLockReady = true; } LightLock_Lock(&gLock); }
++static void unlock() { LightLock_Unlock(&gLock); }
++
++// The fast channel: connects once the first poll gave the seat, sends this player's pose every SMZ_POSE_MS and files the
++// partners' (the relay puts the sender's seat in front).
++static void fastLoop(void *)
++{
++    u32 *soc = (u32 *)memalign(0x1000, COOP_SOC);
++    bool socOwn = soc && R_SUCCEEDED(socInit(soc, COOP_SOC));   // else another part of the app has it up already
++    if (!socOwn) { free(soc); soc = NULL; }
++    char host[96];
++    const char *url = smzOnlineServer(), *p = strstr(url, "://");
++    snprintf(host, sizeof host, "%s", p ? p + 3 : url);
++    host[strcspn(host, "/")] = 0;
++    int port = 80;
++    if (char *colon = strchr(host, ':')) { port = atoi(colon + 1); *colon = 0; }
++
++    smz3_ws *ws = NULL;
++    u32 sent = 0, retry = 0;
++    bool tried = false;
++    char want[24] = "";
++    uint8_t in[SMZ3_WS_MAX], mine[SMZ_POSE_MAX];
++    while (fastRun) {
++        lock();
++        bool on = co.on && co.seat >= 0 && fastRoom[0];
++        char key[24];
++        snprintf(key, sizeof key, "%s/%d", fastRoom, co.seat);
++        int mlen = mineLen;
++        memcpy(mine, poseMine, (size_t)mlen);
++        unlock();
++        u32 now = smz3_ws_ms();
++        if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
++        if (!ws && on && (!tried || now - retry > 3000)) {
++            tried = true;
++            retry = now;
++            char path[96], err[96];
++            snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%s", fastRoom, strchr(key, '/') + 1);
++            ws = smz3_ws_open(host, port, path, 3000, err, sizeof err);
++            snprintf(want, sizeof want, "%s", key);
++        }
++        if (ws) {
++            int n;
++            while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0) { lock(); smz_pose_in(&poses, in, n, now); unlock(); }
++            bool due = now - sent >= SMZ_POSE_MS && mlen > 0;
++            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
++            else if (due) sent = now;
++        }
++        svcSleepThread(10 * 1000 * 1000LL);
++    }
++    if (ws) smz3_ws_close(ws);
++    if (socOwn) { socExit(); free(soc); }
++}
++
++void smzCoopBegin(const uint8_t *rom, size_t len, const char *room)
++{
++    lock();
++    snprintf(fastRoom, sizeof fastRoom, "%s", room ? room : "");
++    smz_pose_reset(&poses);
++    mineLen = 0;
++    smz_coop_reset(&co, -1, 1, rom, rom ? len : 0);   // the seat and the room's rupee rule come with the first poll
++    co.on = rom != NULL;
++    coShown = 0;
++    memset(coWhere, 0, sizeof coWhere);
++    unlock();
++    if (!fastThread) {
++        fastRun = true;
++        // below the game's priority: a pose late by a frame is fine, a frame late is not
++        fastThread = threadCreate(fastLoop, NULL, 64 * 1024, 0x31, -2, false);
++    }
++}
++
++void smzCoopEnd(void)
++{
++    lock();
++    co.on = 0;
++    co.rom = NULL;
++    unlock();
++    if (fastThread) {
++        fastRun = false;
++        threadJoin(fastThread, U64_MAX);
++        threadFree(fastThread);
++        fastThread = NULL;
++    }
++}
++
++void smzCoopFrame(uint8_t *wram, size_t len, const SmzTracker *t)
++{
++    lock();
++    if (co.on && wram) {
++        smz_coop_frame(&co, wram, len, t);
++        smz_coop_where(wram, len, coWhere);
++        int n = smz_pose_mine(wram, len, poseMine);
++        if (n) mineLen = n;
++        smz_pose_apply(&poses, wram, len, co.seat, smz3_ws_ms());
++    }
++    unlock();
++}
++
++void smzCoopPollFields(char *out, size_t cap, int *count)
++{
++    lock();
++    *count = 0;
++    int k = snprintf(out, cap, "\"esince\":%lld,\"events\":", co.on ? co.since : 0LL);
++    if (!co.on || smz_coop_events_json(&co, out + k, cap - k, count) < 0) { k += snprintf(out + k, cap - k, "[]"); *count = 0; }
++    else k += (int)strlen(out + k);
++    if (co.on) snprintf(out + k, cap - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", coWhere[0], coWhere[1], coWhere[2], coWhere[3], coWhere[4]);
++    unlock();
++}
++
++void smzCoopPollDone(int count, const char *answer)
++{
++    lock();
++    if (co.on) {
++        smz_coop_sent(&co, count);
++        const char *o = strstr(answer, "\"rupees\":\"");   // the room's options: rupees shared or each player's own
++        if (o) co.rupees_shared = !strncmp(o + 10, "shared", 6);
++        smz_coop_take_json(&co, answer);
++    }
++    unlock();
++}
++
++bool smzCoopNotice(char *out, size_t cap)
++{
++    lock();
++    bool fresh = co.on && co.notice_seq != coShown;
++    if (fresh) { coShown = co.notice_seq; snprintf(out, cap, "%s", co.notice); }
++    unlock();
++    return fresh;
++}
+diff --git a/source/smz3coop.h b/source/smz3coop.h
+new file mode 100644
+index 0000000..06cbe18
+--- /dev/null
++++ b/source/smz3coop.h
+@@ -0,0 +1,29 @@
++#ifndef SMZ3COOP_H
++#define SMZ3COOP_H
++
++// Online co-op (docs/PLAN_COOP.md) on the 3DS: the run's progress (core/coop/smz3_coop.h) between the game loop and the
++// race thread's polls, and the partners' puppets (core/coop/smz3_coop_pose.h) over the fast channel in a thread of its own.
++
++#include <stddef.h>
++#include <stdint.h>
++
++extern "C" {
++#include "smz3_tracker.h"
++}
++
++#define SMZ_COOP_SLOT 35   // the co-op room's run, never in the run list (the PC's COOP_SLOT)
++
++// rom: the loaded game's, read until smzCoopEnd (a partner's item is read from it); room: the code, for the fast channel.
++void smzCoopBegin(const uint8_t *rom, size_t len, const char *room);
++// Stops the fast channel and lets the socket service go (its memory is the generator's again).
++void smzCoopEnd(void);
++// After every emulated frame, on the work RAM.
++void smzCoopFrame(uint8_t *wram, size_t len, const SmzTracker *t);
++// The poll's co-op fields (esince, events, where) without braces; count: the events in it, for smzCoopPollDone.
++void smzCoopPollFields(char *out, size_t cap, int *count);
++// A poll the server answered (200).
++void smzCoopPollDone(int count, const char *answer);
++// true with the newest "Name found X" not shown yet.
++bool smzCoopNotice(char *out, size_t cap);
++
++#endif
 diff --git a/source/smz3music.cpp b/source/smz3music.cpp
 new file mode 100644
 index 0000000..b3763e0
@@ -1532,13 +1731,14 @@ index 0000000..7b88009
 +#endif
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..b27754f
+index 0000000..4b4c6ab
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1920 @@
+@@ -0,0 +1,1936 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
++#include "smz3coop.h"
 +
 +#include <3ds.h>
 +#include <ctype.h>
@@ -2517,6 +2717,7 @@ index 0000000..b27754f
 +
 +#define RACE_QN 8
 +#define RACE_ANS_CAP 32768
++#define COOP_FIELDS_CAP 8192
 +
 +static LightLock gRaceLock;
 +static bool gRaceLockReady, gRaceRunning;   // the worker runs while it has requests or a room to poll
@@ -2531,6 +2732,8 @@ index 0000000..b27754f
 +static char gRaceEvents[8][48], gRaceChats[3][84];
 +static int gRaceNe, gRaceNc;
 +static u64 gRaceOfflineSince;   // osGetTime of the first failed poll in a row; 0 while the server answers
++static bool gRaceCoop;   // the room is a co-op one (/api/coop/)
++static int gCoopSent;   // the co-op events the poll under way carries
 +
 +static void raceLock() { if (!gRaceLockReady) { LightLock_Init(&gRaceLock); gRaceLockReady = true; } LightLock_Lock(&gRaceLock); }
 +static void raceUnlock() { LightLock_Unlock(&gRaceLock); }
@@ -2574,8 +2777,8 @@ index 0000000..b27754f
 +    }
 +    else {
 +        char path[48], tok[100];
-+        snprintf(path, sizeof path, "/api/race/%s", what);
 +        raceLock();
++        snprintf(path, sizeof path, "/api/%s/%s", gRaceCoop ? "coop" : "race", what);
 +        smz_race_quote(gRaceToken, tok, sizeof tok);
 +        raceUnlock();
 +        char *body = (char *)malloc(RACE_ANS_CAP);
@@ -2602,6 +2805,10 @@ index 0000000..b27754f
 +        return 0;
 +    }
 +    if (find) { raceAnswer(SMZ_RACE_ROOMS, buf); return 0; }
++    raceLock();
++    bool coop = gRaceCoop;
++    raceUnlock();
++    if (coop && !strcmp(what, "poll")) smzCoopPollDone(gCoopSent, buf);
 +    const char *t = strstr(buf, "\"token\":\"");
 +    if (t && (!strcmp(what, "create") || !strcmp(what, "join"))) {
 +        t += 9;
@@ -2658,8 +2865,15 @@ index 0000000..b27754f
 +        raceList(ch, sizeof ch, gRaceChats[0], gRaceNc, sizeof gRaceChats[0]);
 +        snprintf(fields, sizeof fields, "\"since\":%lld,\"progress\":%d,\"events\":%s,\"chat\":%s", (long long)gRaceSince, gRaceProgress, ev, ch);
 +        last = now;
-+        raceUnlock();
-+        if (raceRequest("poll", fields, true, false, buf) < 0) continue;   // the news waits for the next poll
++        char *cf = gRaceCoop ? (char *)malloc(COOP_FIELDS_CAP) : NULL;
++        if (cf) {   // a co-op poll carries the game's events and where the player is instead
++            int k = snprintf(cf, COOP_FIELDS_CAP, "\"since\":%lld,", (long long)gRaceSince);
++            raceUnlock();
++            smzCoopPollFields(cf + k, COOP_FIELDS_CAP - k, &gCoopSent);
++        } else raceUnlock();
++        int got = raceRequest("poll", cf ? cf : fields, true, false, buf);
++        free(cf);
++        if (got < 0) continue;   // the news waits for the next poll
 +        raceLock();   // sent: off the lists, keeping what came in meanwhile
 +        memmove(gRaceEvents, gRaceEvents + sentE, sizeof gRaceEvents[0] * (gRaceNe - sentE)); gRaceNe -= sentE;
 +        memmove(gRaceChats, gRaceChats + sentC, sizeof gRaceChats[0] * (gRaceNc - sentC)); gRaceNc -= sentC;
@@ -2719,6 +2933,7 @@ index 0000000..b27754f
 +void smzRaceSetSince(int64_t since) { raceLock(); gRaceSince = since; raceUnlock(); }
 +void smzRaceSetProgress(int progress) { raceLock(); gRaceProgress = progress < 0 ? 0 : progress > 100 ? 100 : progress; raceUnlock(); }
 +void smzRaceSetSlow(bool slow) { raceLock(); gRaceSlow = slow; raceUnlock(); }
++void smzRaceSetApi(bool coop) { raceLock(); gRaceCoop = coop; raceUnlock(); }
 +void smzRaceEvent(const char *text) { raceLock(); if (gRaceNe < 8) snprintf(gRaceEvents[gRaceNe++], sizeof gRaceEvents[0], "%s", text); raceUnlock(); }
 +void smzRaceChat(const char *text) { raceLock(); if (gRaceNc < 3) snprintf(gRaceChats[gRaceNc++], sizeof gRaceChats[0], "%s", text); raceUnlock(); }
 +
@@ -3458,10 +3673,10 @@ index 0000000..b27754f
 +}
 diff --git a/source/smz3online.h b/source/smz3online.h
 new file mode 100644
-index 0000000..dae6ba9
+index 0000000..765f488
 --- /dev/null
 +++ b/source/smz3online.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,155 @@
 +#ifndef SMZ3ONLINE_H
 +#define SMZ3ONLINE_H
 +
@@ -3590,6 +3805,8 @@ index 0000000..dae6ba9
 +void smzRaceChat(const char *text);
 +// Polls every two seconds instead of every second (in the race).
 +void smzRaceSetSlow(bool slow);
++// The requests go to /api/coop/ instead (a co-op room, smz3coop.h); set before the create or join.
++void smzRaceSetApi(bool coop);
 +// The fields that say who joins: install, player, country, the app's version and the game entered when it is not SMZ3.
 +void smzRaceWho(const char *player, const char *country, char *out, size_t cap);
 +
@@ -3617,10 +3834,10 @@ index 0000000..dae6ba9
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..7f003af
+index 0000000..d34f4d4
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7033 @@
+@@ -0,0 +1,7140 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3659,6 +3876,7 @@ index 0000000..7f003af
 +void smz_rom_checksum(uint8_t *rom);
 +// and from z3_rom.h
 +int z3_rom_shortcut_hooks(uint8_t *rom);
++int z3_rom_coop_hooks(uint8_t *rom);
 +void z3_rom_update_checksum(uint8_t *rom);
 +}
 +
@@ -3682,6 +3900,7 @@ index 0000000..7f003af
 +#include "smz3run.h"
 +#include "smz3online.h"
 +#include "smz3sync.h"
++#include "smz3coop.h"
 +
 +#define OLD_DIR "sdmc:/SMZ3"   // the data folder of older builds
 +#define RUN_DIR SMZ_DIR "/runs"
@@ -3725,6 +3944,10 @@ index 0000000..7f003af
 +    u64 newsUntil, sayAt, liveAt;
 +    SmzRace room;
 +} rg;
++
++// A co-op room's run (smz3coop.h): armed by the menu when the room starts, on while its game plays. The room stays on the
++// server: its code takes this 3DS back in, to the run and save kept in SMZ_COOP_SLOT (slot<N>.coop holds the code).
++static struct { bool armed, on; char code[8], err[64]; } cg;
 +
 +static const int PALETTE[UI_COLORS] = {0x10141C, 0x1D2430, 0x2E4A6B, 0xE8ECF2, 0x8793A6, 0xE9A23B, 0xE05A4F, 0x4CC38A, 0x4FC3F7, 0x14504A, 0x1B2F6B, 0x4B2A7A, 0x8A6414,
 +                                      0xFFF1F8, 0xFF9AD0, 0xE0559B, 0x8E2E68, 0x5A2A86, 0xFFC2E4, 0xF07AB6, 0xA8407E, 0x7A3AAE};   // the rupeergy's colours
@@ -4873,6 +5096,70 @@ index 0000000..7f003af
 +    return ok;
 +}
 +
++// The co-op hooks (the partner's items and puppet) in the run's ROM file; false when it cannot take them.
++static bool coopHooks(const char *romPath)
++{
++    size_t len = 0;
++    unsigned char *rom = readFile(romPath, &len);
++    bool ok = rom && len == SMZ_Z3_ROM_SIZE;
++    if (ok) z3_rom_shortcut_hooks(rom);   // first: the co-op hook chains after it
++    ok = ok && z3_rom_coop_hooks(rom) == 0;
++    if (ok) {
++        z3_rom_update_checksum(rom);
++        FILE *f = fopen(romPath, "r+b");
++        ok = f && fwrite(rom, 1, len, f) == len;
++        if (f) fclose(f);
++    }
++    free(rom);
++    return ok;
++}
++
++// The co-op room's run in its slot, from the room's settings; a room already played here keeps its run and save.
++static bool coopBuild(SmzUi *u, char *message, size_t cap)
++{
++    if (u->race.room.settings[0] != '{') { snprintf(message, cap, "The room's settings did not arrive whole"); return false; }
++    char codePath[96], runPath[96], kept[16] = "";
++    snprintf(codePath, sizeof codePath, "%s/slot%d.coop", runDir(), SMZ_COOP_SLOT);
++    snprintf(runPath, sizeof runPath, "%s/slot%d.run", runDir(), SMZ_COOP_SLOT);
++    if (FILE *f = fopen(codePath, "rb")) { size_t n = fread(kept, 1, sizeof kept - 1, f); kept[n] = 0; fclose(f); }
++    SmzRun r;
++    if (kept[0] && !strcmp(kept, u->race.room.code) && runLoad(runPath, &r) == 0 && access(r.rom_path, F_OK) == 0) return true;
++    ui_busy(u, "Building the co-op game ...");
++    drawUi(u);
++    static SmzUi gu;
++    gu = *u;
++    ui_preset(&gu, 1);
++    ui_apply_run_settings(&gu, u->race.room.settings);
++    gu.value[UIO_LINK] = u->value[UIO_LINK]; gu.value[UIO_SAMUS] = u->value[UIO_SAMUS];
++    gu.value[UIO_PLANDO] = 0;
++    snprintf(gu.start_label, sizeof gu.start_label, "Co-op %s", u->race.room.code);
++    deleteRun(SMZ_COOP_SLOT);
++    remove(codePath);
++    bool ok = generateRun(&gu, SMZ_COOP_SLOT, message, cap);
++    if (ok && runLoad(runPath, &r) == 0) {
++        smzOnlineMarkRun(SMZ_COOP_SLOT, 0, 1, "");   // never on a ladder
++        char old[PATH_MAX];
++        file3dsGetRelatedPath(r.rom_path, old, sizeof old, ".srm", "saves");   // an earlier game of the same name
++        remove(old);
++        snprintf(old, sizeof old, "%s/slot%d.discovery", runDir(), SMZ_COOP_SLOT);
++        remove(old);
++        if (r.mode != SMZ_MODE_Z3 || !coopHooks(r.rom_path)) { ok = false; snprintf(message, cap, "This co-op run cannot be played"); }
++        else if (FILE *f = fopen(codePath, "wb")) { fputs(u->race.room.code, f); fclose(f); }
++    } else if (ok) { ok = false; snprintf(message, cap, "Cannot read the co-op game"); }
++    return ok;
++}
++
++// Out of a co-op run (or of its start): the room is forgotten here and stays on the server.
++static bool coopLeave()
++{
++    if (!cg.armed && !cg.on) return false;
++    smzCoopEnd();
++    smzRaceForget();
++    smzRaceSetApi(false);
++    cg.armed = cg.on = false;
++    return true;
++}
++
 +// The menu's race actions: the requests go to the race thread, whose answers come back through smzRaceTake.
 +static void raceAction(SmzUi *u, int act, int slot, char *note, size_t cap)
 +{
@@ -4882,11 +5169,13 @@ index 0000000..7f003af
 +        smzRaceWho(u->player, u->country, who, sizeof who);
 +        if (act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"format\":\"%s\",\"size\":%d,\"public\":%s", who, ui_race_format_key(u), u->race.size, u->race.is_public ? "true" : "false");
 +        else snprintf(f, sizeof f, "%s,\"code\":\"%s\"", who, u->race.code);
++        if (u->race.coop) snprintf(f, sizeof f, act == ACT_RACE_CREATE ? "%s" : "%s,\"code\":\"%s\"", who, u->race.code);   // a co-op room takes no format
 +        smzRaceForget();
++        smzRaceSetApi(u->race.coop);
 +        smzRaceSend(act == ACT_RACE_CREATE ? "create" : "join", f, false);
 +    }
 +    else if (act == ACT_RACE_FIND) smzRaceFind();
-+    else if (act == ACT_RACE_CLOSE) smzRaceSend("close", "", true);
++    else if (act == ACT_RACE_CLOSE) smzRaceSend(u->race.coop ? "start" : "close", "", true);
 +    else if (act == ACT_RACE_KICK && slot >= 0 && slot < u->race.room.n) { snprintf(f, sizeof f, "\"pid\":\"%s\"", u->race.room.p[slot].pid); smzRaceSend("kick", f, true); }
 +    else if (act == ACT_RACE_LEAVE) smzRaceSend("leave", "", true);
 +    else if (act == ACT_RACE_READY) {   // the game is built with the skins picked, then the server hears both
@@ -4902,7 +5191,7 @@ index 0000000..7f003af
 +            smzRaceSend("ready", "", true);
 +        }
 +    }
-+    else if (act == ACT_RACE_START) { rg.room = u->race.room; rg.armed = true; }
++    else if (act == ACT_RACE_START && !u->race.coop) { rg.room = u->race.room; rg.armed = true; }
 +}
 +
 +static void raceHold(bool hold);
@@ -5035,6 +5324,7 @@ index 0000000..7f003af
 +    int left = smz3IsRun() ? gPlaySlot : -1;   // the run just left keeps the cursor
 +    if (smz3IsRun()) { goalsLeave(true); impl3dsSaveStateAuto(); smz3SyncLeft(gPlaySlot); }   // now, while the flags still belong to the run that was being played
 +    bool fromRace = raceLeave();
++    if (coopLeave()) fromRace = true;
 +    trackerRelease();   // the game's map pictures (about 4 MB) wait on the heap otherwise, through the next generation
 +    rewindFree();
 +    gRewindRun = false;
@@ -5089,6 +5379,7 @@ index 0000000..7f003af
 +    ui_seed_code(&ui, seedCodeShown());
 +    ui_mr_where(&ui, smzMapRandoWhere());
 +    ui_race_enable(&ui, 1);
++    ui.race.coop_ok = 1;   // co-op rooms (smz3coop.h)
 +    if (boot) smz3BootProgress(6);
 +    smz3SyncMenu(&ui, ui.slot_count);
 +    gMenuUi = &ui;
@@ -5284,7 +5575,11 @@ index 0000000..7f003af
 +            else if (act == ACT_DAILY && !dailyBegin(&ui, note, sizeof note)) { smz3MusicStart(); ui_busy(&ui, note); drawUi(&ui); svcSleepThread(2500000000LL); ui_idle(&ui); }
 +            if (act == ACT_DAILY && dailyKept(ui.daily.window)) { act = ACT_CONTINUE; slot = SMZ_DAILY_SLOT; }
 +            if (act >= ACT_RACE_CREATE && act <= ACT_RACE_START) raceAction(&ui, act, slot, note, sizeof note);
-+            if (act == ACT_RACE_START) { act = ACT_CONTINUE; slot = SMZ_RACE_SLOT; }   // the start is the server's: the game loads now
++            if (act == ACT_RACE_START && ui.race.coop) {   // a co-op run is built when it starts: no ready room
++                if (coopBuild(&ui, note, sizeof note)) { act = ACT_CONTINUE; slot = SMZ_COOP_SLOT; cg.armed = true; snprintf(cg.code, sizeof cg.code, "%s", ui.race.room.code); }
++                else { smz3MusicStart(); ui_race_fail(&ui, note); act = ACT_NONE; }
++            }
++            else if (act == ACT_RACE_START) { act = ACT_CONTINUE; slot = SMZ_RACE_SLOT; }   // the start is the server's: the game loads now
 +            if (act == ACT_RACE_RESUME) { if (raceResume()) { act = ACT_CONTINUE; slot = SMZ_RACE_SLOT; } else racePausedShow(&ui); }
 +            if (act == ACT_GENERATE && slot < UI_SLOTS) {   // a new run starts at once
 +                ui_busy(&ui, "Generating the seed ...");
@@ -8375,6 +8670,33 @@ index 0000000..7f003af
 +    if (f) { fwrite(text, 1, (size_t)n, f); fclose(f); }
 +}
 +
++// The run in the co-op slot has been loaded: the room's game goes on if the menu started it.
++static void coopStart()
++{
++    if (!cg.armed || curSlot != SMZ_COOP_SLOT || !smzRaceJoined() || !Memory.ROM) { coopLeave(); return; }
++    cg.armed = false;
++    cg.on = true;
++    cg.err[0] = 0;
++    smzCoopBegin(Memory.ROM, Memory.CalculatedSize, cg.code);
++}
++
++// Every frame of a co-op run: the shared progress and the puppets on the work RAM; every tenth, the partners' finds as
++// news and the room's answers (their log's last line goes back with the next poll).
++static void coopInGame()
++{
++    if (!rwOpen && !pvOpen) smzCoopFrame(Memory.RAM, 0x20000, &trk);
++    static unsigned frames;
++    if (++frames % 10) return;
++    char m[96];
++    if (smzCoopNotice(m, sizeof m)) raceNews(m);
++    static SmzRace room;
++    static char ans[32768];
++    for (int k; (k = smzRaceTake(ans, sizeof ans)) >= 0;) {
++        if (k != SMZ_RACE_ERROR) { smz_race_read(&room, ans, smzDailyNowMs()); smzRaceSetSince(room.since); cg.err[0] = 0; }
++        else if (strcmp(ans, cg.err)) { snprintf(cg.err, sizeof cg.err, "%.63s", ans); raceNews(cg.err); }   // once, not every poll
++    }
++}
++
 +// The run in the race slot has been loaded (needs read from its settings): the race goes on if the menu started one.
 +static void raceStart()
 +{
@@ -8978,7 +9300,7 @@ index 0000000..7f003af
 +    bool news = overlayNews(), chat = overlayChat();
 +    unsigned said = chat ? (unsigned)(rg.sayAt % 100000) + 1 : 0;
 +    unsigned wgs = wgUp() ? wgSeq % 1000 + 1 : 0;
-+    if (!rg.on) return (daily && (news || chat)) || wgs ? (int)((((unsigned)(news ? rg.newsSeq % 1000 + 1 : 0) * 31 + said) * 31 + wgs) << 1 | 1) : 0;   // the daily: only the news and chat
++    if (!rg.on) return ((daily || cg.on) && (news || chat)) || wgs ? (int)((((unsigned)(news ? rg.newsSeq % 1000 + 1 : 0) * 31 + said) * 31 + wgs) << 1 | 1) : 0;   // the daily: only the news and chat
 +    int64_t go = raceGoIn();
 +    int count = go > 0 ? (int)((go + 999) / 1000) : go > -1000 && rg.room.state == RACE_RUNNING ? 0 : -1;
 +    if (count != rg.lastCount) {
@@ -9659,6 +9981,7 @@ index 0000000..7f003af
 +        if (needTower > 7) needTower = 7;
 +        if (needTourian > 4) needTourian = 4;
 +        raceStart();
++        coopStart();
 +        finishedBefore = r0.game == 3;
 +        finalMs = r0.play_ms;
 +        cardState = 0;
@@ -9870,7 +10193,7 @@ index 0000000..7f003af
 +    if (report) smzOnlineGoalsReport(curSlot + 1, r.created, r.id, smzOnlineSlotKind(curSlot) > 0, r.goals);
 +}
 +
-+void smz3RunClosing(void) { if (smz3IsRun()) goalsLeave(false); }
++void smz3RunClosing(void) { if (smz3IsRun()) goalsLeave(false); coopLeave(); }
 +
 +// The game menu by buttons in a race (docs/BUTTONS.md): Select + Start in either order, the emulator's own menu hotkey, or
 +// a button bound to it.
@@ -9981,6 +10304,7 @@ index 0000000..7f003af
 +    rewindFrame();
 +    previewFrame();
 +    if (rg.on) raceInGame();
++    if (cg.on && curSlot == gPlaySlot) coopInGame();
 +    raceHold(raceFrozen() || raceWaiting() || askState >= 0 || (rg.on && rg.card && !rg.paused));   // also while a state question or the race's card takes A and B
 +    raceLiveSave(false);
 +    if (tick || curSlot != gPlaySlot) { trackerUpdate(); debugTouches(); dirty = true; }

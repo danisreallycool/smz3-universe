@@ -267,6 +267,13 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
   `core/coop/smz3_coop_pose.c`, shared by every frontend. The ROM draws one puppet a frame: with several partners in
   the same room (or the same area and world outdoors), heard from in the last second, they take turns frame by frame,
   each with their seat as the marker.
+- 3DS: the same rooms and screens (`patches/snes9x_3ds-smz3.patch`, `source/smz3coop.cpp`). The race thread talks to
+  `/api/coop/` (`smzRaceSetApi`) and its poll carries the co-op fields; the run is built in slot 35 with
+  `z3_rom_coop_hooks` written into its ROM file, and the room code in `runs/z3/slot35.coop` keeps the run and save for
+  that room. After every emulated frame `smz_coop_frame`, `smz_pose_mine` and `smz_pose_apply` run on the work RAM. A
+  partner's item is read from the ROM the emulator has loaded, so the host keeps no copy of it. The partners' finds show
+  as the game's top right notes. The fast channel runs in its own thread below the game's priority, and soc:u is up
+  only while a co-op run plays.
 
 ## Decisions (owner, 2026-11-30)
 

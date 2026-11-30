@@ -37,6 +37,8 @@ sed -i "s/#define SMZ3_VERSION \"dev\"/#define SMZ3_VERSION \"$VER\"/" source/sm
 for f in smz3_ui smz3_ui_opts smz3_run smz3_host smz3_preview smz3_tracker smz3_goal smz3_daily smz3_race smz3_proof smz3_runlogic smz3_discovery smz3_shortcuts smz3_counters smz3_rewind smz3_sm smz3_z3 smz3_smmap smz3_json smz3_romm smz3_sync smz3_route smz3_wgnotice; do cp "$ROOT/core/ui/$f.c" source/; done
 cp "$ROOT"/core/ui/smz3_*.h source/
 cp "$ROOT"/core/net/smz3_ws.[ch] source/
+# online co-op: the shared progress and the partners' puppets (core/coop)
+cp "$ROOT"/core/coop/smz3_coop*.[ch] source/
 cp "$ROOT"/vendor/Lemuroid/lemuroid-app/src/main/assets/smz3/ips/*.ips romfs/smz3/ips/
 python3 "$ROOT"/tools/gen_3ds_assets.py "$ROOT"/vendor/Lemuroid/lemuroid-app/src/main/assets/smz3 source/smz3_mapdata.c romfs/smz3
 python3 "$ROOT"/tools/gen_pc_logo.py "$ROOT"/assets/logo.png romfs/smz3/logo.pv 22
