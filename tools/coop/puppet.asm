@@ -5,7 +5,8 @@
 ; Sword and shield, as the partner's game drew them: $7F7730/32 the sword's tile rows in work RAM (top, bottom: uploaded to
 ; chars $24-$25/$34-$35, where the marker goes while no sword shows), $7F7734/36 the shield's (to chars $0C-$0D/$1C-$1D),
 ; $7F7739 bit 0 sword, bit 1 shield; $7F7738 how many entries (up to 6) at $7F7750, 5 bytes each: x and y from the
-; puppet's position, char (already moved to those cells), attributes, size bits.
+; puppet's position, char (already moved to those cells), attributes, size bits. The first $7F773A of them were in front
+; of Link's body (the shield facing down), so they take the OAM entries before the body's; the rest go after the marker.
 ; PuppetFrame is reached by the co-op give hook's JML and returns with RTL to the game's frame hook call.
 lorom
 
@@ -59,8 +60,14 @@ PuppetFrame:
     STA.b $04 : ASL : CLC : ADC.b $04 : TAX   ; j * 3
     SEP #$20
     LDA.l $8D8002,X : STA.b $07   ; tile nibbles: head flags (high), torso flags (low)
+    LDY.w #$0001   ; all 9 entries hidden unless filled below
+-   LDA.b #$F0 : STA ($90),Y : INY #4 : CPY.w #$0025 : BCC -
+    STZ.b $0E      ; the gear entries in front of the body come first
+    LDA.b $08 : BEQ .nf
+    LDA.l $7F773A : CMP.b #$07 : BCS .nf : STA.b $0E
+.nf
     ; head
-    LDY.w #$0000
+    REP #$20 : LDA.b $0E : AND.w #$00FF : ASL #2 : TAY : SEP #$20
     LDA.l $8D8001,X : CLC : ADC.b $00 : STA ($90),Y : INY
     LDA.l $8D8000,X : CLC : ADC.b $02 : STA ($90),Y : INY
     LDA.b $08 : STA ($90),Y : INY
@@ -76,34 +83,34 @@ PuppetFrame:
         DEY : DEY : LDA.b #$F0 : STA ($90),Y : INY : INY : LDA.b #$00
     +
     ORA.b $06 : ORA.b #$0E : STA ($90),Y
-    LDY.w #$0000
+    REP #$20 : LDA.b $0E : AND.w #$00FF : TAY : SEP #$20
     LDA.b #$02 : STA ($92),Y : INY : STA ($92),Y
-    LDY.w #$0009   ; entries 2-8 hidden unless filled below
--   LDA.b #$F0 : STA ($90),Y : INY #4 : CPY.w #$0025 : BCC -
     ; the marker over the head: an 8x8 tile in char $24, over everything, while the sword does not take that cell
     LDA.l $7F7739 : AND.b #$01 : BNE .nomark
     LDA.b $08 : BEQ .nomark
-    LDY.w #$0008
+    REP #$20 : LDA.b $0E : AND.w #$00FF : ASL #2 : CLC : ADC.w #$0008 : TAY : SEP #$20
     LDA.b $00 : CLC : ADC.b #$04 : STA ($90),Y : INY
     LDA.b $02 : SEC : SBC.b #$09 : STA ($90),Y : INY
     LDA.b #$24 : STA ($90),Y : INY
     LDA.b #$3E : STA ($90),Y
-    LDY.w #$0002 : LDA.b #$00 : STA ($92),Y
+    REP #$20 : LDA.b $0E : AND.w #$00FF : INC #2 : TAY : SEP #$20
+    LDA.b #$00 : STA ($92),Y
 .nomark
     ; the partner's sword and shield entries, from the puppet's position
     LDA.b $08 : BEQ .out
     LDA.l $7F7738 : BEQ .out : CMP.b #$07 : BCS .out : STA.b $0A
-    LDA.b #$03 : STA.b $0B   ; the OAM entry
-    LDX.w #$0000 : LDY.w #$000C
+    STZ.b $0B
+    LDX.w #$0000
 .entry
+    LDA.b $0B : CMP.b $0E : BCC + : CLC : ADC.b #$03 : +   ; behind the body: after head, torso and marker
+    STA.b $0C
+    REP #$20 : AND.w #$00FF : ASL #2 : TAY : SEP #$20
     LDA.l $7F7750,X : CLC : ADC.b $00 : STA ($90),Y : INY
     LDA.l $7F7751,X : CLC : ADC.b $02 : STA ($90),Y : INY
     LDA.l $7F7752,X : STA ($90),Y : INY
     LDA.l $7F7753,X : STA ($90),Y : INY
-    PHY
-    REP #$20 : LDA.b $0B : AND.w #$00FF : TAY : SEP #$20
+    REP #$20 : LDA.b $0C : AND.w #$00FF : TAY : SEP #$20
     LDA.l $7F7754,X : AND.b #$02 : STA ($92),Y
-    PLY
     INX #5
     INC.b $0B
     DEC.b $0A : BNE .entry

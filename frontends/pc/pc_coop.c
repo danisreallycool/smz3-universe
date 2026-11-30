@@ -185,13 +185,15 @@ static void poses(uint8_t *w, size_t len)
     memcpy(m + POSE_LEN, w + 0xAC0, 8);   /* dma_source_addr_6/11 (sword), 7/12 (shield) */
     int n = 0, first = rd16(w, 0x352) >> 2;   /* Link's run in the OAM buffer */
     int lx = (uint8_t)(rd16(w, 0x22) - rd16(w, 0xE2)), ly = (uint8_t)(rd16(w, 0x20) - rd16(w, 0xE8));
+    int body = 0;   /* a body entry came first: the gear after it is drawn behind the body (bit 7 of the size byte) */
     for (int k = 0; k < 12 && n < GEAR_MAX && first + k < 128; k++) {
         const uint8_t *e = w + 0x800 + (first + k) * 4;
         int ch = e[2], ext = w[0xA20 + first + k];
         int gear = (ch >= 0x05 && ch <= 0x08) || (ch >= 0x15 && ch <= 0x18);
+        if (!gear && e[1] < 0xE0 && !(e[3] & 1) && ch < 0x20) body = 1;
         if (!gear || (e[3] & 1) || e[1] >= 0xE0 || (ext & 1)) continue;
         uint8_t *g = m + POSE_LEN + 9 + 5 * n++;
-        g[0] = (uint8_t)(e[0] - lx); g[1] = (uint8_t)(e[1] - ly); g[2] = (uint8_t)ch; g[3] = e[3]; g[4] = (uint8_t)ext;
+        g[0] = (uint8_t)(e[0] - lx); g[1] = (uint8_t)(e[1] - ly); g[2] = (uint8_t)ch; g[3] = e[3]; g[4] = (uint8_t)(ext | (body ? 0x80 : 0));
     }
     m[POSE_LEN + 8] = (uint8_t)n;
     mine_len = POSE_LEN + 9 + 5 * n;
@@ -210,15 +212,19 @@ static void poses(uint8_t *w, size_t len)
     int ng = pose_len[pick] >= POSE_LEN + 9 ? p[POSE_LEN + 8] : 0, flags = 0;
     if (ng > GEAR_MAX || pose_len[pick] < POSE_LEN + 9 + 5 * ng) ng = 0;
     memcpy(w + 0x17730, p + POSE_LEN, 8);
+    int order[GEAR_MAX], nf = 0, o = 0;   /* the entries in front of the body first */
+    for (int k = 0; k < ng; k++) if (!(p[POSE_LEN + 9 + 5 * k + 4] & 0x80)) order[o++] = k;
+    nf = o;
+    for (int k = 0; k < ng; k++) if (p[POSE_LEN + 9 + 5 * k + 4] & 0x80) order[o++] = k;
     for (int k = 0; k < ng; k++) {
-        const uint8_t *g = p + POSE_LEN + 9 + 5 * k;
+        const uint8_t *g = p + POSE_LEN + 9 + 5 * order[k];
         int ch = g[2], sword = (ch & 0x0F) <= 0x06;
         flags |= sword ? 1 : 2;
         uint8_t *d = w + 0x17750 + 5 * k;
         d[0] = g[0]; d[1] = g[1]; d[2] = (uint8_t)(sword ? (ch & 0x10) + 0x24 + (ch & 0x0F) - 0x05 : (ch & 0x10) + 0x0C + (ch & 0x0F) - 0x07);
         d[3] = g[3]; d[4] = g[4];
     }
-    w[0x17738] = (uint8_t)ng; w[0x17739] = (uint8_t)flags;
+    w[0x17738] = (uint8_t)ng; w[0x17739] = (uint8_t)flags; w[0x1773A] = (uint8_t)nf;
     w[0x17700] = 0x07;
 }
 
