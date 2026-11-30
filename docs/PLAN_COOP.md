@@ -215,8 +215,14 @@ body frame (`$0100`) and pose index, and the hook draws them with the game's own
 same hook points in both bases, data in `$7F7700` (written only while ALttP runs in SMZ3). Limits: one free tile area
 (the follower's), so one puppet, hidden while a follower walks with you; no free sprite palette, so the puppet has the
 local player's colours (a per-partner colour only in rooms where an enemy palette is unused, or a small marker).
-Decision: puppet B for the nearest partner, overlay A for the others. Next: a prototype drawing a standing Link at a
-position written into `$7F7710` (needs an emulator run).
+Decision: puppet B for the nearest partner, overlay A for the others.
+
+Prototype (`tools/coop/puppet_proto.asm`, asar onto a generated ALttP seed, run headless with `smz3 selftest`): a frame
+hook at `$00:8056` draws the puppet's body from the game's own tables through the game's OAM allocator, and an NMI hook
+at `$00:8B62` uploads the partner's body frame into the follower cells. Seen working in Link's house and on the
+overworld: the puppet stays at its world position while the camera moves, goes behind Link when Link is below it and in
+front when above, and shows a body frame of its own (facing up, walking down, walking sideways, jumping) while Link
+stands still ([screenshots](coop/s3_puppet_proto.png)). Not done yet: shadow, sword, the SMZ3 build, recorded movement.
 
 ## Decisions (owner, 2026-11-30)
 
