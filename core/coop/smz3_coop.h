@@ -1,0 +1,62 @@
+/* Online co-op, client side (docs/PLAN_COOP.md, phase 1; byte rules in docs/coop/S2_ALTTP_SHARING.md). A Link to the Past
+ * alone for now. Each frame the host calls smz_coop_frame with the work RAM; once a second it sends the events
+ * smz_coop_events_json writes to /api/coop/poll and hands the answer to smz_coop_take_json.
+ * Locations travel as checks: a partner's check gives its item through the base patch's service mailbox (the ROM's own
+ * Link_ReceiveItem) and sets the location's flag. Room, overworld and progress bits travel as OR, small keys as counts the
+ * server keeps, rupees as deltas when the room shares them. Nothing is written outside the safe moment (S2 §3). */
+#ifndef SMZ3_COOP_H
+#define SMZ3_COOP_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "smz3_tracker.h"
+
+#define SMZ_COOP_BLOCK 0x500
+#define SMZ_COOP_KEYS 15
+#define SMZ_COOP_GIVE 64
+#define SMZ_COOP_OUT 256
+
+enum { SMZ_COOP_LOC = 1, SMZ_COOP_FLAG, SMZ_COOP_KEY, SMZ_COOP_RUP };
+
+typedef struct { int kind, a, b; char cause[24]; } SmzCoopEvent;
+
+typedef struct {
+    int on, seat, rupees_shared;
+    const uint8_t *rom;                      /* the running ROM: the item at a partner's location is read from it */
+    size_t rom_len;
+    uint8_t known[SMZ_TRK_MAX_LOCS];         /* in the room's set of checks: ours, or given by a partner */
+    uint8_t room[SMZ_COOP_BLOCK];            /* the room's merged OR bits */
+    uint8_t base[SMZ_COOP_BLOCK];            /* our shared bits as last read or written */
+    int give[SMZ_COOP_GIVE], ngive;          /* items waiting for the mailbox */
+    int settle;                              /* frames in a row at the safe moment */
+    int key_room[SMZ_COOP_KEYS], key_new[SMZ_COOP_KEYS];   /* the server's counts, and which are not written yet */
+    int key_base[SMZ_COOP_KEYS], have_keys;
+    int rup_base, have_rup, rup_in;          /* rupee deltas from the others not written yet */
+    int frame;
+    const uint8_t *cleared;                  /* the tracker's, from the last frame */
+    long long since;                         /* the server log's last seq taken */
+    SmzCoopEvent out[SMZ_COOP_OUT];
+    int nout;
+    char notice[96];                         /* the latest "Partner found ..." line; notice_seq goes up with each */
+    int notice_seq;
+} SmzCoop;
+
+void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);
+/* Every frame while the run plays, after the emulator ran it. t is the run's tracker (its cleared locations). */
+void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker *t);
+/* The events waiting to be sent, as a JSON array (the first 64; count says how many). Returns its length, -1 if it does not
+ * fit. Once the poll carrying them got an answer, smz_coop_sent drops them; a failed poll sends them again. */
+int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count);
+void smz_coop_sent(SmzCoop *c, int count);
+/* Takes a poll answer: the others' events in its log, or its state after a reconnect, and its seq for the next since. */
+void smz_coop_take_json(SmzCoop *c, const char *answer);
+/* Where the player is, for the others' coarse marker: game 1 ALttP, world 0 light 1 dark, area or room, x, y. */
+void smz_coop_where(const uint8_t *wram, size_t wram_len, int out[5]);
+
+/* tools/coop/gen_z3_locmap.py: per smz3_locations entry, the item byte's ROM offset in an ALttP seed and the dungeon's
+ * small key counter (both -1 when none). */
+extern const int32_t smz_coop_z3_item_addr[];
+extern const int8_t smz_coop_z3_dungeon[];
+extern const unsigned smz_coop_z3_map_count;
+
+#endif

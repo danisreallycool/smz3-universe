@@ -1,0 +1,288 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "smz3_coop.h"
+#include "smz3_json.h"
+#include "smz3_state.h"
+#include "z3_world_gen.h"
+
+/* The ALttP save block in work RAM and the bytes around it (S2 §1, §3) */
+#define SAVE 0xF000
+#define RX_BUF 0x15300     /* $7F5300 service mailbox: command, item at +8 */
+#define RX_STATUS 0x1537F
+#define SCM_GIVE 0x04
+#define SETTLE_FRAMES 10
+#define TICK_FRAMES 30
+
+/* The bits of save byte o shared with OR (0: not shared this way). Rooms: doors, keys, chests; the quadrant bits and the
+ * water state (reset on purpose by the floodgate fix) stay each player's own. */
+static int or_mask(int o)
+{
+    if (o < 0x250) {
+        int m = o & 1 ? 0xFF : 0xF0;
+        if (o == 0x10B * 2 || o == 0x37 * 2 || o == 0x35 * 2) m &= ~0x80;
+        if (o == 0x28 * 2 + 1) m &= ~0x01;
+        return m;
+    }
+    if (o >= 0x280 && o < 0x340) return o == 0x2BB || o == 0x2FB ? 0xDF : 0xFF;
+    switch (o) {
+    case 0x364: case 0x365: case 0x366: case 0x367: case 0x368: case 0x369:   /* compasses, big keys, maps */
+    case 0x374: case 0x379: case 0x37A:                                       /* pendants, abilities, crystals */
+    case 0x38C: case 0x38E: case 0x38F:                                       /* inventory and bow tracking */
+    case 0x3C6: case 0x3C9: case 0x40F: case 0x410: case 0x411: case 0x414: case 0x415: case 0x472: case 0x473:
+        return 0xFF;
+    case 0x38D: return 0x02;
+    case 0x416: return 0x01;
+    }
+    return 0;
+}
+
+static void push(SmzCoop *c, int kind, int a, int b, const char *cause)
+{
+    if (c->nout >= SMZ_COOP_OUT) return;
+    SmzCoopEvent *e = &c->out[c->nout++];
+    e->kind = kind; e->a = a; e->b = b;
+    snprintf(e->cause, sizeof e->cause, "%s", cause ? cause : "");
+}
+
+void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len)
+{
+    memset(c, 0, sizeof *c);
+    c->on = 1;
+    c->seat = seat;
+    c->rupees_shared = rupees_shared;
+    c->rom = rom;
+    c->rom_len = rom_len;
+}
+
+/* A location's flag in the save block, as the tracker reads it */
+static int loc_flag(int j, int *bit)
+{
+    const smz3_location *l = &smz3_locations[j];
+    if (l->game != SMZ3_GAME_ZELDA) return -1;
+    if (l->zelda_misc) { *bit = l->flag; return 0x280 + (int)l->addr; }
+    *bit = 1 << (l->flag & 7);
+    return (int)l->addr * 2 + (l->flag >= 8);
+}
+
+/* The item a partner's check gives here: dungeon items become the ones of that dungeon, small keys come with the counts */
+static int item_for(const SmzCoop *c, int j)
+{
+    if ((unsigned)j >= smz_coop_z3_map_count) return -1;
+    int32_t at = smz_coop_z3_item_addr[j];
+    int d = smz_coop_z3_dungeon[j];
+    if (at < 0 || !c->rom || (size_t)at >= c->rom_len) return -1;
+    int item = c->rom[at];
+    if (item == 0x24 || (item >= 0xA0 && item <= 0xAF)) return -1;
+    if (d >= 0 && item == 0x25) return 0x8F - d;
+    if (d >= 0 && item == 0x32) return 0x9F - d;
+    if (d >= 0 && item == 0x33) return 0x7F - d;
+    return item;
+}
+
+static const char *item_name(int item)
+{
+    static char name[48];
+    name[0] = 0;
+    for (int i = 0; i < Z3_ITEM_COUNT; i++) if (Z3_ITEMS[i].byte == item) {
+        const char *s = Z3_ITEMS[i].name;   /* CamelCase into words */
+        size_t n = 0;
+        for (; *s && n + 2 < sizeof name; s++) {
+            if (n && *s >= 'A' && *s <= 'Z' && name[n - 1] != ' ') name[n++] = ' ';
+            name[n++] = *s;
+        }
+        name[n] = 0;
+        break;
+    }
+    return name[0] ? name : "an item";
+}
+
+static int in_dungeon(const uint8_t *w) { return w[0x040C] != 0xFF ? w[0x040C] / 2 : -1; }
+
+/* The small keys of dungeon i as the player has them now: the live count inside it, else the stored one */
+static int keys_of(const uint8_t *w, int i)
+{
+    if (i == 14) return w[SAVE + 0x38B];
+    int d = in_dungeon(w);
+    return d == i || (i == 1 && d == 0) ? w[SAVE + 0x36F] : w[SAVE + 0x37C + i];
+}
+
+static int safe_now(const uint8_t *w)
+{
+    int s = w[0x5D];
+    return (w[0x10] == 0x07 || w[0x10] == 0x09) && w[0x11] == 0 && !w[0x02E4] && !w[0x03EF] && !w[0x0112]
+        && (s == 0x00 || s == 0x04 || s == 0x11 || s == 0x17);
+}
+
+/* What changed here since the last tick, as events */
+static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
+{
+    for (unsigned j = 0; j < smz3_location_count && j < SMZ_TRK_MAX_LOCS; j++)
+        if (t->cleared[j] && !c->known[j] && smz3_locations[j].game == SMZ3_GAME_ZELDA) { c->known[j] = 1; push(c, SMZ_COOP_LOC, (int)j, 0, NULL); }
+    for (int o = 0; o < SMZ_COOP_BLOCK && c->nout < SMZ_COOP_OUT - 16; o++) {
+        int m = or_mask(o);
+        if (!m) continue;
+        int v = w[SAVE + o] & m, fresh = v & ~c->base[o];
+        if (!fresh) continue;
+        c->base[o] |= (uint8_t)v;
+        if (fresh & ~c->room[o]) push(c, SMZ_COOP_FLAG, o, fresh & ~c->room[o], NULL);
+    }
+    for (int i = 1; i < SMZ_COOP_KEYS; i++) {   /* 0, the sewers, is counted with Hyrule Castle (1) */
+        int k = keys_of(w, i);
+        if (!c->have_keys) { c->key_base[i] = k; continue; }
+        for (; k > c->key_base[i]; c->key_base[i]++) push(c, SMZ_COOP_KEY, i, 1, NULL);
+        for (; k < c->key_base[i]; c->key_base[i]--) push(c, SMZ_COOP_KEY, i, -1, NULL);
+    }
+    c->have_keys = 1;
+    int rup = w[SAVE + 0x360] | w[SAVE + 0x361] << 8;
+    if (c->have_rup && c->rupees_shared && rup != c->rup_base) push(c, SMZ_COOP_RUP, rup - c->rup_base, 0, NULL);
+    c->rup_base = rup;
+    c->have_rup = 1;
+}
+
+/* The others' progress into RAM, at the safe moment only */
+static void apply(SmzCoop *c, uint8_t *w)
+{
+    int here = w[0x1B] ? (w[0xA0] | w[0xA1] << 8) : -1;   /* the room the player stands in: its word waits */
+    for (int o = 0; o < SMZ_COOP_BLOCK; o++) {
+        int want = c->room[o] & or_mask(o) & ~w[SAVE + o];
+        if (!want || (o < 0x250 && o / 2 == here)) continue;
+        w[SAVE + o] |= (uint8_t)want;
+        c->base[o] |= (uint8_t)want;
+    }
+    for (int i = 0; i < SMZ_COOP_KEYS; i++) {
+        if (!c->key_new[i]) continue;
+        int k = c->key_room[i] > 99 ? 99 : c->key_room[i];
+        c->key_new[i] = 0;
+        if (i == 14) w[SAVE + 0x38B] = (uint8_t)k;
+        else {
+            w[SAVE + 0x37C + i] = (uint8_t)k;
+            if (i <= 1) w[SAVE + 0x37C + (i ^ 1)] = (uint8_t)k;   /* sewers and Hyrule Castle are one counter */
+            int d = in_dungeon(w);
+            if (d == i || (i <= 1 && d >= 0 && d <= 1)) w[SAVE + 0x36F] = (uint8_t)k;
+        }
+        c->key_base[i] = k;
+    }
+    if (c->rup_in) {
+        int r = (w[SAVE + 0x360] | w[SAVE + 0x361] << 8) + c->rup_in;
+        r = r < 0 ? 0 : r > 999 ? 999 : r;
+        w[SAVE + 0x360] = (uint8_t)r; w[SAVE + 0x361] = (uint8_t)(r >> 8);
+        c->rup_base = r;
+        c->rup_in = 0;
+    }
+    /* one item at a time through the mailbox; the next waits for a new settle */
+    if (c->ngive && w[RX_STATUS] == 0) {
+        w[RX_BUF] = SCM_GIVE;
+        w[RX_BUF + 8] = (uint8_t)c->give[0];
+        w[RX_BUF + 9] = 0;
+        w[RX_STATUS] = 1;
+        memmove(c->give, c->give + 1, sizeof c->give[0] * (size_t)--c->ngive);
+        c->settle = 0;
+    }
+}
+
+void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker *t)
+{
+    if (!c->on || wram_len < 0x18000 || !t->started) return;
+    int playing = wram[0x10] == 0x07 || wram[0x10] == 0x09;
+    c->cleared = t->cleared;
+    if (playing && ++c->frame % TICK_FRAMES == 0) scan(c, wram, t);
+    c->settle = safe_now(wram) ? c->settle + 1 : 0;
+    if (c->settle >= SETTLE_FRAMES) apply(c, wram);
+}
+
+int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count)
+{
+    SjBuf b = {0};
+    int n = c->nout < 64 ? c->nout : 64;
+    sj_add(&b, "[", 1);
+    for (int i = 0; i < n; i++) {
+        const SmzCoopEvent *e = &c->out[i];
+        if (i) sj_add(&b, ",", 1);
+        if (e->kind == SMZ_COOP_LOC) sj_fmt(&b, "{\"t\":\"loc\",\"l\":%d}", e->a);
+        else if (e->kind == SMZ_COOP_FLAG) sj_fmt(&b, "{\"t\":\"flag\",\"o\":%d,\"m\":%d}", e->a, e->b);
+        else if (e->kind == SMZ_COOP_KEY) { sj_fmt(&b, "{\"t\":\"key\",\"i\":%d,\"d\":%d,\"c\":", e->a, e->b); sj_quote(&b, e->cause); sj_add(&b, "}", 1); }
+        else sj_fmt(&b, "{\"t\":\"rup\",\"d\":%d}", e->a);
+    }
+    sj_add(&b, "]", 1);
+    int len = -1;
+    *count = 0;
+    if (!b.failed && b.n < cap) {
+        memcpy(out, b.p, b.n);
+        out[b.n] = 0;
+        len = (int)b.n;
+        *count = n;
+    }
+    sj_free(&b);
+    return len;
+}
+
+void smz_coop_sent(SmzCoop *c, int count)
+{
+    if (count <= 0 || count > c->nout) return;
+    memmove(c->out, c->out + count, sizeof c->out[0] * (size_t)(c->nout - count));
+    c->nout -= count;
+}
+
+/* A partner's check: its item (unless the player has the location already) and its flag */
+static void partner_loc(SmzCoop *c, int j, int seat)
+{
+    const uint8_t *cleared = c->cleared;
+    if (j < 0 || j >= SMZ_TRK_MAX_LOCS || (unsigned)j >= smz3_location_count || c->known[j]) return;
+    c->known[j] = 1;
+    int bit, o = loc_flag(j, &bit);
+    if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)bit;
+    if (cleared && cleared[j]) return;
+    int item = item_for(c, j);
+    if (item < 0) return;
+    if (c->ngive < SMZ_COOP_GIVE) c->give[c->ngive++] = item;
+    if (seat < 0) return;   /* from a state: given back after a reconnect, no news */
+    snprintf(c->notice, sizeof c->notice, "Player %d found %s", seat + 1, item_name(item));
+    c->notice_seq++;
+}
+
+void smz_coop_take_json(SmzCoop *c, const char *answer)
+{
+    const char *state = sj_get(answer, "state"), *log = sj_get(answer, "log");
+    if (state) {
+        for (const char *e = sj_first(sj_get(state, "locs")); e; e = sj_next(e)) partner_loc(c, (int)sj_int(e, -1), -1);
+        const char *flags = sj_get(state, "flags");
+        for (int o = 0; flags && o < SMZ_COOP_BLOCK; o++) {
+            char key[8];
+            snprintf(key, sizeof key, "%d", o);
+            const char *v = sj_get(flags, key);
+            if (v) c->room[o] |= (uint8_t)sj_int(v, 0);
+        }
+        int i = 0;
+        for (const char *e = sj_first(sj_get(state, "keys")); e && i < SMZ_COOP_KEYS; e = sj_next(e), i++) {
+            c->key_room[i] = (int)sj_int(e, 0);
+            c->key_new[i] = 1;
+        }
+    }
+    for (const char *e = sj_first(log); e; e = sj_next(e)) {
+        char kind[8] = "";
+        sj_str(sj_get(e, "kind"), kind, sizeof kind);
+        int seat = (int)sj_int(sj_get(e, "seat"), -1), mine = seat == c->seat;
+        if (!strcmp(kind, "loc") && !mine) partner_loc(c, (int)sj_int(sj_get(e, "l"), -1), seat);
+        else if (!strcmp(kind, "flag") && !mine) {
+            int o = (int)sj_int(sj_get(e, "o"), -1);
+            if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)sj_int(sj_get(e, "m"), 0);
+        } else if (!strcmp(kind, "keys")) {
+            int i = (int)sj_int(sj_get(e, "i"), -1);
+            if (i >= 0 && i < SMZ_COOP_KEYS) { c->key_room[i] = (int)sj_int(sj_get(e, "k"), 0); c->key_new[i] = 1; }
+        } else if (!strcmp(kind, "rup") && !mine) c->rup_in += (int)sj_int(sj_get(e, "d"), 0);
+    }
+    long long seq = sj_int(sj_get(answer, "seq"), -1);
+    if (seq >= 0) c->since = seq;
+}
+
+void smz_coop_where(const uint8_t *w, size_t len, int out[5])
+{
+    memset(out, 0, sizeof(int) * 5);
+    if (len < 0x10000) return;
+    out[0] = 1;
+    out[1] = w[SAVE + 0x3CA] & 0x40 ? 1 : 0;
+    out[2] = w[0x1B] ? (w[0xA0] | w[0xA1] << 8) : w[0x8A];
+    out[3] = w[0x22] | w[0x23] << 8;
+    out[4] = w[0x20] | w[0x21] << 8;
+}
