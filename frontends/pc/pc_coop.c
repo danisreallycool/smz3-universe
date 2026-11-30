@@ -119,11 +119,14 @@ static int co_where[5], co_shown;
 
 /* The fast channel (/api/coop/ws): this player's pose 20 times a second, and each partner's latest, for the puppet
  * (tools/coop/puppet.asm). A message: x, y (words), layer, body frame (word), indoors, room or area (word), dark world,
- * shown; the relay puts the sender's seat in front. */
-enum { POSE_LEN = 12, POSE_MS = 50, POSE_STALE_MS = 1000 };
+ * shown; then the work RAM rows of the sword's and the shield's tiles (4 words, $0AC0-$0AC7) and the sword and shield
+ * entries Link drew (a count, then x and y from Link, char, attributes, size bits each). The relay puts the sender's
+ * seat in front. */
+enum { POSE_LEN = 12, GEAR_MAX = 6, MSG_MAX = POSE_LEN + 9 + 5 * GEAR_MAX, POSE_MS = 50, POSE_STALE_MS = 1000 };
 static char fast_room[8];
 static int fast_on;                                   /* a run is on: the channel thread keeps connected */
-static uint8_t pose_mine[POSE_LEN], pose_of[4][POSE_LEN];
+static uint8_t pose_mine[MSG_MAX], pose_of[4][MSG_MAX];
+static int mine_len, pose_len[4];
 static uint32_t pose_at[4];
 #ifndef __EMSCRIPTEN__
 static SDL_Thread *fast_thread;
@@ -179,6 +182,19 @@ static void poses(uint8_t *w, size_t len)
     uint8_t *m = pose_mine;
     wr16(m, 0, rd16(w, 0x22)); wr16(m, 2, rd16(w, 0x20)); m[4] = w[0xEE];
     wr16(m, 5, rd16(w, 0x100) >> 1); m[7] = (uint8_t)indoors; wr16(m, 8, where); m[10] = (uint8_t)dark; m[11] = (uint8_t)shown;
+    memcpy(m + POSE_LEN, w + 0xAC0, 8);   /* dma_source_addr_6/11 (sword), 7/12 (shield) */
+    int n = 0, first = rd16(w, 0x352) >> 2;   /* Link's run in the OAM buffer */
+    int lx = (uint8_t)(rd16(w, 0x22) - rd16(w, 0xE2)), ly = (uint8_t)(rd16(w, 0x20) - rd16(w, 0xE8));
+    for (int k = 0; k < 12 && n < GEAR_MAX && first + k < 128; k++) {
+        const uint8_t *e = w + 0x800 + (first + k) * 4;
+        int ch = e[2], ext = w[0xA20 + first + k];
+        int gear = (ch >= 0x05 && ch <= 0x08) || (ch >= 0x15 && ch <= 0x18);
+        if (!gear || (e[3] & 1) || e[1] >= 0xE0 || (ext & 1)) continue;
+        uint8_t *g = m + POSE_LEN + 9 + 5 * n++;
+        g[0] = (uint8_t)(e[0] - lx); g[1] = (uint8_t)(e[1] - ly); g[2] = (uint8_t)ch; g[3] = e[3]; g[4] = (uint8_t)ext;
+    }
+    m[POSE_LEN + 8] = (uint8_t)n;
+    mine_len = POSE_LEN + 9 + 5 * n;
     uint32_t now = smz3_ws_ms();
     int pick = -1;
     for (int s = 0; s < 4 && pick < 0; s++) {
@@ -189,7 +205,21 @@ static void poses(uint8_t *w, size_t len)
     if (pick < 0) { w[0x17700] = 0; return; }
     const uint8_t *p = pose_of[pick];
     wr16(w, 0x17710, rd16(p, 0)); wr16(w, 0x17712, rd16(p, 2)); w[0x17714] = p[4];
-    wr16(w, 0x17716, rd16(p, 5)); w[0x17718] = (uint8_t)pick; w[0x17700] = 0x07;
+    wr16(w, 0x17716, rd16(p, 5)); w[0x17718] = (uint8_t)pick;
+    /* the sword's tiles go to the follower's chars $24-$25/$34-$35, the shield's to the pushed block's $0C-$0D/$1C-$1D */
+    int ng = pose_len[pick] >= POSE_LEN + 9 ? p[POSE_LEN + 8] : 0, flags = 0;
+    if (ng > GEAR_MAX || pose_len[pick] < POSE_LEN + 9 + 5 * ng) ng = 0;
+    memcpy(w + 0x17730, p + POSE_LEN, 8);
+    for (int k = 0; k < ng; k++) {
+        const uint8_t *g = p + POSE_LEN + 9 + 5 * k;
+        int ch = g[2], sword = (ch & 0x0F) <= 0x06;
+        flags |= sword ? 1 : 2;
+        uint8_t *d = w + 0x17750 + 5 * k;
+        d[0] = g[0]; d[1] = g[1]; d[2] = (uint8_t)(sword ? (ch & 0x10) + 0x24 + (ch & 0x0F) - 0x05 : (ch & 0x10) + 0x0C + (ch & 0x0F) - 0x07);
+        d[3] = g[3]; d[4] = g[4];
+    }
+    w[0x17738] = (uint8_t)ng; w[0x17739] = (uint8_t)flags;
+    w[0x17700] = 0x07;
 }
 
 void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
@@ -213,8 +243,9 @@ static void fast_step(void)
         int on = fast_on && co.on && co.seat >= 0 && fast_room[0];
         char key[16];
         snprintf(key, sizeof key, "%s/%d", fast_room, co.seat);
-        uint8_t mine[POSE_LEN];
-        memcpy(mine, pose_mine, POSE_LEN);
+        uint8_t mine[MSG_MAX];
+        int mlen = mine_len ? mine_len : POSE_LEN;
+        memcpy(mine, pose_mine, (size_t)mlen);
         unlock();
         uint32_t now = smz3_ws_ms();
         if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
@@ -231,8 +262,8 @@ static void fast_step(void)
             uint8_t in[SMZ3_WS_MAX];
             int n;
             while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0)
-                if (n == POSE_LEN + 1 && in[0] < 4) { lock(); memcpy(pose_of[in[0]], in + 1, POSE_LEN); pose_at[in[0]] = now ? now : 1; unlock(); }
-            if (n < 0 || (now - sent >= POSE_MS && smz3_ws_send(ws, mine, POSE_LEN) < 0)) { smz3_ws_close(ws); ws = NULL; }
+                if (n >= POSE_LEN + 1 && n <= MSG_MAX + 1 && in[0] < 4) { lock(); memcpy(pose_of[in[0]], in + 1, (size_t)n - 1); pose_len[in[0]] = n - 1; pose_at[in[0]] = now ? now : 1; unlock(); }
+            if (n < 0 || (now - sent >= POSE_MS && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
             else if (now - sent >= POSE_MS) sent = now;
         }
     }
