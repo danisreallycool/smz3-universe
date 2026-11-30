@@ -150,15 +150,22 @@ static int safe_now(const uint8_t *w)
         && (s == 0x00 || s == 0x04 || s == 0x11 || s == 0x17);
 }
 
+static int get16(const uint8_t *w, int at) { return w[at] | w[at + 1] << 8; }
+
 /* What changed here since the last tick, as events */
 static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
 {
     for (unsigned j = 0; j < smz3_location_count && j < SMZ_TRK_MAX_LOCS; j++)
         if (t->cleared[j] && !c->known[j] && (smz3_locations[j].game == SMZ3_GAME_ZELDA || c->smz3)) { c->known[j] = 1; push(c, SMZ_COOP_LOC, (int)j, 0, NULL); }
+    /* ALttP alone: the room the player stands in is saved only as it leaves; its live copies go out now, so a partner
+     * there sees a door or chest open in front of it */
+    int here = !c->smz3 && !c->sm && w[0x10] == 0x07 && w[0x11] == 0 && w[0x1B] ? get16(w, 0xA0) : -1, live = 0;
+    if (here >= 0 && here < 0x128) live = get16(w, 0x402) >> 4 | (get16(w, 0x400) & 0xF000);
+    else here = -1;
     for (int o = 0; o < SMZ_COOP_BLOCK && c->nout < SMZ_COOP_OUT - 16; o++) {
         int m = or_mask(o);
         if (!m) continue;
-        int v = w[SAVE + o] & m, fresh = v & ~c->base[o];
+        int v = (w[SAVE + o] | (o / 2 == here ? live >> (o & 1) * 8 & 0xFF : 0)) & m, fresh = v & ~c->base[o];
         if (!fresh) continue;
         c->base[o] |= (uint8_t)v;
         if (fresh & ~c->room[o]) push(c, SMZ_COOP_FLAG, o, fresh & ~c->room[o], NULL);
@@ -176,7 +183,6 @@ static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
     c->have_rup = 1;
 }
 
-static int get16(const uint8_t *w, int at) { return w[at] | w[at + 1] << 8; }
 static void put16(uint8_t *w, int at, int v) { w[at] = (uint8_t)v; w[at + 1] = (uint8_t)(v >> 8); }
 
 /* A line for the player when a partner's change cannot be drawn where the player stands; once per change there */
@@ -202,8 +208,10 @@ static void apply(SmzCoop *c, uint8_t *w)
 {
     int here = w[0x1B] ? get16(w, 0xA0) : -1;   /* the room the player stands in: its word is the game's until it leaves */
     int live = !c->smz3 && w[0x10] == 0x07 && here >= 0 && here < 0x128;   /* ALttP alone: its chests and doors open live */
+    /* an area item the ROM has yet to give (Link swimming, say): its bit is GiveMark's to set, or nothing would be given */
+    int asked = w[GIVE_ASK] && (get16(w, GIVE_ROOM) & 0x8000) ? 0x280 + (get16(w, GIVE_ROOM) & 0xFF) : -1;
     for (int o = 0; o < SMZ_COOP_BLOCK; o++) {
-        int want = c->room[o] & or_mask(o) & ~w[SAVE + o];
+        int want = c->room[o] & or_mask(o) & ~w[SAVE + o] & (o == asked ? ~get16(w, GIVE_BIT) : 0xFF);
         if (!want || (o < 0x250 && o / 2 == here)) continue;
         w[SAVE + o] |= (uint8_t)want;
         c->base[o] |= (uint8_t)want;
@@ -212,6 +220,9 @@ static void apply(SmzCoop *c, uint8_t *w)
             w[OW_AREA] = w[0x8A];
             w[OW_STEP] = 1;
         }
+        /* an area bit with no live path (the randomizer's Agahnim barrier, 0x1B bit 6): a notice while the player is there */
+        if (!c->smz3 && o - 0x280 == w[0x8A] && w[0x10] == 0x09 && w[0x8A] < 0x80 && (want & ~0x22 & ~loc_bits(o)))
+            notice_here(c, 0x1000 | w[0x8A], want & ~0x22 & ~loc_bits(o));
         int d = o / 2 - here;   /* a neighbour's door may open one of this room's from the other side */
         if (live && o < 0x250 && (o & 1) && (want & 0xF0) && (d == 1 || d == -1 || d == 16 || d == -16)) w[LIVE_NEXT] = 1;
     }

@@ -6,3 +6,16 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
   builds and the browser).
 - PC: Options > World goal notices reads On / Off, as on Android.
 - macOS on Apple silicon: the in-app update fetches the Apple silicon build instead of the Intel one.
+- Online co-op in A Link to the Past Randomizer (PC, browser, Android and 3DS): Co-op on the start menu makes a room
+  for up to 4 players on one seed, private (join with its code) or public (listed in Find a room, which also shows rooms
+  already playing, since anyone can join a run at any time). Items, small keys and progress are shared: what one
+  player finds reaches the others with a note naming who found it, and a player who joins late gets everything found
+  so far, once.
+- In co-op, what a partner opens opens for you too, even in the room you stand in: chests, key and big-key doors,
+  bomb walls and big blast walls, curtains, bombed cave entrances and the overworld's events (castle door, Turtle
+  Rock, Misery Mire, the pyramid, the weathervane). A heart piece or an item on the floor that a partner takes
+  vanishes in front of you. Shutters and room events (water, moving walls, torches) show "Opened by a partner:
+  re-enter if you don't see it" instead.
+- Your partners walk around your game as Link, with sword, shield and shadow, and show on the tracker map in their
+  seat's colour (PC and 3DS).
+- 3DS: the 3D slider no longer turns on fast forward.

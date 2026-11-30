@@ -241,7 +241,10 @@ Notes:
 
 ## 6. Chests, doors, items and events opened live (ALttP alone)
 
-The current room's word still waits (§1), but its chests and doors no longer have to. `tools/coop/live_open.asm`
+The current room's word still waits (§1), but its chests and doors no longer have to. The other way round, the room the player
+stands in goes out before the player leaves it: at module `$07` submodule 0 the host's scan reads its live copies
+(`$0402` >> 4 and `$0400` & `$F000`) with the save word, so a partner in that room or the next sees the door or chest
+open at once. `tools/coop/live_open.asm`
 (assembled with the puppet into `core/z3gen/z3_puppet_data.c`, called by `PuppetFrame` after the game's frame) does what
 the game's own routines do, one change a frame, only at module `$07` submodule 0:
 
@@ -289,6 +292,8 @@ the game's own routines do, one change a frame, only at module `$07` submodule 0
   `GiveMark` gives nothing if the area byte has it, else sets it and, when the player stands in that area, takes away
   any `EB`/`EA` sprite there (one item per area). The item `$FF` gives nothing and only marks: the host sends it for a
   location whose item is rupees the finder's counter already shares, so its sprite goes too.
+  While the request waits for Link to be free (swimming, knocked back, paused), the host does not write that area bit
+  itself, or `GiveMark` would find it set and give nothing.
 - Overworld (module `$09`, submodule 0): a bombed entrance (`$7EF280`+area bit 1) whose map16 tiles are not there yet
   is drawn as the area load does (`$0DB4`/`$0DB5` at `kSecondaryOverlayPerOw[area]`, `$02:EB29`; tiles from `$0F:8000`
   as `Overworld_AlterTileHardcore`).
@@ -305,3 +310,6 @@ the game's own routines do, one change a frame, only at module `$07` submodule 0
   shows (the room's events: save bits 4-11 past its chests that are no location's own, such as water, moving walls,
   torches or a bombed floor; and the door bits from `$7F7788`) show "Opened by a partner: re-enter if you don't see
   it" through `notice`/`notice_seq` (PC, 3DS and Android), once per bit while the player stays in that room.
+  In the overworld the same notice shows for an area bit no live path draws, while the player is in that area: bits
+  other than the event (5), the bombed entrance (1) and the area's own location bit, such as the randomizer's
+  Agahnim barrier (area `$1B` bit 6; bit 5 there is the castle gate, already set in open mode).
