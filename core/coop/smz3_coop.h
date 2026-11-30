@@ -27,7 +27,7 @@ typedef struct {
     uint8_t known[SMZ_TRK_MAX_LOCS];         /* in the room's set of checks: ours, or given by a partner */
     uint8_t room[SMZ_COOP_BLOCK];            /* the room's merged OR bits */
     uint8_t base[SMZ_COOP_BLOCK];            /* our shared bits as last read or written */
-    int give[SMZ_COOP_GIVE], ngive;          /* items waiting to be given */
+    int give[SMZ_COOP_GIVE], give_loc[SMZ_COOP_GIVE], ngive;   /* items waiting to be given, and their locations */
     int settle;                              /* frames in a row at the safe moment */
     int key_room[SMZ_COOP_KEYS], key_new[SMZ_COOP_KEYS];   /* the server's counts, and which are not written yet */
     int key_base[SMZ_COOP_KEYS], have_keys;

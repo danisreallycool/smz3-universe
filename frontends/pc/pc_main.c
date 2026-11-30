@@ -3379,6 +3379,14 @@ static int race_build(char *err, size_t cap, int coop)
     uint8_t *sm, *z3;
     const int dest = coop ? COOP_SLOT : RACE_SLOT;
     if (ui.race.room.settings[0] != '{') { snprintf(err, cap, "the race's settings did not arrive whole"); return -1; }
+    if (coop) {   /* back in a room already played here: its run and save stay */
+        size_t kn;
+        char *kept = (char *)store_read(store_path("runs/slot%d.coop", COOP_SLOT), &kn);
+        SmzRun was;
+        int same = kept && kn == strlen(ui.race.room.code) && !memcmp(kept, ui.race.room.code, kn) && !store_run_load(COOP_SLOT, &was) && access(was.rom_path, F_OK) == 0;
+        free(kept);
+        if (same) return 0;
+    }
     if (load_bases(&sm, &z3, err, cap)) return -1;
     static SmzUi gu;
     static GenJob j;
@@ -3406,6 +3414,7 @@ static int race_build(char *err, size_t cap, int coop)
         rom_file(&j.run, j.run.rom_path, sizeof j.run.rom_path);
         j.run.created = j.run.last_played = (int64_t)time(NULL) * 1000;
         if (store_write(j.run.rom_path, j.rom, smz_mode_rom_size(j.run.mode)) || store_run_save(dest, &j.run)) snprintf(err, cap, "cannot write the run files");
+        else if (coop && store_write(store_path("runs/slot%d.coop", COOP_SLOT), ui.race.room.code, strlen(ui.race.room.code))) snprintf(err, cap, "cannot write the run files");
         else rc = 0;
     }
 done:

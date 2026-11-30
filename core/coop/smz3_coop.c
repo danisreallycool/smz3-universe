@@ -64,6 +64,22 @@ static int loc_flag(int j, int *bit)
     return (int)l->addr * 2 + (l->flag >= 8);
 }
 
+/* The bits of offset o that are a location's own: they travel with its check, never as a flag, so the item is given
+ * before the save shows the location done */
+static int loc_bits(int o)
+{
+    static uint8_t mask[SMZ_COOP_BLOCK];
+    static int ready;
+    if (!ready) {
+        for (unsigned j = 0; j < smz3_location_count; j++) {
+            int bit, at = loc_flag((int)j, &bit);
+            if (at >= 0 && at < SMZ_COOP_BLOCK) mask[at] |= (uint8_t)bit;
+        }
+        ready = 1;
+    }
+    return o >= 0 && o < SMZ_COOP_BLOCK ? mask[o] : 0;
+}
+
 /* The item a partner's check gives here: dungeon items become the ones of that dungeon, small keys come with the counts */
 static int item_for(const SmzCoop *c, int j)
 {
@@ -169,11 +185,15 @@ static void apply(SmzCoop *c, uint8_t *w)
         c->rup_base = r;
         c->rup_in = 0;
     }
-    /* one item at a time; the next waits for a new settle */
+    /* one item at a time; the next waits for a new settle. A location whose flag the save already has (back in the room
+     * after a restart) gives nothing. */
     if (c->ngive && w[GIVE_ASK] == 0) {
-        w[GIVE_ITEM] = (uint8_t)c->give[0];
-        w[GIVE_ASK] = 1;
-        memmove(c->give, c->give + 1, sizeof c->give[0] * (size_t)--c->ngive);
+        int bit, o = loc_flag(c->give_loc[0], &bit), has = o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit);
+        if (!has) { w[GIVE_ITEM] = (uint8_t)c->give[0]; w[GIVE_ASK] = 1; }
+        if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)bit;
+        c->ngive--;
+        memmove(c->give, c->give + 1, sizeof c->give[0] * (size_t)c->ngive);
+        memmove(c->give_loc, c->give_loc + 1, sizeof c->give_loc[0] * (size_t)c->ngive);
         c->settle = 0;
     }
 }
@@ -227,14 +247,13 @@ static void partner_loc(SmzCoop *c, int j, int seat)
     const uint8_t *cleared = c->cleared;
     if (j < 0 || j >= SMZ_TRK_MAX_LOCS || (unsigned)j >= smz3_location_count || c->known[j]) return;
     c->known[j] = 1;
-    int bit, o = loc_flag(j, &bit);
-    if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)bit;
-    if (cleared && cleared[j]) return;
-    int item = item_for(c, j);
-    if (item < 0) return;
+    int bit, o = loc_flag(j, &bit), flag = o >= 0 && o < SMZ_COOP_BLOCK;
+    int item = cleared && cleared[j] ? -1 : item_for(c, j);
     static const uint8_t RUPEES[] = {0x34, 0x35, 0x36, 0x40, 0x41, 0x46, 0x47, 0x59};   /* the finder's counter sends them */
-    int rupees = c->rupees_shared && memchr(RUPEES, item, sizeof RUPEES);
-    if (!rupees && c->ngive < SMZ_COOP_GIVE) c->give[c->ngive++] = item;
+    int give = item >= 0 && !(c->rupees_shared && memchr(RUPEES, item, sizeof RUPEES)) && c->ngive < SMZ_COOP_GIVE;
+    if (give) { c->give_loc[c->ngive] = j; c->give[c->ngive++] = item; }   /* its flag goes with the item */
+    else if (flag) c->room[o] |= (uint8_t)bit;
+    if (item < 0) return;
     if (seat < 0) return;   /* from a state: given back after a reconnect, no news */
     snprintf(c->notice, sizeof c->notice, "Player %d found %s", seat + 1, item_name(item));
     c->notice_seq++;
@@ -252,7 +271,7 @@ void smz_coop_take_json(SmzCoop *c, const char *answer)
             char key[8];
             snprintf(key, sizeof key, "%d", o);
             const char *v = sj_get(flags, key);
-            if (v) c->room[o] |= (uint8_t)sj_int(v, 0);
+            if (v) c->room[o] |= (uint8_t)(sj_int(v, 0) & ~loc_bits(o));
         }
         int i = 0;
         for (const char *e = sj_first(sj_get(state, "keys")); e && i < SMZ_COOP_KEYS; e = sj_next(e), i++) {
@@ -267,7 +286,7 @@ void smz_coop_take_json(SmzCoop *c, const char *answer)
         if (!strcmp(kind, "loc") && !mine) partner_loc(c, (int)sj_int(sj_get(e, "l"), -1), seat);
         else if (!strcmp(kind, "flag") && !mine) {
             int o = (int)sj_int(sj_get(e, "o"), -1);
-            if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)sj_int(sj_get(e, "m"), 0);
+            if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)(sj_int(sj_get(e, "m"), 0) & ~loc_bits(o));
         } else if (!strcmp(kind, "keys")) {
             int i = (int)sj_int(sj_get(e, "i"), -1);
             if (i >= 0 && i < SMZ_COOP_KEYS) { c->key_room[i] = (int)sj_int(sj_get(e, "k"), 0); c->key_new[i] = 1; }
