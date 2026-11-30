@@ -203,7 +203,8 @@ in the design above:
   gives them through the ROM's own `Link_ReceiveItem` path from a gated hook (progressive levels, keys and Link's
   graphics come out right; the item animation can be skipped).
 - Room flags for the room the player stands in wait until they leave it: the game writes its live copy over the save
-  word on exit, and a chest the partner opened still gives its item if it is drawn closed.
+  word on exit, and a chest the partner opened still gives its item if it is drawn closed. In ALttP alone the ROM opens
+  that room's chests and doors in front of the player instead (S2 §6).
 - Small keys: the per-dungeon counters `$7EF37C`+i are shared from a server count built from key sources and opened doors;
   `$7EF36F` is only the live copy of the current dungeon.
 - More bytes to share: `$7EF379` (boots dash, flippers), `$7EF410`-`$7EF411` (NPC items), the overworld range up to
@@ -236,7 +237,8 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
   1. gives the item placed there (`smz_logic_item_at`) through the ROM's own receive path, so progressive levels,
      keys, graphics and the HUD come out as on an own pickup;
   2. sets the location's flag (the room or overworld bit, as the tracker reads it), so the chest is open and the item
-     can't be taken again. The flag of the room the player stands in waits until they leave it (S2 §1).
+     can't be taken again. The flag of the room the player stands in waits until they leave it (S2 §1); in ALttP
+     alone its chests and doors open live, and the item of a chest there is given at once (S2 §6).
 - The ROM's receive path:
   - ALttP alone: not the base patch's service mailbox (`$7F5300`, `SCM_GIVE`): giving through it ends in the
     randomizer's fatal error screen, even in Link's house. Co-op runs get their own frame hook instead

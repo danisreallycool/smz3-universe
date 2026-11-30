@@ -12,6 +12,12 @@
 #define SAVE 0xF000
 #define GIVE_ITEM 0x17740  /* $7F7740/41: the item and the request z3_rom_coop_hooks gives once Link is free */
 #define GIVE_ASK 0x17741
+#define GIVE_CHEST 0x17742 /* $7F7742/44: the item's chest when it is in the room the player stands in ($0402 bit), its room */
+#define GIVE_ROOM 0x17744
+#define LIVE_ROOM 0x17780  /* $7F7780-86: that room's shared chests and doors, opened in front of the player (live_open.asm) */
+#define LIVE_CHESTS 0x17782
+#define LIVE_DOORS 0x17784
+#define LIVE_NEXT 0x17786  /* 1: a neighbour's doors changed */
 #define SETTLE_FRAMES 10
 #define TICK_FRAMES 30
 
@@ -161,15 +167,21 @@ static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
     c->have_rup = 1;
 }
 
+static int get16(const uint8_t *w, int at) { return w[at] | w[at + 1] << 8; }
+static void put16(uint8_t *w, int at, int v) { w[at] = (uint8_t)v; w[at + 1] = (uint8_t)(v >> 8); }
+
 /* The others' progress into RAM, at the safe moment only */
 static void apply(SmzCoop *c, uint8_t *w)
 {
-    int here = w[0x1B] ? (w[0xA0] | w[0xA1] << 8) : -1;   /* the room the player stands in: its word waits */
+    int here = w[0x1B] ? get16(w, 0xA0) : -1;   /* the room the player stands in: its word is the game's until it leaves */
+    int live = !c->smz3 && w[0x10] == 0x07 && here >= 0 && here < 0x128;   /* ALttP alone: its chests and doors open live */
     for (int o = 0; o < SMZ_COOP_BLOCK; o++) {
         int want = c->room[o] & or_mask(o) & ~w[SAVE + o];
         if (!want || (o < 0x250 && o / 2 == here)) continue;
         w[SAVE + o] |= (uint8_t)want;
         c->base[o] |= (uint8_t)want;
+        int d = o / 2 - here;   /* a neighbour's door may open one of this room's from the other side */
+        if (live && o < 0x250 && (o & 1) && (want & 0xF0) && (d == 1 || d == -1 || d == 16 || d == -16)) w[LIVE_NEXT] = 1;
     }
     for (int i = 0; i < SMZ_COOP_KEYS; i++) {
         if (!c->key_new[i]) continue;
@@ -192,17 +204,34 @@ static void apply(SmzCoop *c, uint8_t *w)
         c->rup_in = 0;
     }
     /* one item at a time; the next waits for a new settle. A location whose flag the save already has (back in the room
-     * after a restart, or opened here while it waited) gives nothing. SMZ3 gives through the combo's queue instead. */
+     * after a restart, or opened here while it waited) gives nothing. SMZ3 gives through the combo's queue instead.
+     * A chest of the room the player stands in gives now: the ROM gives the item only if the player has not opened that
+     * chest, and opens it in the same frame. Any other location of this room (a heart container on the floor) waits for
+     * the player to leave, or they could take it again. */
     int bit, o = c->ngive ? smz_coop_z3_loc_flag(c->give_loc[0], &bit) : -1;
-    if (!c->smz3 && c->ngive && w[GIVE_ASK] == 0 && !(o >= 0 && o < 0x250 && o / 2 == here)) {   /* its chest in this room: the player may open it */
-        int has = o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit);
-        if (!has) { w[GIVE_ITEM] = (uint8_t)c->give[0]; w[GIVE_ASK] = 1; }
+    int in_room = o >= 0 && o < 0x250 && o / 2 == here, chest = in_room ? bit << (o & 1 ? 12 : 4) : 0;
+    if (chest & ~0x3F00) chest = 0;
+    if (!c->smz3 && c->ngive && w[GIVE_ASK] == 0 && (!in_room || (live && chest))) {
+        int has = (o >= 0 && o < SMZ_COOP_BLOCK && (w[SAVE + o] & bit)) || (get16(w, 0x402) & chest);
+        if (!has) {
+            put16(w, GIVE_CHEST, chest);
+            put16(w, GIVE_ROOM, here);
+            w[GIVE_ITEM] = (uint8_t)c->give[0];
+            w[GIVE_ASK] = 1;
+        }
         if (o >= 0 && o < SMZ_COOP_BLOCK) c->room[o] |= (uint8_t)bit;
         c->ngive--;
         memmove(c->give, c->give + 1, sizeof c->give[0] * (size_t)c->ngive);
         memmove(c->give_loc, c->give_loc + 1, sizeof c->give_loc[0] * (size_t)c->ngive);
         memmove(c->give_seat, c->give_seat + 1, sizeof c->give_seat[0] * (size_t)c->ngive);
         c->settle = 0;
+    }
+    if (live) {   /* the chest of an item not given yet stays shut until the ROM gives it */
+        int word = (c->room[here * 2] & or_mask(here * 2)) | (c->room[here * 2 + 1] & or_mask(here * 2 + 1)) << 8;
+        int hold = w[GIVE_ASK] && get16(w, GIVE_ROOM) == here ? get16(w, GIVE_CHEST) : 0;
+        put16(w, LIVE_ROOM, here);
+        put16(w, LIVE_CHESTS, (word & 0x3F0) << 4 & ~hold);
+        put16(w, LIVE_DOORS, word & 0xF000);
     }
 }
 

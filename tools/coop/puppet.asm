@@ -8,14 +8,60 @@
 ; each: x and y from the puppet's position, char (already moved to those cells), attributes, size bits. The first $7F773A of them were in front
 ; of Link's body (the shield facing down), so they take the OAM entries before the body's; the rest go after the marker.
 ; PuppetFrame is reached by the co-op give hook's JML and returns with RTL to the game's frame hook call.
+; The give hook (GiveHook, $B8:8000, which z3_rom_coop_hooks puts on the frame hook at $00:8056): $7F7740 the item,
+; $7F7741 the request. When the item comes from a chest in the room the player stands in, the host also writes $7F7742
+; (word) the chest's bit in $0402 and $7F7744 (word) the room: if the player opened that chest first the item is not given
+; again, else the chest's bit goes to $7F7746 and LiveOpen (live_open.asm) opens the chest under the held-up item.
 lorom
 
 org $808B62
     JSL PuppetNMI : NOP
 
+org $B88000
+GiveHook:
+    PHP
+    SEP #$30
+    LDA.l $7F7741 : BEQ .done
+    LDA.l $7E0010 : CMP.b #$07 : BEQ + : CMP.b #$09 : BNE .done : +   ; 07 dungeon or 09 overworld
+    LDA.l $7E0011 : BNE .done   ; its submodule 0
+    LDA.l $7E005D : BNE .done   ; Link on foot
+    LDA.l $7E004D : BNE .done   ; not knocked back
+    LDA.l $7E02E4 : BNE .done   ; not held by a cutscene
+    LDA.l $7E0112 : BNE .done   ; the game not paused
+    JSR GiveNow
+.done
+    PLP
+    JML PuppetFrame
+
+GiveNow:
+    PHB : PHX : PHY
+    LDA.b #$7E : PHA : PLB
+    LDA.b #$00 : STA.l $7F7741   ; the request taken
+    REP #$20
+    LDA.l $7F7742 : BEQ .give
+    LDA.w $0010 : AND.w #$00FF : CMP.w #$0007 : BNE .other
+    LDA.l $7F7744 : CMP.w $00A0 : BNE .other
+    LDA.l $7F7742 : AND.w $0402 : BNE .opened
+    LDA.l $7F7742 : ORA.l $7F7746 : STA.l $7F7746
+.other
+    LDA.w #$0000 : STA.l $7F7742
+.give
+    SEP #$30
+    LDA.b #$00 : STA.w $02E9     ; received from someone, held up
+    LDA.l $7F7740 : TAY
+    JSL $87999D                  ; Link_ReceiveItem
+    BRA .back
+.opened
+    LDA.w #$0000 : STA.l $7F7742
+    SEP #$30
+.back
+    PLY : PLX : PLB
+    RTS
+
 org $B88100
 PuppetFrame:
     JSL $A18000          ; the frame hook this one follows (z3_rom_coop_hooks fills it in)
+    JSL LiveOpen
     PHP
     SEP #$30
     PHB : LDA.b #$7E : PHA : PLB
@@ -164,4 +210,5 @@ PuppetNMI:
     SEP #$20 : LDA.b #$01 : STA.l $00420B : REP #$20
     RTS
 
+incsrc "live_open.asm"
 incsrc "puppet_marker_tiles.asm"
