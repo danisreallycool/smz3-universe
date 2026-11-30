@@ -272,3 +272,14 @@ Plan:
    free first, or the shield's bottom row is shared with the sword's when both show (they rarely use all 4 tiles each).
    To check in the VRAM viewer before writing it: what else uses chars `$28-$2F`/`$38-$3F`.
 3. Gated as the body is: no puppet tiles while a follower has the cells.
+
+As built (e7eafc7, 5df3956), tested with two PC clients on staging:
+
+- Cells: chars `$26-$2F`/`$36-$3F` are not free (the default follower sheet fills them), so the sword goes to
+  `$24-$25`/`$34-$35` and the marker gives way while the sword shows; the shield goes to the pushed block's
+  `$0C-$0D`/`$1C-$1D`.
+- Order: each entry in the pose message has bit 7 of its size byte set when a body entry came before it in Link's run.
+  The puppet puts the entries without it (the shield facing down) before its head and torso in OAM, and the rest after
+  the marker.
+- Seen working: the sword drawn and held, the shield in all four directions, nothing drawn without them.
+- Not drawn yet: the shadow, and the frames that use the item-in-hand cells (`$09-$0A`/`$19-$1A`).
