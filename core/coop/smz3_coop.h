@@ -48,7 +48,7 @@ typedef struct {
 } SmzCoop;
 
 void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);
-/* The run's save RAM, before the first frame (Super Metroid needs it; it stays the emulator's). */
+/* The run's save RAM (Super Metroid's receive queue lives there); hosts whose emulator sizes it late call it every frame. */
 void smz_coop_set_sram(SmzCoop *c, uint8_t *sram, size_t len);
 /* Every frame while the run plays, after the emulator ran it. t is the run's tracker (its cleared locations). */
 void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker *t);

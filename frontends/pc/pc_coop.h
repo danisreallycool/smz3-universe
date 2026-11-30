@@ -9,7 +9,7 @@ int cmd_coop_ping(int argc, char **argv);
 #include "smz3_tracker.h"
 void coop_begin(const uint8_t *rom, size_t len, const char *room);   /* the run's ROM, copied (a partner's item is read from it), and the room code for the fast channel */
 void coop_end(void);
-void coop_set_sram(uint8_t *sram, size_t len);   /* the run's save RAM, once the ROM is loaded */
+void coop_set_sram(uint8_t *sram, size_t len);   /* the run's save RAM, before each coop_frame */
 int coop_on(void);
 void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t);   /* after every emulated frame */
 /* The poll's co-op fields (esince, events, where) without braces; count: the events in it, for coop_poll_done. */

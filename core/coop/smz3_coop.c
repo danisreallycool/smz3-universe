@@ -55,7 +55,7 @@ void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom,
     c->rom_len = rom_len;
 }
 
-void smz_coop_set_sram(SmzCoop *c, uint8_t *sram, size_t len) { c->sram = sram; c->sram_len = len; }
+void smz_coop_set_sram(SmzCoop *c, uint8_t *sram, size_t len) { c->sram = sram; c->sram_len = len; }   /* hosts may call it every frame */
 
 /* A location's flag in the save block, as the tracker reads it */
 static int loc_flag(int j, int *bit)
@@ -277,6 +277,7 @@ static void partner_loc(SmzCoop *c, int j, int seat)
 
 void smz_coop_take_json(SmzCoop *c, const char *answer)
 {
+    c->sm = smz3_sm_alone();   /* an answer can come before the first frame */
     const char *state = sj_get(answer, "state"), *log = sj_get(answer, "events");
     long long seat_now = sj_int(sj_get(answer, "seat"), -1);
     if (seat_now >= 0) c->seat = (int)seat_now;

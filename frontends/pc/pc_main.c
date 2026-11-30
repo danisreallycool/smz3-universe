@@ -2354,10 +2354,10 @@ static void play(int slot, int game_save_only)
     }
     int ok = emu_open(rom, rl, romp) == 0;
     map_game_rom(rom, rl);
-    if (slot + 1 == COOP_SLOT) { size_t csl; coop_begin(rom, rl, ui.race.room.code); coop_set_sram(emu_sram(&csl), csl); }
+    smz3_set_mode(run.mode | smz3_mode_flags(run.settings));   /* the tracker reads the memory of this run's game; co-op reads it too */
+    if (slot + 1 == COOP_SLOT) coop_begin(rom, rl, ui.race.room.code);
     free(rom);
     if (!ok) { note("the emulator could not load the ROM"); return; }
-    smz3_set_mode(run.mode | smz3_mode_flags(run.settings));   /* the tracker reads the memory of this run's game */
 
     /* runs that send a time online (the ladders, the daily challenge) and finished runs never allow states, whatever their options */
     int states = json_flag(run.settings, "saveStates", 0) && !online_slot_kind(slot + 1) && !strstr(run.settings, "\"challenge\":true");
@@ -2880,7 +2880,11 @@ static void play(int slot, int game_save_only)
             size_t gn = 0;
             for (int f = 0; f < frames; f++) {
                 emu_run_frame();
-                if (slot + 1 == COOP_SLOT) { size_t cl; coop_frame((uint8_t *)emu_wram(&cl), cl, &trk); }
+                if (slot + 1 == COOP_SLOT) {   /* the save RAM's size is known only once the game runs */
+                    size_t cl, csl;
+                    coop_set_sram(emu_sram(&csl), csl);
+                    coop_frame((uint8_t *)emu_wram(&cl), cl, &trk);
+                }
                 size_t n;
                 const int16_t *a = emu_take_audio(&n);
                 if (!audio || !n) continue;
