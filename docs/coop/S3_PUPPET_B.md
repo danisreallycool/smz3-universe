@@ -245,3 +245,30 @@ First prototype step. Do this only with the owner's OK, since it means running a
 4. Check on the overworld and in one dungeon, with no follower, that the puppet tiles show in chars `$20/$22` and that
    the puppet goes behind or in front of Link as y changes.
 5. Next, feed `j` and position recorded from a real run.
+
+## Sword and shield (design, 2026-11-30)
+
+How the game draws them (snesrev/zelda3 `player_oam.c` `LinkOam_Main`, `misc.c` before `NMI_DoUpdates`, `nmi.c`):
+
+- Link's sprites go into a fixed run of the OAM buffer that starts at `sort_sprites_offset_into_oam_buffer` (`0xE0` or
+  `0x190`): body (2), sword (up to 3 entries of 8x8), shield (up to 3), shadow (2). The sword and shield are drawn only
+  when the player has them and the pose calls for them (`PlayerOam_WantInvokeSword`, `link_shield_type`), so copying
+  what the partner's game drew gives "only if they have it" for free, including no sword while an item is in hand.
+- Their tiles are not fixed: every NMI the game uploads the frame's sword tiles from work RAM to VRAM `$4050`/`$4150`
+  (chars `$05-$06`, `$15-$16`; source `dma_source_addr_6`, `+$180` for the bottom row) and the shield's to
+  `$4070`/`$4170` (chars `$07-$08`, `$17-$18`; source `dma_source_addr_7`, `+$C0`). The sources are work RAM addresses
+  picked from `link_dma_var3`/`var4`. Equipment levels are shared in co-op, so the partner's source address points at the
+  same tiles in our own work RAM.
+
+Plan:
+
+1. Sender: next to the body pose, the two source addresses and the sword/shield OAM entries of Link's run that use chars
+   `$05-$08`/`$15-$18`, each as x/y relative to Link's screen position, char, attributes and the size bit (at most 6,
+   so the message stays under the relay's 64 bytes).
+2. Puppet NMI: when there are entries, upload the partner's sword and shield rows from those work RAM addresses into
+   free cells next to the body, and the frame hook draws the entries at the puppet's position with the chars moved to
+   those cells. The cells: the follower area `$4200-$43FF` gives chars `$24-$27`/`$34-$37` after the body (`$20-$23`/
+   `$30-$33`); that is 8 for 8 tiles plus the marker, one short, so either the marker moves to a char that is checked
+   free first, or the shield's bottom row is shared with the sword's when both show (they rarely use all 4 tiles each).
+   To check in the VRAM viewer before writing it: what else uses chars `$28-$2F`/`$38-$3F`.
+3. Gated as the body is: no puppet tiles while a follower has the cells.
