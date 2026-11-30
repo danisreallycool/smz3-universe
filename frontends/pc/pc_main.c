@@ -64,6 +64,7 @@ static int web_poll_event(SDL_Event *e)
 #include "pc_store.h"
 #include "pc_route.h"
 #include "pc_sync.h"
+#include "pc_coop.h"
 #include "z3_rom.h"
 #include "smz3_sync.h"
 #include "smz3_host.h"
@@ -416,6 +417,7 @@ static void usage(void)
          "  smz3 new [--game smz3|z3|sm] [--preset P] [--seed N] [--name S] [--set Key=value]   make a run in the first free slot\n"
          "  smz3 setup <rom|zip|folder>...  find the two base ROMs and keep a copy in the data folder\n"
          "  smz3 online                   show the monthly seed and which runs are on the online ladder\n"
+         "  smz3 coop-ping [--room R] [--seat N] [--secs N]  measure round trips through the co-op relay\n"
          "  smz3 config [--sm F] [--z3 F] show or set the base ROM files (Super Metroid JU, ALttP JP v1.0)\n"
          "  smz3 gen --out FILE [--game smz3|z3|sm] [--preset cozy|original|custom] [--seed N] [--set Key=value ...]\n"
          "                                make a randomized ROM file without opening a window\n\n"
@@ -4085,6 +4087,7 @@ int main(int argc, char **argv)
     if (argc > 1) {
         if (!strcmp(argv[1], "gen")) return cmd_gen(argc - 2, argv + 2);
         if (!strcmp(argv[1], "runs")) return cmd_runs();
+        if (!strcmp(argv[1], "coop-ping")) return cmd_coop_ping(argc - 2, argv + 2);
         if (!strcmp(argv[1], "online")) return cmd_online();
         if (!strcmp(argv[1], "new")) return cmd_new(argc - 2, argv + 2);
         if (!strcmp(argv[1], "selftest")) return cmd_selftest(argc - 2, argv + 2);

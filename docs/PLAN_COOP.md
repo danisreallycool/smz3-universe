@@ -186,9 +186,12 @@ Phases 1 and 2 are playable on their own: shared progress, and the partner as a 
 - Cloudflare and WebSockets on plain HTTP: if `ws://` does not pass, the 3DS connects to the VM's direct host.
 - Seed rules: co-op rooms disable things that cannot be shared consistently (save states, rewind, plando).
 
-## Decisions for the owner
+## Decisions (owner, 2026-11-30)
 
-1. `ws://` or TLS for PC and Android on the fast channel.
-2. Rupees shared or per player; bombs and arrows per player (proposed).
-3. Puppet approach after S3 (B preferred).
-4. Room size: 2 players first, up to 4 later?
+1. Fast channel: plain `ws://` on PC, Android and 3DS (one code path, cheap on the 3DS; the puppet messages carry no
+   secrets), `wss://` in the browser, which requires it. `wss://` on the 3DS stays possible through mbedTLS if wanted later.
+2. Rupees and consumables are room options, chosen by the host: rupees shared or per player (default shared), bombs and
+   arrows shared or per player (default per player).
+3. Puppet: B, if S3 shows it can be done, with each partner in a palette of their own when free sprite palettes allow it
+   (S3 answers how many there are). A is the fallback.
+4. Rooms of up to 4 players (3 puppets each). The protocol and the relay take 4 from S1 on.

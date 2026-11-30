@@ -294,7 +294,7 @@ refreshRelease();
 const page = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const periods = (game, kind) => [...new Set(db.runs.filter(r => gameOfRun(r) === game && r.kind === kind).map(periodOfRun).concat(periodNow(kind, Date.now())))].sort().reverse();
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (ALLOW.length && !ALLOW.some(p => (req.socket.remoteAddress || '').replace(/^::ffff:/, '').startsWith(p))) return req.socket.destroy();
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').pop().trim();   // the entry the proxy appended
@@ -413,3 +413,8 @@ http.createServer((req, res) => {
   }
   send(res, 404, { error: 'not found' });
 }).listen(PORT, HOST, () => console.log('smz3 ladder on ' + HOST + ':' + PORT + (ALLOW.length ? ' for ' + ALLOW.join(' ') : '')));
+// The co-op fast channel; same address checks as the requests above
+require('./coopws').attach(server, req => {
+  if (ALLOW.length && !ALLOW.some(p => (req.socket.remoteAddress || '').replace(/^::ffff:/, '').startsWith(p))) return null;
+  return (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').pop().trim();
+});
