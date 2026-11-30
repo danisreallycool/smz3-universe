@@ -25,7 +25,7 @@ const EVENTS_PER_POLL = 64;
 const LOCS = 1024, BLOCK = 0x500, SM_BLOCK = 0x150, KEY_DUNGEONS = 15;
 const AWAY_MS = 15 * 1000;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const GAMES = { z3: true, sm: true, smz3: true };
+const GAMES = { z3: true };   // ALttP alone for now; sm and smz3 rooms work too but are not offered
 
 module.exports = function coop(ctx) {
   const { hmac, send, readJson, onlyKeys, limited, clean } = ctx;
@@ -123,7 +123,7 @@ module.exports = function coop(ctx) {
   const fail = (res, code, error, more) => send(res, code, Object.assign({ error }, more));
   const okVersion = v => !VERSION || v === VERSION;
   const validInstall = i => /^[0-9a-f-]{16,40}$/.test(String(i)) && !/^[0-]+$/.test(String(i));
-  const gameOf = v => v === undefined ? 'smz3' : GAMES[v] ? v : null;   // SMZ3 clients send no game, as in races
+  const gameOf = v => GAMES[v] ? v : null;
 
   function onRoom(res, token, fn) {
     const t = readToken(token);

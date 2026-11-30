@@ -289,6 +289,10 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
 
 ## Decisions (owner, 2026-11-30)
 
+0. Co-op is offered in A Link to the Past Randomizer only, for now. The Super Metroid and SMZ3 code (phases 4-5,
+   docs/coop/S4_SM_SHARING.md) stays in the tree, unused: the menu shows no Co-op row there and the server takes z3 rooms
+   only.
+
 1. Fast channel: plain `ws://` on PC, Android and 3DS (one code path, cheap on the 3DS; the puppet messages carry no
    secrets), `wss://` in the browser, which requires it. `wss://` on the 3DS stays possible through mbedTLS if wanted later.
 2. Rupees and consumables are room options, chosen by the host: rupees shared or per player (default shared), bombs and
