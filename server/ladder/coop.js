@@ -3,7 +3,8 @@
 //   POST /api/coop/join   {install, player, country, version, code, game}      -> {token, id, code}
 //   POST /api/coop/start  {token, rupees?, ammo?}   creator: makes the seed; rupees 'shared' (default) or 'own',
 //                                                   ammo (bombs, arrows) 'own' (default) or 'shared'
-//   POST /api/coop/poll   {token, since, events, where}   -> {now, room, you, seat, log} or, when since is too old, {.., state}
+//   POST /api/coop/poll   {token, since, esince, events, where}   -> {now, room, you, seat, seq, log, events} or, when esince
+//                                                   is too old, {.., state} instead of events
 //   POST /api/coop/leave  {token}
 // Events a client sends (at most EVENTS_PER_POLL a poll):
 //   {t:'loc', l}            one of its locations became cleared; a location already in the room's set goes no further
@@ -11,8 +12,9 @@
 //   {t:'key', i, d, c}      small keys of dungeon i (0-14, 14 the generic count): d = +1 or -1 with cause c (a key
 //                           source or a door, at most 24 chars); the room keeps count = start + got - spent and sends it
 //   {t:'rup', d}            rupees gained (+) or spent (-), shared only when the room shares rupees
-// The log the others read: {seq, seat, kind: 'loc'|'flag'|'keys'|'rup'|'system', ...}; keys entries carry the absolute
-// count k of dungeon i. A poll whose since is older than the log gets state {locs, flags, keys} to start from instead.
+// The room's log: {seq, seat, kind: 'loc'|'flag'|'keys'|'rup'|'system', ...}; keys entries carry the absolute count k of
+// dungeon i. A poll gets the system lines after since in log (shaped like a race's, for the room screens) and the others
+// after esince in events; an esince older than the log gets state {locs, flags, keys} to start from instead.
 const crypto = require('crypto');
 
 const SEATS = 4;
@@ -54,7 +56,8 @@ module.exports = function coop(ctx) {
 
   function note(room, kind, seat, fields) {
     room.seq++;
-    room.log.push(Object.assign({ seq: room.seq, at: clock(), kind, seat }, fields));
+    const who = kind === 'system' ? room.players.find(p => p.seat === seat && !p.left) : null;
+    room.log.push(Object.assign({ seq: room.seq, at: clock(), kind, seat }, who ? { pid: who.pid, name: who.name } : {}, fields));
     if (room.log.length > LOG_KEEP) room.log.splice(0, room.log.length - LOG_KEEP);
   }
 
@@ -68,8 +71,8 @@ module.exports = function coop(ctx) {
   }
 
   function view(room) {
-    const v = { code: room.code, game: room.game, state: room.state, creator: room.creator, options: room.options,
-      players: room.players.filter(p => !p.left).map(p => ({ seat: p.seat, name: p.name, country: p.country,
+    const v = { code: room.code, game: room.game, format: 'coop', size: SEATS, state: room.state, creator: room.creator, options: room.options,
+      players: room.players.filter(p => !p.left).map(p => ({ pid: p.pid, seat: p.seat, name: p.name, country: p.country,
         away: clock() - p.lastSeen > AWAY_MS, where: p.where })) };
     if (room.state === 'running') { v.seed = room.seed; v.settings = room.settings; v.startAt = room.startAt; }
     return v;
@@ -175,7 +178,7 @@ module.exports = function coop(ctx) {
           });
         }).catch(() => fail(res, 503, 'co-op server unavailable'));
       }
-      if (!onlyKeys(b, ['token', 'since', 'events', 'where', 'rupees', 'ammo'])) return fail(res, 400, 'invalid');
+      if (!onlyKeys(b, ['token', 'since', 'esince', 'events', 'where', 'rupees', 'ammo'])) return fail(res, 400, 'invalid');
       onRoom(res, b.token, async (room, me) => {
         const now = clock();
         switch (what) {
@@ -200,11 +203,12 @@ module.exports = function coop(ctx) {
             me.where = { g: n(w.g), w: n(w.w), a: n(w.a), x: n(w.x), y: n(w.y) };
           }
           if (Array.isArray(b.events) && room.state === 'running') take(room, me, b.events);
-          const since = Number.isInteger(b.since) ? b.since : 0;
+          const since = Number.isInteger(b.since) ? b.since : 0, esince = Number.isInteger(b.esince) ? b.esince : 0;
           const out = { now, room: view(room), you: me.pid, seat: me.seat, seq: room.seq };
+          out.log = room.log.filter(e => e.seq > since && e.kind === 'system');
           const oldest = room.log.length ? room.log[0].seq : room.seq + 1;
-          if (since < oldest - 1 && room.state === 'running') out.state = snapshot(room);   // too far behind (or new): start from the whole state
-          else out.log = room.log.filter(e => e.seq > since);
+          if (esince < oldest - 1 && room.state === 'running') out.state = snapshot(room);   // too far behind (or new): start from the whole state
+          else out.events = room.log.filter(e => e.seq > esince && e.kind !== 'system');
           return out;
         }
         default: return fail(res, 404, 'not found');

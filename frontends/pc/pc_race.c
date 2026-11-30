@@ -1,5 +1,6 @@
 #include "pc_race.h"
 #include "pc_online.h"
+#include "pc_coop.h"
 #include "smz3_race.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -29,6 +30,7 @@ static int progress, slow;
 static int64_t offline_since;   /* ms (monotonic) of the first failed poll in a row; 0 while the server answers */
 static char events[8][48], chats[3][84];
 static int ne, nc;
+static int coop_api, coop_sent;   /* the room is a co-op one (/api/coop/); the events the poll under way carries */
 
 static void answer(int kind, const char *json)
 {
@@ -69,7 +71,7 @@ static int request(const char *what, const char *fields, int with_token, int fin
     }
     else {
         char path[48], *body = malloc(ANS_CAP);
-        snprintf(path, sizeof path, "/api/race/%s", what);
+        snprintf(path, sizeof path, "/api/%s/%s", coop_api ? "coop" : "race", what);
         pthread_mutex_lock(&mu);
         char tok[100];
         smz_race_quote(token, tok, sizeof tok);
@@ -97,6 +99,7 @@ static int request(const char *what, const char *fields, int with_token, int fin
         return 0;
     }
     if (find) { answer(RACE_ANS_ROOMS, buf); return 0; }
+    if (coop_api && !strcmp(what, "poll")) coop_poll_done(coop_sent, buf);
     const char *t = strstr(buf, "\"token\":\"");
     if (t && (!strcmp(what, "create") || !strcmp(what, "join"))) {
         t += 9;
@@ -157,8 +160,16 @@ static void *worker(void *arg)
         json_list(ch, sizeof ch, chats[0], nc, sizeof chats[0]);
         snprintf(fields, sizeof fields, "\"since\":%lld,\"progress\":%d,\"events\":%s,\"chat\":%s", (long long)since, progress, ev, ch);
         last = now;
+        int coop = coop_api;
+        char *cf = coop ? malloc(ANS_CAP) : NULL;
+        if (coop) {   /* a co-op poll carries the game's events and where the player is instead */
+            int k = snprintf(cf, ANS_CAP, "\"since\":%lld,", (long long)since);
+            coop_poll_fields(cf + k, ANS_CAP - k, &coop_sent);
+        }
         pthread_mutex_unlock(&mu);
-        if (request("poll", fields, 1, 0, buf) < 0) continue;   /* the news waits for the next poll */
+        int got = request("poll", coop ? cf : fields, 1, 0, buf);
+        free(cf);
+        if (got < 0) continue;   /* the news waits for the next poll */
         pthread_mutex_lock(&mu);   /* sent: off the lists, keeping what came in meanwhile */
         memmove(events, events + sent_e, sizeof events[0] * (ne - sent_e)); ne -= sent_e;
         memmove(chats, chats + sent_c, sizeof chats[0] * (nc - sent_c)); nc -= sent_c;
@@ -220,6 +231,7 @@ void race_resume(const char *t)
 void race_set_since(int64_t s) { pthread_mutex_lock(&mu); since = s; pthread_mutex_unlock(&mu); }
 void race_set_progress(int p) { pthread_mutex_lock(&mu); progress = p < 0 ? 0 : p > 100 ? 100 : p; pthread_mutex_unlock(&mu); }
 void race_set_slow(int s) { slow = s; }
+void race_set_api(int coop) { pthread_mutex_lock(&mu); coop_api = coop; pthread_mutex_unlock(&mu); }
 
 void race_event(const char *text)
 {

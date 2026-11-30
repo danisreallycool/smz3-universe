@@ -243,7 +243,9 @@ static void partner_loc(SmzCoop *c, int j, int seat)
 
 void smz_coop_take_json(SmzCoop *c, const char *answer)
 {
-    const char *state = sj_get(answer, "state"), *log = sj_get(answer, "log");
+    const char *state = sj_get(answer, "state"), *log = sj_get(answer, "events");
+    long long seat_now = sj_int(sj_get(answer, "seat"), -1);
+    if (seat_now >= 0) c->seat = (int)seat_now;
     if (state) {
         for (const char *e = sj_first(sj_get(state, "locs")); e; e = sj_next(e)) partner_loc(c, (int)sj_int(e, -1), -1);
         const char *flags = sj_get(state, "flags");

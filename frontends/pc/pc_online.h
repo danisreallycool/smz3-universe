@@ -11,6 +11,8 @@
 #define DAILY_SLOT (UI_SLOTS + 1)
 /* The run slot of the online race being played. */
 #define RACE_SLOT (UI_SLOTS + 2)
+/* The run slot of the online co-op run being played. */
+#define COOP_SLOT (UI_SLOTS + 3)
 
 /* Loads the stored profile into the menu and enables its Player row. */
 void online_init(SmzUi *u);

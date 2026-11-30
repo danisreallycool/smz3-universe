@@ -6,6 +6,8 @@
 #include <SDL.h>
 #include "pc_online.h"
 #include "../../core/net/smz3_ws.h"
+#include "../../core/coop/smz3_coop.h"
+#include "pc_coop.h"
 
 #define RATE_HZ 12
 #define MSG_LEN 16
@@ -108,4 +110,76 @@ int cmd_coop_ping(int argc, char **argv)
     smz3_ws_close(ws);
     free(rtt);
     return 0;
+}
+
+static SDL_mutex *cmu;
+static SmzCoop co;
+static uint8_t *co_rom;
+static int co_where[5], co_shown;
+
+static void lock(void) { if (!cmu) cmu = SDL_CreateMutex(); SDL_LockMutex(cmu); }
+static void unlock(void) { SDL_UnlockMutex(cmu); }
+
+void coop_begin(const uint8_t *rom, size_t len)
+{
+    lock();
+    free(co_rom);
+    co_rom = malloc(len);
+    if (co_rom) memcpy(co_rom, rom, len);
+    smz_coop_reset(&co, -1, 1, co_rom, co_rom ? len : 0);   /* the seat and the room's rupee rule come with the first poll */
+    co.on = co_rom != NULL;
+    co_shown = 0;
+    memset(co_where, 0, sizeof co_where);
+    unlock();
+}
+
+void coop_end(void)
+{
+    lock();
+    co.on = 0;
+    free(co_rom);
+    co_rom = NULL;
+    co.rom = NULL;
+    unlock();
+}
+
+int coop_on(void) { lock(); int on = co.on; unlock(); return on; }
+
+void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
+{
+    lock();
+    if (co.on && wram) { smz_coop_frame(&co, wram, len, t); smz_coop_where(wram, len, co_where); }
+    unlock();
+}
+
+void coop_poll_fields(char *out, size_t cap, int *count)
+{
+    lock();
+    *count = 0;
+    int k = snprintf(out, cap, "\"esince\":%lld,\"events\":", co.on ? co.since : 0LL);
+    if (!co.on || smz_coop_events_json(&co, out + k, cap - k, count) < 0) { k += snprintf(out + k, cap - k, "[]"); *count = 0; }
+    else k += (int)strlen(out + k);
+    if (co.on) snprintf(out + k, cap - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", co_where[0], co_where[1], co_where[2], co_where[3], co_where[4]);
+    unlock();
+}
+
+void coop_poll_done(int count, const char *answer)
+{
+    lock();
+    if (co.on) {
+        smz_coop_sent(&co, count);
+        const char *o = strstr(answer, "\"rupees\":\"");   /* the room's options: rupees shared or each player's own */
+        if (o) co.rupees_shared = !strncmp(o + 10, "shared", 6);
+        smz_coop_take_json(&co, answer);
+    }
+    unlock();
+}
+
+int coop_notice(char *out, size_t cap)
+{
+    lock();
+    int fresh = co.on && co.notice_seq != co_shown;
+    if (fresh) { co_shown = co.notice_seq; snprintf(out, cap, "%s", co.notice); }
+    unlock();
+    return fresh;
 }

@@ -2345,6 +2345,7 @@ static void play(int slot, int game_save_only)
     else if (run.mode == SMZ_MODE_Z3 && !z3_rom_shortcut_hooks(rom)) z3_rom_update_checksum(rom);
     int ok = emu_open(rom, rl, romp) == 0;
     map_game_rom(rom, rl);
+    if (slot + 1 == COOP_SLOT) coop_begin(rom, rl);
     free(rom);
     if (!ok) { note("the emulator could not load the ROM"); return; }
     smz3_set_mode(run.mode | smz3_mode_flags(run.settings));   /* the tracker reads the memory of this run's game */
@@ -2870,6 +2871,7 @@ static void play(int slot, int game_save_only)
             size_t gn = 0;
             for (int f = 0; f < frames; f++) {
                 emu_run_frame();
+                if (slot + 1 == COOP_SLOT) { size_t cl; coop_frame((uint8_t *)emu_wram(&cl), cl, &trk); }
                 size_t n;
                 const int16_t *a = emu_take_audio(&n);
                 if (!audio || !n) continue;
@@ -2901,6 +2903,8 @@ static void play(int slot, int game_save_only)
                 smz_tracker_tick(&trk, wram, wl, sram, sl, dt, fast ? ff : 1);
                 smz_counters_tick(&g_goalc, trk.started ? (int)trk.game : 0, wram, wl, sram, sl, (int)(trk.zelda_cleared + trk.metroid_cleared));
                 if (trk.started) wg_tick();
+                char coop_news[96];
+                if (coop_notice(coop_news, sizeof coop_news)) note(coop_news);
                 if (trk.save_changed && store_write(store_path("runs/slot%d.srm", slot + 1), sram, sl) == 0) sync_own(slot, SMZ_SYNC_SRM, sram, sl);
                 if (daily && trk.started && smz_daily_note_began(&dr, online_now_ms())) online_daily_save(&dr);   /* the clock starts with the game, as in the ladder */
                 if (rg.on && trk.started && ((trk.boss_mask & ~rg.bosses) || (trk.crystal_mask & 0x7F & ~rg.crystals))) {   /* news for the rivals */
@@ -3367,9 +3371,11 @@ static int load_bases(uint8_t **sm, uint8_t **z3, char *err, size_t cap)
     return ui.game_mode == SMZ_MODE_SM ? store_load_sm(sm, err, cap) : store_load_base(sm, z3, err, cap);
 }
 
-static int race_build(char *err, size_t cap)
+/* coop: a co-op room's run, in COOP_SLOT: no race marks, no Draft start */
+static int race_build(char *err, size_t cap, int coop)
 {
     uint8_t *sm, *z3;
+    const int dest = coop ? COOP_SLOT : RACE_SLOT;
     if (ui.race.room.settings[0] != '{') { snprintf(err, cap, "the race's settings did not arrive whole"); return -1; }
     if (load_bases(&sm, &z3, err, cap)) return -1;
     static SmzUi gu;
@@ -3382,22 +3388,22 @@ static int race_build(char *err, size_t cap)
     gu.value[UIO_LINK] = ui.value[UIO_LINK]; gu.value[UIO_SAMUS] = ui.value[UIO_SAMUS];
     gu.value[UIO_PLANDO] = 0;
     smz_host_set_plando(NULL, 0, perr, sizeof perr);
-    snprintf(gu.start_label, sizeof gu.start_label, "Race %s", ui.race.room.code);
+    snprintf(gu.start_label, sizeof gu.start_label, "%s %s", coop ? "Co-op" : "Race", ui.race.room.code);
     memset(&j, 0, sizeof j);
-    j.sm = sm; j.z3 = z3; j.u = &gu; j.slot = RACE_SLOT - 1;
+    j.sm = sm; j.z3 = z3; j.u = &gu; j.slot = dest - 1;
     j.seed_if_random = 1;
     generate(&j);
     size_t sl = strlen(j.run.settings);
     if (j.rc) snprintf(err, cap, "%s", j.err);
     else if (sl + 80 >= sizeof j.run.settings || j.run.settings[0] != '{') snprintf(err, cap, "the race's settings do not fit");
     else {
-        smz_race_mark_settings(j.run.settings, sizeof j.run.settings, ui.race.room.settings);   /* checked above to fit */
-        if (smz_race_apply_start(j.rom, ui.race.room.settings)) { snprintf(err, cap, "the Draft's start does not fit this ROM"); goto done; }
+        if (!coop) smz_race_mark_settings(j.run.settings, sizeof j.run.settings, ui.race.room.settings);   /* checked above to fit */
+        if (!coop && smz_race_apply_start(j.rom, ui.race.room.settings)) { snprintf(err, cap, "the Draft's start does not fit this ROM"); goto done; }
         static const char *const OLD[] = {"srm", "proof", "discovery", "state"};
-        for (int i = 0; i < 4; i++) remove(store_path("runs/slot%d.%s", RACE_SLOT, OLD[i]));
+        for (int i = 0; i < 4; i++) remove(store_path("runs/slot%d.%s", dest, OLD[i]));
         rom_file(&j.run, j.run.rom_path, sizeof j.run.rom_path);
         j.run.created = j.run.last_played = (int64_t)time(NULL) * 1000;
-        if (store_write(j.run.rom_path, j.rom, smz_mode_rom_size(j.run.mode)) || store_run_save(RACE_SLOT, &j.run)) snprintf(err, cap, "cannot write the run files");
+        if (store_write(j.run.rom_path, j.rom, smz_mode_rom_size(j.run.mode)) || store_run_save(dest, &j.run)) snprintf(err, cap, "cannot write the run files");
         else rc = 0;
     }
 done:
@@ -3614,6 +3620,7 @@ static void window_main(int start_slot)
     maprando_where(ui.mr_where);
     menumusic_set(ui.menu_music);
     ui_race_enable(&ui, 1);
+    ui.race.coop_ok = 1;   /* co-op rooms (pc_coop.h) */
     race_paused_show();
     if (start_slot < 0) ui_home_open(&ui);   /* a run named on the command line skips the start menu */
     if (getenv("SMZ3_LADDER") || getenv("SMZ3_KEYS")) ui.screen = UI_SLOTS_SCREEN;   /* the test hooks below drive the run list */
@@ -3676,6 +3683,7 @@ static void window_main(int start_slot)
                 web_store_save();   /* the run's save and states into IndexedDB now, not at the next timer */
 #endif
                 menumusic_set(ui.menu_music);
+                if (pending_play == COOP_SLOT - 1) { coop_end(); race_forget(); race_set_api(0); ui_race_end(&ui); }   /* the room stays: its code takes this device back in */
                 if (pending_play == RACE_SLOT - 1) {   /* a race is played once, or kept paused */
                     race_forget(); ui_race_end(&ui); race_paused_show();
                     if (g_race_to_runs) ui_idle(&ui);
@@ -3825,11 +3833,13 @@ static void window_main(int start_slot)
                 race_who(who, sizeof who);
                 if (act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"format\":\"%s\",\"size\":%d,\"public\":%s", who, ui_race_format_key(&ui), ui.race.size, ui.race.is_public ? "true" : "false");
                 else snprintf(f, sizeof f, "%s,\"code\":\"%s\"", who, ui.race.code);
+                if (ui.race.coop) snprintf(f, sizeof f, act == ACT_RACE_CREATE ? "%s" : "%s,\"code\":\"%s\"", who, ui.race.code);   /* a co-op room takes no format */
                 race_forget();
+                race_set_api(ui.race.coop);
                 race_send(act == ACT_RACE_CREATE ? "create" : "join", f, 0);
             }
             else if (act == ACT_RACE_FIND) race_find(ui.game_mode == SMZ_MODE_SMZ3 ? "" : smz_mode_id(ui.game_mode));
-            else if (act == ACT_RACE_CLOSE) race_send("close", "", 1);
+            else if (act == ACT_RACE_CLOSE) race_send(ui.race.coop ? "start" : "close", "", 1);
             else if (act == ACT_RACE_KICK && slot >= 0 && slot < ui.race.room.n) { char f[48]; snprintf(f, sizeof f, "\"pid\":\"%s\"", ui.race.room.p[slot].pid); race_send("kick", f, 1); }
             else if (act == ACT_RACE_LEAVE) race_send("leave", "", 1);
             else if (act == ACT_RACE_READY) {   /* the game is built with the skins picked, then the server hears both */
@@ -3841,7 +3851,7 @@ static void window_main(int start_slot)
                     gfx_ui(&ui, ww, wh, &ox, &oy);
                     SDL_RenderPresent(ren);
                 }
-                if (race_build(err, sizeof err)) ui_race_fail(&ui, err);
+                if (race_build(err, sizeof err, 0)) ui_race_fail(&ui, err);
                 else {
                     char f[160], l[72], sa[72];
                     smz_race_quote(ui.sprites[0][ui.value[UIO_LINK]], l, sizeof l);
@@ -3856,6 +3866,10 @@ static void window_main(int start_slot)
                 int64_t at;
                 if (race_paused_read(tok, sizeof tok, code, &at)) { ui_race_set_paused(&ui, "", 0); note("That paused race is gone"); }
                 else { race_resume(tok); pending_play = RACE_SLOT - 1; pending_state_only = 0; instant = 1; }
+            }
+            else if (act == ACT_RACE_START && ui.race.coop) {   /* a co-op run is built when it starts: no ready room */
+                if (race_build(err, sizeof err, 1)) ui_race_fail(&ui, err);
+                else { pending_play = COOP_SLOT - 1; pending_state_only = 0; instant = 1; }
             }
             else if (act == ACT_RACE_START) { pending_play = RACE_SLOT - 1; pending_state_only = 0; instant = 1; }   /* the start is the server's: no fade to wait */
             else if (act == ACT_OPTIONS) {   /* Options opens the settings screen at the page asked for */

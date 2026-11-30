@@ -34,7 +34,7 @@ typedef struct {
     int rup_base, have_rup, rup_in;          /* rupee deltas from the others not written yet */
     int frame;
     const uint8_t *cleared;                  /* the tracker's, from the last frame */
-    long long since;                         /* the server log's last seq taken */
+    long long since;                         /* the server log's last seq taken (the poll's esince) */
     SmzCoopEvent out[SMZ_COOP_OUT];
     int nout;
     char notice[96];                         /* the latest "Partner found ..." line; notice_seq goes up with each */
@@ -48,7 +48,7 @@ void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker
  * fit. Once the poll carrying them got an answer, smz_coop_sent drops them; a failed poll sends them again. */
 int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count);
 void smz_coop_sent(SmzCoop *c, int count);
-/* Takes a poll answer: the others' events in its log, or its state after a reconnect, and its seq for the next since. */
+/* Takes a poll answer: the others' events, or the room's state after a reconnect, its seq for the next esince, and the seat. */
 void smz_coop_take_json(SmzCoop *c, const char *answer);
 /* Where the player is, for the others' coarse marker: game 1 ALttP, world 0 light 1 dark, area or room, x, y. */
 void smz_coop_where(const uint8_t *wram, size_t wram_len, int out[5]);

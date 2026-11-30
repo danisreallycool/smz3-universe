@@ -2,4 +2,17 @@
 #define PC_COOP_H
 /* smz3 coop-ping: round trips through the co-op relay (docs/PLAN_COOP.md, spike S1) */
 int cmd_coop_ping(int argc, char **argv);
+
+/* A co-op run (core/coop/smz3_coop.h) between the game loop and the room's poll thread (pc_race.c), behind one lock. */
+#include <stddef.h>
+#include <stdint.h>
+#include "smz3_tracker.h"
+void coop_begin(const uint8_t *rom, size_t len);   /* the run's ROM, copied: a partner's item is read from it */
+void coop_end(void);
+int coop_on(void);
+void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t);   /* after every emulated frame */
+/* The poll's co-op fields (esince, events, where) without braces; count: the events in it, for coop_poll_done. */
+void coop_poll_fields(char *out, size_t cap, int *count);
+void coop_poll_done(int count, const char *answer);   /* a poll the server answered (200) */
+int coop_notice(char *out, size_t cap);   /* 1 with the newest "Player N found X" not shown yet */
 #endif

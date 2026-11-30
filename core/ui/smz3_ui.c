@@ -364,7 +364,7 @@ static void home_input(SmzUi *u, UiButton b)
     else if (u->home_cursor == 3) { u->screen = UI_OPTIONS; u->options_cursor = 0; }
     else if (!online_game(u)) snprintf(u->notice, sizeof u->notice, "Online races come later for this game");
     else if (u->race.on) {   /* one kind of race, up to 8: the first screen is there only to pick a paused race back up */
-        u->race.format = u->home_cursor == 1 ? RACE_DRAFT : 0; u->race.size = 8; u->race.cursor = 0;
+        u->race.format = u->home_cursor == 1 ? RACE_DRAFT : 0; u->race.size = 8; u->race.cursor = 0; u->race.coop = 0;
         u->screen = paused_row(u) ? UI_RACE_SIZE : UI_RACE_WAY;
         if (!u->player[0]) { u->name_for = 6; u->name[0] = 0; u->name_len = 0; u->key_cursor = 0; u->screen = UI_NAME; }   /* the others see this name */
     }
@@ -543,7 +543,10 @@ static int paused_row(const SmzUi *u) { return u->race.paused_code[0] && (u->rac
 
 static void race_reset(SmzUi *u) { memset(&u->race.room, 0, sizeof u->race.room); u->race.getting_ready = u->race.started = 0; }
 
-void ui_race_end(SmzUi *u) { race_reset(u); u->screen = UI_HOME; }
+void ui_race_end(SmzUi *u) { race_reset(u); u->race.coop = 0; u->screen = UI_HOME; }
+
+/* Championship's way screen also offers Co-op in A Link to the Past (docs/PLAN_COOP.md) */
+static int coop_row(const SmzUi *u) { return u->race.coop_ok && !u->race.coop && u->race.format != RACE_DRAFT && z3_mode(u); }
 
 void ui_race_set_paused(SmzUi *u, const char *code, int64_t resume_at)
 {
@@ -621,7 +624,7 @@ static int race_rows(const SmzUi *u)
     switch (u->screen) {
     case UI_RACE_SIZE: return 1 + paused_row(u);
     case UI_RACE_FORMAT: case UI_RACE_LENGTH: case UI_RACE_PUBLIC: return 2;
-    case UI_RACE_WAY: return 3;
+    case UI_RACE_WAY: return u->race.coop ? 2 : 3 + coop_row(u);
     case UI_RACE_LIST: return u->race.room_count;
     case UI_RACE_ROOM: return u->race.room.n + (!strcmp(u->race.room.you, u->race.room.creator));   /* the creator also has Close */
     case UI_RACE_READY: return 3;
@@ -654,7 +657,7 @@ static void race_input(SmzUi *u, UiButton b)
     if (b == BTN_B) {
         switch (u->screen) {
         case UI_RACE_SIZE: u->screen = UI_HOME; break;
-        case UI_RACE_WAY: if (paused_row(u)) { u->screen = UI_RACE_SIZE; *c = paused_row(u); } else u->screen = UI_HOME; break;
+        case UI_RACE_WAY: if (u->race.coop) { u->race.coop = 0; *c = 3; } else if (paused_row(u)) { u->screen = UI_RACE_SIZE; *c = paused_row(u); } else u->screen = UI_HOME; break;
         case UI_RACE_FORMAT: u->screen = UI_RACE_WAY; *c = 0; break;
         case UI_RACE_LENGTH: u->screen = UI_RACE_FORMAT; *c = 1; break;
         case UI_RACE_PUBLIC:
@@ -676,7 +679,9 @@ static void race_input(SmzUi *u, UiButton b)
         break;
     }
     case UI_RACE_WAY:
-        if (*c == 0) { u->race.format = u->race.format == RACE_DRAFT ? RACE_DRAFT : 0; u->screen = u->race.format == RACE_DRAFT || sm_mode(u) ? UI_RACE_PUBLIC : UI_RACE_FORMAT; *c = 0; }   /* Super Metroid: Full only */
+        if (u->race.coop && *c == 0) { race_reset(u); u->action = ACT_RACE_CREATE; u->screen = UI_BUSY; snprintf(u->status, sizeof u->status, "Making the room..."); }
+        else if (*c == 3) { u->race.coop = 1; *c = 0; }
+        else if (*c == 0) { u->race.format = u->race.format == RACE_DRAFT ? RACE_DRAFT : 0; u->screen = u->race.format == RACE_DRAFT || sm_mode(u) ? UI_RACE_PUBLIC : UI_RACE_FORMAT; *c = 0; }   /* Super Metroid: Full only */
         else if (*c == 1) { u->name_for = 2; u->name[0] = 0; u->name_len = 0; u->key_cursor = 0; u->screen = UI_NAME; }
         else { u->race.rooms_loaded = 0; u->race.room_count = 0; u->screen = UI_RACE_LIST; *c = 0; u->race.find_ms = 0; u->action = ACT_RACE_FIND; }
         break;
@@ -691,7 +696,9 @@ static void race_input(SmzUi *u, UiButton b)
         if (*c < u->race.room_count) { snprintf(u->race.code, sizeof u->race.code, "%s", u->race.rooms[*c].code); race_reset(u); u->action = ACT_RACE_JOIN; u->screen = UI_BUSY; snprintf(u->status, sizeof u->status, "Joining..."); }
         break;
     case UI_RACE_ROOM:
-        if (*c == r->n) { if (r->n < 2) snprintf(u->notice, sizeof u->notice, "Needs 2 players"); else u->action = ACT_RACE_CLOSE; }
+        if (*c == r->n && u->race.coop) u->action = ACT_RACE_CLOSE;   /* starts the run, for whoever is in */
+        else if (u->race.coop) break;
+        else if (*c == r->n) { if (r->n < 2) snprintf(u->notice, sizeof u->notice, "Needs 2 players"); else u->action = ACT_RACE_CLOSE; }
         else if (!strcmp(r->you, r->creator) && strcmp(r->p[*c].pid, r->you)) { u->action = ACT_RACE_KICK; u->action_slot = *c; }
         break;
     case UI_RACE_READY: {
@@ -2469,11 +2476,20 @@ static void race_draw(SmzUi *u)
         legend(u, "A Choose  B Back");
         break;
     case UI_RACE_WAY:
+        if (u->race.coop) {
+            title(u, "Co-op");
+            text(u, 10, 144, C_DIM, 0, "Up to 4 players on one seed, sharing items and keys");
+            race_row(u, 0, 36, "Create a room", "", C_TEXT);
+            race_row(u, 1, 70, "Join with a code", "", C_TEXT);
+            legend(u, "A Choose  B Back");
+            break;
+        }
         title(u, u->race.format == RACE_DRAFT ? "Online draft" : "Championship");
-        text(u, 10, 144, C_DIM, 0, "2 to 8 players: start once the ones you want are in");
+        text(u, 10, coop_row(u) ? 172 : 144, C_DIM, 0, "2 to 8 players: start once the ones you want are in");
         race_row(u, 0, 36, "Create a room", "", C_TEXT);
         race_row(u, 1, 70, "Join with a code", "", C_TEXT);
         race_row(u, 2, 104, "Find a race", "public rooms", C_TEXT);
+        if (coop_row(u)) race_row(u, 3, 138, "Co-op", "play together, 1 to 4", C_TEXT);
         legend(u, "A Choose  B Back");
         break;
     case UI_RACE_FORMAT:
@@ -2510,9 +2526,10 @@ static void race_draw(SmzUi *u)
         break;
     case UI_RACE_ROOM: {
         int creator = !strcmp(r->you, r->creator);
-        snprintf(buf, sizeof buf, "Room - %s", GAME_NAMES[u->game_mode]);   /* the server refuses a join from another game */
+        snprintf(buf, sizeof buf, "%s - %s", u->race.coop ? "Co-op room" : "Room", GAME_NAMES[u->game_mode]);   /* the server refuses a join from another game */
         title(u, buf);
-        if (!strcmp(r->format, "draft")) snprintf(buf, sizeof buf, "Online draft");
+        if (u->race.coop) snprintf(buf, sizeof buf, "Co-op, items and keys shared");
+        else if (!strcmp(r->format, "draft")) snprintf(buf, sizeof buf, "Online draft");
         else snprintf(buf, sizeof buf, "Championship, %s", smz_race_format_name(r->format));
         text(u, 10, 34, C_DIM, 0, buf);
         snprintf(buf, sizeof buf, "Code  %s", r->code);
@@ -2525,9 +2542,10 @@ static void race_draw(SmzUi *u)
             rect(u, 8, y, UI_W - 16, step - 2, i == u->race.cursor && creator ? C_SEL : C_PANEL);
             hit(u, H_RACE, i, 8, y, UI_W - 16, step - 2);
             text(u, 14, y + step - 14, mine ? C_ACCENT : C_TEXT, 0, r->p[i].name);
-            text(u, UI_W - 14, y + step - 14, C_DIM, 2, !strcmp(r->p[i].pid, r->creator) ? "creator" : creator && !mine ? "A remove" : "");
+            text(u, UI_W - 14, y + step - 14, C_DIM, 2, !strcmp(r->p[i].pid, r->creator) ? "creator" : creator && !mine && !u->race.coop ? "A remove" : "");
         }
-        if (creator) race_row_h(u, r->n, end + (r->n > 6 ? 0 : 4), r->n > 6 ? 16 : 28, "Start race", r->n < 2 ? "needs 2 players" : "skins and the ready room", r->n < 2 ? C_DIM : C_TEXT);
+        if (creator && u->race.coop) race_row_h(u, r->n, end + 4, 28, "Start co-op", r->n < 2 ? "others can join later" : "everyone here starts", C_TEXT);
+        else if (creator) race_row_h(u, r->n, end + (r->n > 6 ? 0 : 4), r->n > 6 ? 16 : 28, "Start race", r->n < 2 ? "needs 2 players" : "skins and the ready room", r->n < 2 ? C_DIM : C_TEXT);
         else text(u, UI_W / 2, end + 6, C_DIM, 1, "Give this code to the other players");
         legend(u, creator ? "A Choose  B Leave" : "B Leave");
         break;

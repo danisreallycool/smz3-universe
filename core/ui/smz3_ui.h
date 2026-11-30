@@ -133,6 +133,7 @@ typedef struct {
     int mr_where;     /* the Map Rando seeds row's value, a UI_MR_* */
     struct { int on, cursor, size, format, is_public, rooms_loaded, room_count, getting_ready, started, find_ms;   /* find_ms: since the list was last asked for */
              int ask_leave, ask, net_notice;   /* "Leave this room?" is up, its row (1 No); the notice came from the server */
+             int coop, coop_ok;               /* the rooms are co-op ones (Championship's Co-op row, ALttP only): no ready room / the host plays co-op */
              SmzRaceRoom left;                /* the ready room this player left (code "" none): Find a race offers it again */
              char code[8];                    /* the code typed to join, or the room picked in the list */
              char paused_code[8];             /* a paused race kept on this device ("" none), and when it goes on */
@@ -314,6 +315,8 @@ int ui_update_load_json(SmzUi *u, const char *json, const char *mine, int can_in
  * confirms), ACT_RACE_LEAVE, and ACT_RACE_START once the race runs. Every server answer goes to ui_race_update, a failure to
  * ui_race_fail. */
 #define RACE_DRAFT 3   /* race.format of Online draft */
+/* Co-op (race.coop) uses the same screens and actions: ACT_RACE_CREATE / ACT_RACE_JOIN for a co-op room, ACT_RACE_CLOSE
+ * to start it (one player or more), ACT_RACE_START once it runs. */
 void ui_race_enable(SmzUi *u, int on);
 /* A paused race this device keeps: Championship shows it first, and choosing it is ACT_RACE_RESUME. Code "" when none.
  * resume_at -1: a race the app closed in while it ran (a crash, a force stop): the row is "Back to the race". */
