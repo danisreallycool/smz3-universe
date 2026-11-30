@@ -37,7 +37,8 @@ typedef struct {
     long long since;                         /* the server log's last seq taken (the poll's esince) */
     SmzCoopEvent out[SMZ_COOP_OUT];
     int nout;
-    char notice[96];                         /* the latest "Partner found ..." line; notice_seq goes up with each */
+    char names[4][24];                       /* each seat's player name, from the poll's room */
+    char notice[96];                         /* the latest "Name found ..." line; notice_seq goes up with each */
     int notice_seq;
 } SmzCoop;
 

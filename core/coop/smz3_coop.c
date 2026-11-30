@@ -255,7 +255,8 @@ static void partner_loc(SmzCoop *c, int j, int seat)
     else if (flag) c->room[o] |= (uint8_t)bit;
     if (item < 0) return;
     if (seat < 0) return;   /* from a state: given back after a reconnect, no news */
-    snprintf(c->notice, sizeof c->notice, "Player %d found %s", seat + 1, item_name(item));
+    if (seat < 4 && c->names[seat][0]) snprintf(c->notice, sizeof c->notice, "%s found %s", c->names[seat], item_name(item));
+    else snprintf(c->notice, sizeof c->notice, "Player %d found %s", seat + 1, item_name(item));
     c->notice_seq++;
 }
 
@@ -264,6 +265,10 @@ void smz_coop_take_json(SmzCoop *c, const char *answer)
     const char *state = sj_get(answer, "state"), *log = sj_get(answer, "events");
     long long seat_now = sj_int(sj_get(answer, "seat"), -1);
     if (seat_now >= 0) c->seat = (int)seat_now;
+    for (const char *p = sj_first(sj_get(sj_get(answer, "room"), "players")); p; p = sj_next(p)) {
+        int s = (int)sj_int(sj_get(p, "seat"), -1);
+        if (s >= 0 && s < 4) sj_str(sj_get(p, "name"), c->names[s], sizeof c->names[s]);
+    }
     if (state) {
         for (const char *e = sj_first(sj_get(state, "locs")); e; e = sj_next(e)) partner_loc(c, (int)sj_int(e, -1), -1);
         const char *flags = sj_get(state, "flags");

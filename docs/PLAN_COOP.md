@@ -262,9 +262,11 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
 - The partner's puppet (PC and web): co-op ROMs get tools/coop/puppet.asm (generated into `core/z3gen/z3_puppet_data.c`
   by tools/coop/gen_puppet_c.py; `$B8:8100`, chained after the give hook, and the NMI hook at `$00:8B62`). `pc_coop.c`
   keeps the fast channel open (`/api/coop/ws`, room = the code, seat = the player's) and sends 12 bytes every 50 ms:
-  x, y, layer, body frame (`$0100`/2), indoors, room or area, dark world, shown. Each frame the first partner in the
-  same room (or the same area and world outdoors), heard from in the last second, goes into the puppet's block with
-  their seat as the marker. One puppet for now, without shadow or sword.
+  x, y, layer, body frame (`$0100`/2), indoors, room or area, dark world, shown, then the sword's and shield's tile
+  sources and the sword, shield and shadow entries Link drew (docs/coop/S3_PUPPET_B.md). The host side is
+  `core/coop/smz3_coop_pose.c`, shared by every frontend. The ROM draws one puppet a frame: with several partners in
+  the same room (or the same area and world outdoors), heard from in the last second, they take turns frame by frame,
+  each with their seat as the marker.
 
 ## Decisions (owner, 2026-11-30)
 
