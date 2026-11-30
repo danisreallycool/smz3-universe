@@ -84,6 +84,19 @@ index 1cbed11..cdfd311 100644
 +APP_VERSION_MINOR = 0
  APP_VERSION_MICRO = 0
 \ No newline at end of file
+diff --git a/resources/app.rsf b/resources/app.rsf
+index fb9ddab..6eb2edd 100644
+--- a/resources/app.rsf
++++ b/resources/app.rsf
+@@ -17,7 +17,7 @@ Option:
+   FreeProductCode         : true # Removes limitations on ProductCode
+   MediaFootPadding        : false # If true CCI files are created with padding
+   EnableCrypt             : $(APP_ENCRYPTED) # Enables encryption for NCCH and CIA
+-  EnableCompress          : true # Compresses where applicable (currently only exefs:/.code)
++  EnableCompress          : false # SMZ3: the 8 MB .code is read as is; decompressing it kept both screens black for seconds at launch
+   
+ AccessControlInfo:
+   CoreVersion                   : 2
 diff --git a/source/3dsfiles.cpp b/source/3dsfiles.cpp
 index 970484a..4ac02c5 100644
 --- a/source/3dsfiles.cpp
@@ -1352,12 +1365,177 @@ index 3004c87..4e0cc82 100644
      // returns bytes written
      size_t write(const void* ptr, size_t count) {
          if (!RawFilePointer) return 0;
+diff --git a/source/smz3music.cpp b/source/smz3music.cpp
+new file mode 100644
+index 0000000..b3763e0
+--- /dev/null
++++ b/source/smz3music.cpp
+@@ -0,0 +1,130 @@
++#include <3ds.h>
++#include <stdio.h>
++#include <string.h>
++#include <malloc.h>
++#define DR_MP3_IMPLEMENTATION
++#define DR_MP3_NO_STDIO
++#include "dr_mp3.h"
++#include "smz3music.h"
++#include "smz3run.h"
++
++#define CH 5   // the SNES plays on 0 and the menu's sounds on 1 to 4 (smz3run.cpp)
++#define BUFS 4
++#define FRAMES 4096
++#define OPT_FILE SMZ_DIR "/menu_music.txt"
++
++static FILE *file;
++static drmp3 *mp3;
++static ndspWaveBuf wave[BUFS];
++static int16_t *pcm;
++static Thread thread;
++static volatile bool running;
++static int enabled = -1;
++
++static size_t readCb(void *f, void *out, size_t n) { return fread(out, 1, n, (FILE *)f); }
++static drmp3_bool32 seekCb(void *f, int off, drmp3_seek_origin o)
++{
++    return fseek((FILE *)f, off, o == DRMP3_SEEK_SET ? SEEK_SET : o == DRMP3_SEEK_END ? SEEK_END : SEEK_CUR) == 0;
++}
++static drmp3_bool32 tellCb(void *f, drmp3_int64 *pos) { long p = ftell((FILE *)f); *pos = p; return p >= 0; }
++
++static bool fill(ndspWaveBuf *w)
++{
++    int16_t *out = (int16_t *)w->data_vaddr;
++    drmp3_uint64 got = 0;
++    while (got < FRAMES) {
++        drmp3_uint64 n = drmp3_read_pcm_frames_s16(mp3, FRAMES - got, out + got * 2);
++        if (!n) { if (!drmp3_seek_to_pcm_frame(mp3, 0)) return false; continue; }   // the end: round again
++        got += n;
++    }
++    w->nsamples = FRAMES;
++    DSP_FlushDataCache(out, FRAMES * 4);
++    ndspChnWaveBufAdd(CH, w);
++    return true;
++}
++
++// Above the menu loop's priority, so a busy menu (drawing, a download) does not starve it; it sleeps between refills.
++static void feed(void *)
++{
++    while (running) {
++        for (int i = 0; i < BUFS && running; i++)
++            if (wave[i].status == NDSP_WBUF_DONE || wave[i].status == NDSP_WBUF_FREE)
++                if (!fill(&wave[i])) running = false;
++        svcSleepThread(10000000LL);
++    }
++}
++
++static bool openDecoder(void)
++{
++    if (mp3) return true;
++    file = fopen("romfs:/smz3/smz3_intro.mp3", "rb");
++    mp3 = file ? (drmp3 *)malloc(sizeof *mp3) : NULL;
++    if (mp3 && drmp3_init(mp3, readCb, seekCb, tellCb, NULL, file, NULL)) return true;
++    free(mp3); mp3 = NULL;
++    if (file) fclose(file);
++    file = NULL;
++    return false;
++}
++
++void smz3MusicStart(void)
++{
++    if (running || !smz3MusicEnabled() || !openDecoder()) return;
++    pcm = (int16_t *)linearAlloc(BUFS * FRAMES * 4);
++    if (!pcm) return;
++    drmp3_seek_to_pcm_frame(mp3, 0);   // every return to the menu starts the track again
++    float mix[12] = {0.5f, 0.5f};   // half volume
++    ndspChnReset(CH);
++    ndspChnSetInterp(CH, NDSP_INTERP_LINEAR);
++    ndspChnSetRate(CH, (float)mp3->sampleRate);
++    ndspChnSetFormat(CH, NDSP_FORMAT_STEREO_PCM16);
++    ndspChnSetMix(CH, mix);
++    memset(wave, 0, sizeof wave);
++    for (int i = 0; i < BUFS; i++) { wave[i].data_vaddr = pcm + i * FRAMES * 2; wave[i].status = NDSP_WBUF_FREE; }
++    s32 prio = 0x30;
++    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
++    running = true;
++    thread = threadCreate(feed, NULL, 64 * 1024, prio > 0x18 ? prio - 1 : prio, -2, false);
++    if (!thread) { running = false; linearFree(pcm); pcm = NULL; }
++}
++
++void smz3MusicStop(void)
++{
++    if (!thread) return;
++    for (int i = 1; i <= 10; i++) {   // half a second down to silence
++        float mix[12] = {0.5f - 0.05f * i, 0.5f - 0.05f * i};
++        ndspChnSetMix(CH, mix);
++        svcSleepThread(50000000LL);
++    }
++    running = false;
++    threadJoin(thread, U64_MAX);
++    threadFree(thread);
++    thread = NULL;
++    ndspChnWaveBufClear(CH);
++    ndspChnReset(CH);
++    linearFree(pcm);
++    pcm = NULL;
++}
++
++// The track stays open from romfs between menus; it is closed before romfs goes, or the exit's own fclose crashes.
++void smz3MusicClose(void)
++{
++    smz3MusicStop();
++    if (mp3) { drmp3_uninit(mp3); free(mp3); mp3 = NULL; }
++    if (file) { fclose(file); file = NULL; }
++}
++
++bool smz3MusicEnabled(void)
++{
++    if (enabled < 0) {
++        enabled = 1;
++        if (FILE *f = fopen(OPT_FILE, "r")) { int v; if (fscanf(f, "%d", &v) == 1) enabled = v != 0; fclose(f); }
++    }
++    return enabled;
++}
++
++void smz3MusicSetEnabled(bool on)
++{
++    enabled = on;
++    if (FILE *f = fopen(OPT_FILE, "w")) { fprintf(f, "%d\n", on ? 1 : 0); fclose(f); }
++    if (on) smz3MusicStart(); else smz3MusicStop();
++}
+diff --git a/source/smz3music.h b/source/smz3music.h
+new file mode 100644
+index 0000000..7b88009
+--- /dev/null
++++ b/source/smz3music.h
+@@ -0,0 +1,23 @@
++// The launcher's music (romfs:/smz3/smz3_intro.mp3): loops at half volume on ndsp channel 5 while the menu is up.
++#ifndef SMZ3MUSIC_H
++#define SMZ3MUSIC_H
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// Plays from the start, when the Menu music option is on.
++void smz3MusicStart(void);
++// Fades out over half a second, then stops and frees the thread and the wave buffers (the decoder stays open).
++void smz3MusicStop(void);
++// The option, kept in menu_music.txt under SMZ_DIR (on when the file is missing).
++// Stops it and closes the track; before romfsExit.
++void smz3MusicClose(void);
++bool smz3MusicEnabled(void);
++void smz3MusicSetEnabled(bool on);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..d0bd7d7
+index 0000000..b27754f
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1807 @@
+@@ -0,0 +1,1920 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
@@ -1384,6 +1562,7 @@ index 0000000..d0bd7d7
 +#include "smz3_bps.h"
 +#include "smz3_sync.h"
 +#include "smz3_ui.h"
++#include "smz3_ws.h"
 +#ifdef SMZ_MAPRANDO
 +#include "smz3_maprando.h"
 +#endif
@@ -2081,6 +2260,7 @@ index 0000000..d0bd7d7
 +void smzOnlineStartup(void)
 +{
 +    lockInit();
++    smzCoopPingStart();
 +    netUp();
 +    if (!gHttpReady || gStarted) return;
 +    gStarted = 1;
@@ -3165,12 +3345,123 @@ index 0000000..d0bd7d7
 +    else if (phase == 2) snprintf(out, cap, "Downloading the Map Rando seed %lld KB", (long long)(got / 1024));
 +    return phase;
 +}
++
++// ---- co-op spike S1 (docs/PLAN_COOP.md): with SMZ_DIR/coop-ping.txt ("room seat seconds"), a thread sends 12 small
++// messages a second to the co-op relay while the game runs and appends round trips to SMZ_DIR/coop-ping.log every 10 s.
++
++#define COOP_SOC 0x100000
++#define COOP_LOG SMZ_DIR "/coop-ping.log"
++
++struct CoopPing { char room[32]; int seat, secs; };
++
++static int coopByValue(const void *a, const void *b) { return *(const u16 *)a - *(const u16 *)b; }
++
++static void coopReport(const char *when, u32 sent, const u16 *rtt, int n, u32 partner, u32 gap, int pseat)
++{
++    FILE *f = fopen(COOP_LOG, "a");
++    if (!f) return;
++    if (!n) fprintf(f, "%s sent %lu, no echo yet\n", when, (unsigned long)sent);
++    else {
++        u16 *s = (u16 *)malloc(n * sizeof *s);
++        if (s) {
++            memcpy(s, rtt, n * sizeof *s);
++            qsort(s, n, sizeof *s, coopByValue);
++            unsigned long sum = 0;
++            for (int i = 0; i < n; i++) sum += s[i];
++            fprintf(f, "%s sent %lu echoed %d (lost %lu) rtt ms min %u avg %lu p50 %u p95 %u p99 %u max %u", when, (unsigned long)sent, n,
++                    (unsigned long)(sent - n), s[0], sum / n, s[n / 2], s[n * 95 / 100], s[n * 99 / 100], s[n - 1]);
++            if (pseat >= 0) fprintf(f, " | seat %d: %lu msgs, longest gap %lu ms", pseat, (unsigned long)partner, (unsigned long)gap);
++            fprintf(f, "\n");
++            free(s);
++        }
++    }
++    fclose(f);
++}
++
++static void coopPingThread(void *arg)
++{
++    CoopPing job = *(CoopPing *)arg;
++    free(arg);
++    u32 *soc = (u32 *)memalign(0x1000, COOP_SOC);
++    bool socOwn = soc && R_SUCCEEDED(socInit(soc, COOP_SOC));   // else another part of the app has it up already
++    if (!socOwn) { free(soc); soc = NULL; }
++
++    char host[96], path[128], err[128];
++    const char *url = baseUrl(), *p = strstr(url, "://");
++    snprintf(host, sizeof host, "%s", p ? p + 3 : url);
++    host[strcspn(host, "/")] = 0;
++    int port = 80;
++    if (char *colon = strchr(host, ':')) { port = atoi(colon + 1); *colon = 0; }
++    snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%d&echo=1", job.room, job.seat);
++    if (FILE *f = fopen(COOP_LOG, "a")) { fprintf(f, "ws://%s:%d%s for %d s\n", host, port, path, job.secs); fclose(f); }
++
++    smz3_ws *ws = smz3_ws_open(host, port, path, 5000, err, sizeof err);
++    const int cap = 12 * 3600;
++    u16 *rtt = (u16 *)malloc(cap * sizeof *rtt);
++    if (!ws || !rtt) {
++        if (FILE *f = fopen(COOP_LOG, "a")) { fprintf(f, "failed: %s\n", ws ? "no memory" : err); fclose(f); }
++    } else {
++        int n = 0, pseat = -1;
++        u32 start = smz3_ws_ms(), next = start, sent = 0, partner = 0, lastP = 0, gap = 0, nextReport = start + 10000;
++        u8 msg[16], in[SMZ3_WS_MAX];
++        int got = 0;
++        while ((int)(smz3_ws_ms() - start) < job.secs * 1000) {
++            u32 now = smz3_ws_ms();
++            if ((int)(now - next) >= 0) {
++                memset(msg, 0, sizeof msg);
++                msg[0] = 'C'; msg[1] = 'P';
++                memcpy(msg + 2, &sent, 4);
++                memcpy(msg + 6, &now, 4);
++                if (smz3_ws_send(ws, msg, sizeof msg) < 0) { got = -1; break; }
++                sent++;
++                next += 1000 / 12;
++            }
++            while ((got = smz3_ws_poll(ws, in, sizeof in)) > 0) {
++                if (got < 17 || in[1] != 'C' || in[2] != 'P') continue;
++                u32 t = smz3_ws_ms(), then;
++                if (in[0] == job.seat) { memcpy(&then, in + 7, 4); if (n < cap) rtt[n++] = (u16)(t - then > 65535 ? 65535 : t - then); }
++                else { pseat = in[0]; if (partner++ && t - lastP > gap) gap = t - lastP; lastP = t; }
++            }
++            if (got < 0) break;
++            if ((int)(now - nextReport) >= 0) {
++                char when[16];
++                snprintf(when, sizeof when, "[%3lus]", (unsigned long)((now - start) / 1000));
++                coopReport(when, sent, rtt, n, partner, gap, pseat);
++                nextReport += 10000;
++            }
++            svcSleepThread(4 * 1000 * 1000LL);
++        }
++        if (got < 0) if (FILE *f = fopen(COOP_LOG, "a")) { fprintf(f, "connection lost\n"); fclose(f); }
++        coopReport("total", sent, rtt, n, partner, gap, pseat);
++    }
++    if (ws) smz3_ws_close(ws);
++    free(rtt);
++    if (socOwn) { socExit(); free(soc); }
++}
++
++void smzCoopPingStart(void)
++{
++    static bool asked;
++    if (asked) return;
++    asked = true;
++    FILE *f = fopen(SMZ_DIR "/coop-ping.txt", "r");
++    if (!f) return;
++    CoopPing *job = (CoopPing *)calloc(1, sizeof *job);
++    if (job) job->seat = -1;
++    if (job && fscanf(f, "%24s %d %d", job->room, &job->seat, &job->secs) >= 1) {
++        if (job->seat < 0 || job->seat > 3) job->seat = 1;
++        if (job->secs < 1 || job->secs > 3600) job->secs = 600;
++        if (threadCreate(coopPingThread, job, 64 * 1024, 0x30, -2, true)) job = NULL;
++    }
++    free(job);
++    fclose(f);
++}
 diff --git a/source/smz3online.h b/source/smz3online.h
 new file mode 100644
-index 0000000..a4457a0
+index 0000000..dae6ba9
 --- /dev/null
 +++ b/source/smz3online.h
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,153 @@
 +#ifndef SMZ3ONLINE_H
 +#define SMZ3ONLINE_H
 +
@@ -3316,6 +3607,9 @@ index 0000000..a4457a0
 +int smzMapRandoProgress(char *out, size_t cap);
 +// While a seed is built here: 1 loading the data, 2 placing the items (tries: the one under way), 0 otherwise.
 +int smzMapRandoBuildState(unsigned *seconds, unsigned *tries);
++
++// Co-op spike S1: with SMZ_DIR/coop-ping.txt, measures round trips to the co-op relay into SMZ_DIR/coop-ping.log
++void smzCoopPingStart(void);
 +
 +// SMZ_MODE_* of the game entered from the carousel: SMZ3 keeps its files where they were, the others get folders of their own
 +extern int smzRunMode;
@@ -10445,7 +10739,7 @@ index 0000000..6c5d236
 +#endif
 diff --git a/source/smz3sync.cpp b/source/smz3sync.cpp
 new file mode 100644
-index 0000000..2945b8e
+index 0000000..294fdcf
 --- /dev/null
 +++ b/source/smz3sync.cpp
 @@ -0,0 +1,823 @@
@@ -11311,181 +11605,3 @@ index 0000000..9df90f6
 +void smz3SyncQuit(void);
 +
 +#endif
-diff --git a/source/smz3music.cpp b/source/smz3music.cpp
-new file mode 100644
-index 0000000..b3763e0
---- /dev/null
-+++ b/source/smz3music.cpp
-@@ -0,0 +1,130 @@
-+#include <3ds.h>
-+#include <stdio.h>
-+#include <string.h>
-+#include <malloc.h>
-+#define DR_MP3_IMPLEMENTATION
-+#define DR_MP3_NO_STDIO
-+#include "dr_mp3.h"
-+#include "smz3music.h"
-+#include "smz3run.h"
-+
-+#define CH 5   // the SNES plays on 0 and the menu's sounds on 1 to 4 (smz3run.cpp)
-+#define BUFS 4
-+#define FRAMES 4096
-+#define OPT_FILE SMZ_DIR "/menu_music.txt"
-+
-+static FILE *file;
-+static drmp3 *mp3;
-+static ndspWaveBuf wave[BUFS];
-+static int16_t *pcm;
-+static Thread thread;
-+static volatile bool running;
-+static int enabled = -1;
-+
-+static size_t readCb(void *f, void *out, size_t n) { return fread(out, 1, n, (FILE *)f); }
-+static drmp3_bool32 seekCb(void *f, int off, drmp3_seek_origin o)
-+{
-+    return fseek((FILE *)f, off, o == DRMP3_SEEK_SET ? SEEK_SET : o == DRMP3_SEEK_END ? SEEK_END : SEEK_CUR) == 0;
-+}
-+static drmp3_bool32 tellCb(void *f, drmp3_int64 *pos) { long p = ftell((FILE *)f); *pos = p; return p >= 0; }
-+
-+static bool fill(ndspWaveBuf *w)
-+{
-+    int16_t *out = (int16_t *)w->data_vaddr;
-+    drmp3_uint64 got = 0;
-+    while (got < FRAMES) {
-+        drmp3_uint64 n = drmp3_read_pcm_frames_s16(mp3, FRAMES - got, out + got * 2);
-+        if (!n) { if (!drmp3_seek_to_pcm_frame(mp3, 0)) return false; continue; }   // the end: round again
-+        got += n;
-+    }
-+    w->nsamples = FRAMES;
-+    DSP_FlushDataCache(out, FRAMES * 4);
-+    ndspChnWaveBufAdd(CH, w);
-+    return true;
-+}
-+
-+// Above the menu loop's priority, so a busy menu (drawing, a download) does not starve it; it sleeps between refills.
-+static void feed(void *)
-+{
-+    while (running) {
-+        for (int i = 0; i < BUFS && running; i++)
-+            if (wave[i].status == NDSP_WBUF_DONE || wave[i].status == NDSP_WBUF_FREE)
-+                if (!fill(&wave[i])) running = false;
-+        svcSleepThread(10000000LL);
-+    }
-+}
-+
-+static bool openDecoder(void)
-+{
-+    if (mp3) return true;
-+    file = fopen("romfs:/smz3/smz3_intro.mp3", "rb");
-+    mp3 = file ? (drmp3 *)malloc(sizeof *mp3) : NULL;
-+    if (mp3 && drmp3_init(mp3, readCb, seekCb, tellCb, NULL, file, NULL)) return true;
-+    free(mp3); mp3 = NULL;
-+    if (file) fclose(file);
-+    file = NULL;
-+    return false;
-+}
-+
-+void smz3MusicStart(void)
-+{
-+    if (running || !smz3MusicEnabled() || !openDecoder()) return;
-+    pcm = (int16_t *)linearAlloc(BUFS * FRAMES * 4);
-+    if (!pcm) return;
-+    drmp3_seek_to_pcm_frame(mp3, 0);   // every return to the menu starts the track again
-+    float mix[12] = {0.5f, 0.5f};   // half volume
-+    ndspChnReset(CH);
-+    ndspChnSetInterp(CH, NDSP_INTERP_LINEAR);
-+    ndspChnSetRate(CH, (float)mp3->sampleRate);
-+    ndspChnSetFormat(CH, NDSP_FORMAT_STEREO_PCM16);
-+    ndspChnSetMix(CH, mix);
-+    memset(wave, 0, sizeof wave);
-+    for (int i = 0; i < BUFS; i++) { wave[i].data_vaddr = pcm + i * FRAMES * 2; wave[i].status = NDSP_WBUF_FREE; }
-+    s32 prio = 0x30;
-+    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-+    running = true;
-+    thread = threadCreate(feed, NULL, 64 * 1024, prio > 0x18 ? prio - 1 : prio, -2, false);
-+    if (!thread) { running = false; linearFree(pcm); pcm = NULL; }
-+}
-+
-+void smz3MusicStop(void)
-+{
-+    if (!thread) return;
-+    for (int i = 1; i <= 10; i++) {   // half a second down to silence
-+        float mix[12] = {0.5f - 0.05f * i, 0.5f - 0.05f * i};
-+        ndspChnSetMix(CH, mix);
-+        svcSleepThread(50000000LL);
-+    }
-+    running = false;
-+    threadJoin(thread, U64_MAX);
-+    threadFree(thread);
-+    thread = NULL;
-+    ndspChnWaveBufClear(CH);
-+    ndspChnReset(CH);
-+    linearFree(pcm);
-+    pcm = NULL;
-+}
-+
-+// The track stays open from romfs between menus; it is closed before romfs goes, or the exit's own fclose crashes.
-+void smz3MusicClose(void)
-+{
-+    smz3MusicStop();
-+    if (mp3) { drmp3_uninit(mp3); free(mp3); mp3 = NULL; }
-+    if (file) { fclose(file); file = NULL; }
-+}
-+
-+bool smz3MusicEnabled(void)
-+{
-+    if (enabled < 0) {
-+        enabled = 1;
-+        if (FILE *f = fopen(OPT_FILE, "r")) { int v; if (fscanf(f, "%d", &v) == 1) enabled = v != 0; fclose(f); }
-+    }
-+    return enabled;
-+}
-+
-+void smz3MusicSetEnabled(bool on)
-+{
-+    enabled = on;
-+    if (FILE *f = fopen(OPT_FILE, "w")) { fprintf(f, "%d\n", on ? 1 : 0); fclose(f); }
-+    if (on) smz3MusicStart(); else smz3MusicStop();
-+}
-diff --git a/source/smz3music.h b/source/smz3music.h
-new file mode 100644
-index 0000000..7b88009
---- /dev/null
-+++ b/source/smz3music.h
-@@ -0,0 +1,23 @@
-+// The launcher's music (romfs:/smz3/smz3_intro.mp3): loops at half volume on ndsp channel 5 while the menu is up.
-+#ifndef SMZ3MUSIC_H
-+#define SMZ3MUSIC_H
-+
-+#ifdef __cplusplus
-+extern "C" {
-+#endif
-+
-+// Plays from the start, when the Menu music option is on.
-+void smz3MusicStart(void);
-+// Fades out over half a second, then stops and frees the thread and the wave buffers (the decoder stays open).
-+void smz3MusicStop(void);
-+// The option, kept in menu_music.txt under SMZ_DIR (on when the file is missing).
-+// Stops it and closes the track; before romfsExit.
-+void smz3MusicClose(void);
-+bool smz3MusicEnabled(void);
-+void smz3MusicSetEnabled(bool on);
-+
-+#ifdef __cplusplus
-+}
-+#endif
-+
-+#endif
-diff --git a/resources/app.rsf b/resources/app.rsf
-index fb9ddab..6eb2edd 100644
---- a/resources/app.rsf
-+++ b/resources/app.rsf
-@@ -17,7 +17,7 @@ Option:
-   FreeProductCode         : true # Removes limitations on ProductCode
-   MediaFootPadding        : false # If true CCI files are created with padding
-   EnableCrypt             : $(APP_ENCRYPTED) # Enables encryption for NCCH and CIA
--  EnableCompress          : true # Compresses where applicable (currently only exefs:/.code)
-+  EnableCompress          : false # SMZ3: the 8 MB .code is read as is; decompressing it kept both screens black for seconds at launch
-   
- AccessControlInfo:
-   CoreVersion                   : 2
