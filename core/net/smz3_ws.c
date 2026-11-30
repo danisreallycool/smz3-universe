@@ -4,17 +4,87 @@
 #include <string.h>
 
 #if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#include <emscripten/websocket.h>
+
+/* The browser's WebSocket: connecting finishes later, messages arrive in callbacks on this thread's event loop and
+ * wait in a ring until smz3_ws_poll takes them. Port 443 means wss:// (an https page allows no other). */
+#define RING 64
+
+struct smz3_ws {
+    EMSCRIPTEN_WEBSOCKET_T s;
+    int open, dead;
+    uint8_t msg[RING][SMZ3_WS_MAX];
+    uint8_t len[RING];
+    int head, count;
+};
+
+static EM_BOOL on_open(int type, const EmscriptenWebSocketOpenEvent *e, void *u) { (void)type; (void)e; ((smz3_ws *)u)->open = 1; return EM_TRUE; }
+static EM_BOOL on_gone(int type, const void *e, void *u) { (void)type; (void)e; ((smz3_ws *)u)->dead = 1; return EM_TRUE; }
+static EM_BOOL on_error(int type, const EmscriptenWebSocketErrorEvent *e, void *u) { return on_gone(type, e, u); }
+static EM_BOOL on_close(int type, const EmscriptenWebSocketCloseEvent *e, void *u) { return on_gone(type, e, u); }
+
+static EM_BOOL on_message(int type, const EmscriptenWebSocketMessageEvent *e, void *u)
+{
+    (void)type;
+    smz3_ws *ws = u;
+    if (e->isText || !e->numBytes || ws->count == RING) return EM_TRUE;   /* a full ring drops the newest */
+    int slot = (ws->head + ws->count++) % RING;
+    size_t n = e->numBytes < SMZ3_WS_MAX ? e->numBytes : SMZ3_WS_MAX;
+    memcpy(ws->msg[slot], e->data, n);
+    ws->len[slot] = (uint8_t)n;
+    return EM_TRUE;
+}
 
 smz3_ws *smz3_ws_open(const char *host, int port, const char *path, int timeout_ms, char *err, size_t errlen)
 {
-    (void)host; (void)port; (void)path; (void)timeout_ms;
-    snprintf(err, errlen, "no sockets in the browser build");
-    return NULL;
+    (void)timeout_ms;
+    if (!emscripten_websocket_is_supported()) { snprintf(err, errlen, "no WebSocket in this browser"); return NULL; }
+    char url[512];
+    if (port == 443) snprintf(url, sizeof url, "wss://%s%s", host, path);
+    else snprintf(url, sizeof url, "ws://%s:%d%s", host, port, path);
+    smz3_ws *ws = calloc(1, sizeof *ws);
+    if (!ws) { snprintf(err, errlen, "no memory"); return NULL; }
+    EmscriptenWebSocketCreateAttributes a;
+    emscripten_websocket_init_create_attributes(&a);
+    a.url = url;
+    a.createOnMainThread = EM_TRUE;
+    ws->s = emscripten_websocket_new(&a);
+    if (ws->s <= 0) { free(ws); snprintf(err, errlen, "cannot open %s", url); return NULL; }
+    emscripten_websocket_set_onopen_callback(ws->s, ws, on_open);
+    emscripten_websocket_set_onmessage_callback(ws->s, ws, on_message);
+    emscripten_websocket_set_onerror_callback(ws->s, ws, on_error);
+    emscripten_websocket_set_onclose_callback(ws->s, ws, on_close);
+    return ws;
 }
-int smz3_ws_send(smz3_ws *ws, const void *data, size_t len) { (void)ws; (void)data; (void)len; return -1; }
-int smz3_ws_poll(smz3_ws *ws, uint8_t *out, size_t cap) { (void)ws; (void)out; (void)cap; return -1; }
-void smz3_ws_close(smz3_ws *ws) { (void)ws; }
-#include <emscripten.h>
+
+int smz3_ws_send(smz3_ws *ws, const void *data, size_t len)
+{
+    if (ws->dead || len > SMZ3_WS_MAX) return -1;
+    if (!ws->open) return 0;   /* still connecting: this one is dropped, the next carries newer state anyway */
+    return emscripten_websocket_send_binary(ws->s, (void *)data, (uint32_t)len) == EMSCRIPTEN_RESULT_SUCCESS ? 0 : -1;
+}
+
+int smz3_ws_poll(smz3_ws *ws, uint8_t *out, size_t cap)
+{
+    if (ws->count) {
+        int n = ws->len[ws->head] < cap ? ws->len[ws->head] : (int)cap;
+        memcpy(out, ws->msg[ws->head], n);
+        ws->head = (ws->head + 1) % RING;
+        ws->count--;
+        return n;
+    }
+    return ws->dead ? -1 : 0;
+}
+
+void smz3_ws_close(smz3_ws *ws)
+{
+    if (!ws) return;
+    emscripten_websocket_close(ws->s, 1000, "");
+    emscripten_websocket_delete(ws->s);
+    free(ws);
+}
+
 uint32_t smz3_ws_ms(void) { return (uint32_t)emscripten_get_now(); }
 
 #else

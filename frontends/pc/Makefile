@@ -12,7 +12,7 @@ CFLAGS := -O2 -pthread -sUSE_SDL=2 -I$(CURDIR) -I$(WEBDIR) -std=gnu11 -w -I$(COR
 LIBS := -O2 -pthread -sUSE_SDL=2 -sASYNCIFY -sASYNCIFY_STACK_SIZE=262144 -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=4294967296 \
         -sSTACK_SIZE=4194304 -sDEFAULT_PTHREAD_STACK_SIZE=4194304 -sPTHREAD_POOL_SIZE=8 -sPTHREAD_POOL_SIZE_STRICT=0 -sFORCE_FILESYSTEM -lidbfs.js \
         -sEXPORTED_RUNTIME_METHODS=FS,ENV,IDBFS,addRunDependency,removeRunDependency -sENVIRONMENT=web,worker -sNO_DISABLE_EXCEPTION_CATCHING \
-        --pre-js $(WEBDIR)/pre.js -lstdc++
+        --pre-js $(WEBDIR)/pre.js -lstdc++ -lwebsocket.js
 EXE := .js
 else ifdef WIN
 OUT := $(ROOT)/build/win

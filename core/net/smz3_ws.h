@@ -1,6 +1,7 @@
-/* A small WebSocket client for the co-op fast channel (docs/PLAN_COOP.md): plain ws:// only, binary messages of at most
+/* A small WebSocket client for the co-op fast channel (docs/PLAN_COOP.md): ws:// natively, binary messages of at most
  * SMZ3_WS_MAX bytes, non-blocking after the handshake. Builds on POSIX sockets, Winsock and the 3DS soc:u service (the
- * caller brings soc:u up first). The browser build has no sockets here: it uses the Emscripten WebSocket API instead. */
+ * caller brings soc:u up first). In the browser it wraps the page's WebSocket, wss:// on port 443; there smz3_ws_open
+ * returns at once and messages sent before the connection opens are dropped. */
 #ifndef SMZ3_WS_H
 #define SMZ3_WS_H
 #include <stddef.h>
