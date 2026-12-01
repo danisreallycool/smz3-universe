@@ -1,0 +1,46 @@
+# Co-op regression runs
+
+Two or three headless ALttP clients play in one room of a real co-op server. In each scenario one player does
+something the game would do (opens a chest, a door, takes a key, sets off an overworld event, gains rupees, marks the map),
+the poll runs between the clients, and the checks read the other players' work RAM.
+
+- `coopsim.c`: one client with no window. It runs the PC build's emulator and the real co-op code (`core/coop`), and takes
+  commands on stdin, one per line (`run`, `poke`, `peek`, `state`, `seat`, `fields`, `answer`, `ping`, `coop`, `cave`,
+  `mapshot`, ...). The comment on each command in the source says what it prints.
+- `build.sh`: links coopsim against the objects of the Linux PC build. Run `make -C frontends/pc` first.
+- `pair.py`: the scenarios and their checks.
+
+## Running
+
+```sh
+make -C frontends/pc -j8
+sh tools/coop/regress/build.sh
+SMZ3_COOP_SERVER=http://<staging server> python3 tools/coop/regress/pair.py --lab ~/smz3-coop-lab/lo
+python3 tools/coop/regress/pair.py --lab DIR --server URL chest_both three_seats   # only these scenarios
+```
+
+The lab folder holds the ROM (`base.sfc`, made from the player's own copy) and the `.state` files the scenarios load.
+They come from a real game and never go into the repository. Screenshots and map pictures go to
+`build/coop-regress/out`.
+
+Point it at a staging server, not production. The server makes at most 30 rooms an hour for one address, and refused
+tries count too. A full run uses about 20 rooms, so restart the staging server between full runs.
+
+## What is covered
+
+| Scenario | Checks |
+|---|---|
+| chest_same_room | a chest opened in the room the partner stands in opens there at once |
+| door_same_room, neighbour_door | a key door opens on the partner's side, live in the same room and saved in the next room |
+| key_taken_twice, key_spent_twice | a small key found or spent by both at once counts once (the server dedupes by cause) |
+| overworld_event, overworld_areas | an area's event (desert, castle, Turtle Rock, Kakariko, Lake Hylia, Zora, 0x28) reaches the partner standing there |
+| heart_piece | an overworld item taken by one is gone for the other |
+| dungeon_items, pendants_crystals | big keys, maps, compasses, pendants and crystals are shared |
+| chest_both, boss_both | both open the same chest, or beat the same boss, in the same frame: nothing is given twice |
+| three_seats | three players: each one's checks reach the other two |
+| quiet_catch_up, late_join | a player who stops polling, or joins late, gets everything once |
+| rupees_shared, rupees_own | the room's rupee option |
+| ping, where, where_cave | map marks, and each player's place in a dungeon, a house or a cave |
+| cave_picture | a cave room is drawn for the map from memory; nothing is drawn outdoors |
+
+Not covered yet: bomb walls, the shutter and room event notices, items lying on the floor, Super Metroid.

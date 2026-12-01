@@ -179,6 +179,11 @@ static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
     int here = !c->smz3 && !c->sm && w[0x10] == 0x07 && w[0x11] == 0 && w[0x1B] ? get16(w, 0xA0) : -1, live = 0;
     if (here >= 0 && here < 0x128) live = get16(w, 0x402) >> 4 | (get16(w, 0x400) & 0xF000);
     else here = -1;
+    if (here >= 0)   /* a chest opened here is a check now, not when the player walks out */
+        for (unsigned j = 0; j < smz3_location_count && j < SMZ_TRK_MAX_LOCS; j++) {
+            int bit, at = smz_coop_z3_loc_flag((int)j, &bit);
+            if (at >= 0 && at / 2 == here && !c->known[j] && (live >> (at & 1) * 8 & bit)) { c->known[j] = 1; push(c, SMZ_COOP_LOC, (int)j, 0, NULL); }
+        }
     for (int o = 0; o < SMZ_COOP_BLOCK && c->nout < SMZ_COOP_OUT - 16; o++) {
         int m = or_mask(o);
         if (!m) continue;
