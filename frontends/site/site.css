@@ -220,6 +220,16 @@ img { display: block; }
 .plat-help ol { padding-left: 18px; }
 .plat-help li + li { margin-top: 6px; }
 .plat-help code { font-size: 13px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; overflow-wrap: anywhere; }
+.releases { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
+.rel-title { font-family: var(--head); font-size: 18px; color: var(--text); margin: 0; }
+.rel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rel-list li { display: grid; grid-template-columns: 4.5rem 3.5rem 1fr; gap: 10px; align-items: baseline; font-size: 14px; color: var(--soft); }
+.rel-v { font-family: var(--head); font-weight: 600; }
+.rel-d { color: var(--dim); font-size: 13px; }
+@media (max-width: 560px) {
+  .rel-list li { grid-template-columns: auto 1fr; gap: 2px 10px; }
+  .rel-t { grid-column: 1 / -1; }
+}
 
 /* Rankings */
 .pills { display: flex; flex-wrap: wrap; gap: 8px; }
