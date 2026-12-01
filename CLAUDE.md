@@ -10,3 +10,6 @@ CI has no Apple silicon runner, so a release also needs `SMZ3-macos-arm64.tar.gz
 updater ask for it). `tools/release-mac-arm64.sh <tag>` builds it on a Mac over SSH (`SMZ3_MAC_HOST`) and uploads it
 with its `.sha256`. The owner's machine runs it by itself for the latest release when that file is missing; after a
 release, check that it is there.
+
+Every step of a release (notes, tag, Apple silicon build, server, smz3.com Changelog and Downloads, browser version,
+checks) is in `docs/RELEASING.md`.
