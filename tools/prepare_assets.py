@@ -3,6 +3,7 @@
 
 The sprite repository has no license, so the result stays out of git (vendor/ is ignored)."""
 import re
+import sys
 import shutil
 from pathlib import Path
 
@@ -55,6 +56,10 @@ for m in markers:
     {name: [min(x for x, _ in pts), min(y for _, y in pts), max(x for x, _ in pts), max(y for _, y in pts)]
      for name, pts in centres.items()}))
 print("rooms", len(sm_rooms), "z3 regions", len(centres))
+# Every build goes through here: a short table would ship a tracker that cannot place Samus or Link (v0.12 to v0.17.0
+# went out with an empty room table), so the build stops instead.
+if len(sm_rooms) < 250 or len(markers) < 300 or len(centres) < 10:
+    sys.exit("map tables too short: %d SM rooms, %d markers, %d z3 regions" % (len(sm_rooms), len(markers), len(centres)))
 
 # Boss and reward icons for the map
 rewards_src = root / "vendor/SMZ3CasSprites/Sprites/BossRewards"
