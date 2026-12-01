@@ -333,7 +333,7 @@ new file mode 100644
 index 0000000..b05ce34
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt
-@@ -0,0 +1,554 @@
+@@ -0,0 +1,556 @@
 +package com.swordfish.lemuroid.app.mobile.feature.game
 +
 +import androidx.compose.ui.text.style.TextOverflow
@@ -507,8 +507,8 @@ index 0000000..b05ce34
 +                val panelsOff by com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3ScreenMode.panelsOff.collectAsState()
 +                if (side >= 90.dp && panelsOff != true) {
 +                    snapshot?.let { s ->
-+                        SidePanelLeft(s, Modifier.align(Alignment.CenterStart).width(side).fillMaxHeight(), map = !touchVisible)
-+                        SidePanelRight(s, Modifier.align(Alignment.CenterEnd).width(side).fillMaxHeight())
++                        SidePanelLeft(s, Modifier.align(Alignment.CenterStart).width(side).fillMaxHeight())
++                        SidePanelRight(s, Modifier.align(Alignment.CenterEnd).width(side).fillMaxHeight(), map = !touchVisible)
 +                    }
 +                }
 +                if (trackerOpen) {
@@ -645,7 +645,7 @@ index 0000000..b05ce34
 +}
 +
 +@Composable
-+private fun SidePanelLeft(s: Smz3Snapshot, modifier: Modifier, map: Boolean) {
++private fun SidePanelLeft(s: Smz3Snapshot, modifier: Modifier) {
 +    Column(modifier.background(PANEL).padding(12.dp)) {
 +        // everything in the top rows: the pad's L button sits over the middle of the panel
 +        Text(percent(s), color = GOLD, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
@@ -681,23 +681,6 @@ index 0000000..b05ce34
 +                modifier = Modifier.fillMaxWidth(),
 +            )
 +        }
-+        if (map) {   // no touch pad over the corner: the map around the player at the bottom, as on PC
-+            Spacer(Modifier.weight(1f))
-+            androidx.compose.ui.viewinterop.AndroidView(
-+                factory = { com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3MapView(it, follow = true) },
-+                update = { m ->
-+                    m.setTheme(com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Theme.forGame(if (s.started) s.game else 0, com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Theme.ZELDA))
-+                    m.setVisibleChecks(s.help.visibleChecks)
-+                    m.setCleared(s.cleared, s.inLogic)
-+                    m.setDungeon(s.dungeonLive, s.dungeonData, !s.discoveredOnly)
-+                    m.setDiscovery(s.position, s.seen, s.discoveredOnly)
-+                    m.setBosses(s.bosses)
-+                    m.setPartners(s.partners)
-+                    m.setCave(s.cave)
-+                },
-+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-+            )
-+        }
 +    }
 +}
 +
@@ -715,7 +698,7 @@ index 0000000..b05ce34
 +}
 +
 +@Composable
-+private fun SidePanelRight(s: Smz3Snapshot, modifier: Modifier) {
++private fun SidePanelRight(s: Smz3Snapshot, modifier: Modifier, map: Boolean) {
 +    Column(modifier.background(PANEL).padding(12.dp)) {
 +        if (!Smz3Tracker.smAlone) {
 +            Text("Crystals", color = DIM, fontSize = 12.sp)
@@ -733,6 +716,25 @@ index 0000000..b05ce34
 +            Spacer(Modifier.height(10.dp))
 +            Text("Last items", color = DIM, fontSize = 12.sp)
 +            for (index in s.recentItems.take(6)) RecentItem(index)
++        }
++        if (map) {   // no touch pad over the corner: the map around the player at the bottom right, as on PC, in the room left
++            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) { Column {
++            Text("Map", color = DIM, fontSize = 12.sp)
++            androidx.compose.ui.viewinterop.AndroidView(
++                factory = { com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3MapView(it, follow = true, buttons = false) },
++                update = { m ->
++                    m.setTheme(com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Theme.forGame(if (s.started) s.game else 0, com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Theme.ZELDA))
++                    m.setVisibleChecks(s.help.visibleChecks)
++                    m.setCleared(s.cleared, s.inLogic)
++                    m.setDungeon(s.dungeonLive, s.dungeonData, !s.discoveredOnly)
++                    m.setDiscovery(s.position, s.seen, s.discoveredOnly)
++                    m.setBosses(s.bosses)
++                    m.setPartners(s.partners)
++                    m.setCave(s.cave)
++                },
++                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
++            )
++            } }
 +        }
 +    }
 +}
@@ -7316,7 +7318,7 @@ new file mode 100644
 index 0000000..45c74d7
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
-@@ -0,0 +1,705 @@
+@@ -0,0 +1,706 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -7339,7 +7341,7 @@ index 0000000..45c74d7
 +import org.json.JSONArray
 +
 +/** Pannable, zoomable SMZ3 map. Pending checks are drawn as bright dots, cleared ones as small green dots. */
-+internal class Smz3MapView(context: Context, private val follow: Boolean = false) : View(context) {
++internal class Smz3MapView(context: Context, private val follow: Boolean = false, private val buttons: Boolean = true) : View(context) {
 +    private var position: MapPosition? = null
 +    private var seen: List<RectF> = emptyList()
 +    private var discoveredOnly = false
@@ -7755,6 +7757,7 @@ index 0000000..45c74d7
 +    private fun panelHit(x: Float, y: Float) = panel.hitTest(x, y)
 +
 +    override fun onTouchEvent(event: MotionEvent): Boolean {
++        if (follow && !buttons) return false   // the side panel's map: only to look at
 +        if (follow) {
 +            placeZoom()
 +            if (event.action == MotionEvent.ACTION_DOWN) zoomDown = if (zoomIn.contains(event.x, event.y)) 1 else if (zoomOut.contains(event.x, event.y)) -1 else 0
@@ -7840,7 +7843,7 @@ index 0000000..45c74d7
 +            canvas.drawRect(0f, 0f, gameLabel.measureText(name) + 12f * d, 22f * d, gameLabelBack)
 +            canvas.drawText(name, 6f * d, 16f * d, gameLabel)
 +        }
-+        if (follow) drawZoom(canvas)
++        if (follow && buttons) drawZoom(canvas)
 +        return true
 +    }
 +
@@ -7853,7 +7856,7 @@ index 0000000..45c74d7
 +            canvas.drawText("see the game's own map", width / 2f, height / 2f + note.textSize * 1.1f, note)
 +            return
 +        }
-+        if (panel.showsDungeon()) { panel.drawDungeon(canvas, width, height); if (follow) drawZoom(canvas); postInvalidateDelayed(175); return }
++        if (panel.showsDungeon()) { panel.drawDungeon(canvas, width, height); if (follow && buttons) drawZoom(canvas); postInvalidateDelayed(175); return }
 +        if ((follow || following) && drawCave(canvas)) { postInvalidateDelayed(175); return }
 +        val bmp = bitmap ?: return
 +        if (follow) centerOnPlayer() else if (following) keepCentered()
@@ -8004,7 +8007,7 @@ index 0000000..45c74d7
 +        }
 +        if (pings.isNotEmpty()) postInvalidateDelayed(50)
 +        panel.drawWorldChip(canvas, height)
-+        if (follow) drawZoom(canvas)
++        if (follow && buttons) drawZoom(canvas)
 +    }
 +
 +    private companion object {
