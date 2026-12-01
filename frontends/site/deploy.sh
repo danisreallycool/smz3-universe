@@ -15,6 +15,16 @@ trap 'rm -r "$STAGE"' EXIT
 for f in "${FILES[@]}"; do cp "$SRC/$f" "$STAGE/"; done
 mkdir "$STAGE/icons" && cp "$SRC"/icons/*.png "$STAGE/icons/"
 mkdir "$STAGE/about" && cp "$SRC"/about/*.webp "$STAGE/about/"
+# The changelog page's data: each tagged version's docs/release-notes/<tag>.md with the tag's date, newest first.
+python3 -I - "$SRC/../../docs/release-notes" "$STAGE/changelog.json" "$(git -C "$SRC" for-each-ref --format='%(refname:short) %(creatordate:short)' 'refs/tags/v*')" <<'PY'
+import json, re, sys
+from pathlib import Path
+notes, out, tags = Path(sys.argv[1]), Path(sys.argv[2]), dict(l.split() for l in sys.argv[3].splitlines() if l.strip())
+key = lambda v: tuple(int(n) for n in re.findall(r"\d+", v))
+versions = sorted((v for v in tags if (notes / (v + ".md")).is_file()), key=key, reverse=True)
+out.write_text(json.dumps([{"version": v, "date": tags[v], "notes": (notes / (v + ".md")).read_text()} for v in versions]))
+print(len(versions), "versions in changelog.json")
+PY
 # Every asset URL gets ?v=<its content hash> (site.css and site.js after their own URLs are versioned), so a changed file is fetched at once while the rest stay cached (Caddyfile).
 python3 -I - "$STAGE" <<'PY'
 import hashlib, re, sys

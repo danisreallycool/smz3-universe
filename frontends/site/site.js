@@ -114,7 +114,7 @@
 
   // ---------- routes ----------
   const panels = [...document.querySelectorAll('.panels > .panel')];
-  const PANEL_OF = { '': 'games', about: 'about', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'faq', credits: 'credits' };
+  const PANEL_OF = { '': 'games', about: 'about', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'faq', credits: 'credits', changelog: 'changelog' };
 
   function parse(loc) {
     const parts = loc.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
@@ -152,6 +152,7 @@
     document.title = r.panel === 'ladder' ? (g ? g.name + ' ladder' : 'Ladder') + ' · SMZ3 Universe'
       : r.home ? 'SMZ3 Universe' : (r.panel === 'faq' ? 'FAQ' : r.panel === 'about' ? 'What is this?' : r.panel[0].toUpperCase() + r.panel.slice(1)) + ' · SMZ3 Universe';
     if (r.panel === 'ladder') showLadder();
+    if (r.panel === 'changelog') loadChangelog();
     if (scroll) window.scrollTo(0, 0);
   }
   function go(r, opts) {
@@ -318,6 +319,62 @@
         });
       }).catch(() => {});
     }).catch(() => { $('dl-version').textContent = 'see GitHub'; });
+  }
+
+  // ---------- changelog ----------
+  // changelog.json is written by deploy.sh from docs/release-notes: [{version, date, notes}], newest first. The notes are
+  // the release notes' markdown: ### headings, - items (wrapped lines start with two spaces), [links](https://...), `code`.
+  function inline(text) {
+    const out = document.createDocumentFragment(), re = /\[([^\]]+)\]\((https:\/\/[^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*/g;
+    let at = 0, m;
+    while ((m = re.exec(text))) {
+      out.append(text.slice(at, m.index));
+      if (m[1]) { const a = el('a', '', m[1]); a.href = m[2]; a.rel = 'noopener'; out.append(a); }
+      else out.append(el(m[3] ? 'code' : 'strong', '', m[3] || m[4]));
+      at = re.lastIndex;
+    }
+    out.append(text.slice(at));
+    return out;
+  }
+  function notes(md) {
+    const box = el('div', 'notes');
+    let list = null, item = null, para = null;
+    const flush = () => { list = item = para = null; };
+    for (const raw of String(md).split('\n')) {
+      const line = raw.trimEnd();
+      if (!line.trim()) { flush(); continue; }
+      if (line.startsWith('### ')) { flush(); box.append(el('h4', '', line.slice(4))); continue; }
+      if (line.startsWith('- ')) {
+        if (!list) { list = el('ul'); box.append(list); }
+        item = { text: line.slice(2) };
+        item.li = el('li'); list.append(item.li); item.li.append(inline(item.text));
+        continue;
+      }
+      if (item && raw.startsWith('  ')) { item.text += ' ' + line.trim(); item.li.replaceChildren(inline(item.text)); continue; }
+      if (para && !list) { para.text += ' ' + line.trim(); para.p.replaceChildren(inline(para.text)); continue; }
+      list = item = null;
+      para = { text: line.trim(), p: el('p') };
+      para.p.append(inline(para.text)); box.append(para.p);
+    }
+    return box;
+  }
+  let changelogLoaded = false;
+  function loadChangelog() {
+    if (changelogLoaded) return;
+    changelogLoaded = true;
+    getJson('/changelog.json').then(list => {
+      const box = $('changelog-list');
+      box.replaceChildren();
+      (Array.isArray(list) ? list : []).forEach((v, i) => {
+        if (!v || typeof v.version !== 'string') return;
+        const d = el('details');
+        d.open = i === 0;
+        const s = el('summary', '', v.version);
+        if (typeof v.date === 'string' && v.date) s.append(el('span', 'quiet changelog-date', v.date));
+        d.append(s, notes(v.notes || ''));
+        box.append(d);
+      });
+    }).catch(() => { changelogLoaded = false; $('changelog-list').replaceChildren(el('p', 'quiet', UNAVAILABLE)); });
   }
 
   // ---------- ladder ----------

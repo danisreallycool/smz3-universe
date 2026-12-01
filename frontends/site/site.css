@@ -411,6 +411,11 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .faq ul, .faq ol { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .faq code { font-size: 13px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 
+.changelog-date { margin-left: auto; font-family: var(--body); font-size: 13px; }
+.changelog .notes h4 { margin: 12px 0 6px; font-family: var(--head); font-size: 15px; color: var(--text); }
+.changelog .notes p { margin: 0 0 8px; }
+.changelog .notes > :last-child { margin-bottom: 14px; }
+
 .art-credit { color: var(--dim); }
 
 /* Support (Ko-fi): a pixel heart container that beats on hover */
