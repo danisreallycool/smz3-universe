@@ -267,9 +267,10 @@ function send(res, code, body, type = 'application/json') {
 }
 
 function readJson(req, res, then) {
-  let size = 0; const chunks = [];
-  req.on('data', c => { size += c.length; if (size > MAX_BODY) req.destroy(); else chunks.push(c); });
+  let size = 0, over = Number(req.headers['content-length']) > MAX_BODY; const chunks = [];
+  req.on('data', c => { size += c.length; if (size > MAX_BODY) over = true; else if (!over) chunks.push(c); });
   req.on('end', () => {
+    if (over) return send(res, 413, { error: 'too large' });   // drained (Caddy caps it at 1 MB), so the proxy gets an answer, not a 502
     let b; try { b = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { return send(res, 400, { error: 'bad json' }); }
     then(b);
   });
