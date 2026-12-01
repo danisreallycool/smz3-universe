@@ -1007,6 +1007,92 @@ def sc_older_save(room, a, b, check, out):
     check('older_save', 'B has its own chests again after the older save', room_word(b, 0x57) & 0x30 == 0x30, '%04X' % room_word(b, 0x57))
 
 
+def sc_three_same_room(room, a, b, check, out):
+    """Three in one room: A's chest and A's key door open live in front of B and C, and all three keep one key count."""
+    sims = room.sims
+    c = sims[2]
+    d = 0x10 // 2   # Skull Woods: room 0x58's door 1 (small key) is bit 0x4000
+    for s in sims:
+        s.state('sw58.state')
+        set_keys(s, d, 1)
+    room.sync()
+    a.poke16(0x402, a.peek16(0x402) | 0x200)
+    a.poke16(0x400, a.peek16(0x400) | 0x4000)
+    set_keys(a, d, 0)
+    a.run(40)
+    room.sync(rounds=3, frames=60)
+    for s, n in ((b, 'B'), (c, 'C')):
+        check('three_same_room', "%s's chest is open" % n, s.peek16(0x402) & 0x200, '$0402=%04X' % s.peek16(0x402))
+        check('three_same_room', "%s's key door is open" % n, s.peek16(0x400) & 0x4000 and s.peek16(0x68C) & 0x4000,
+              '$0400=%04X $068C=%04X' % (s.peek16(0x400), s.peek16(0x68C)))
+    k = [keys(s, d) for s in sims]
+    check('three_same_room', 'one key count for the three', k[0] == k[1] == k[2] == 0, 'A %d B %d C %d' % tuple(k))
+
+
+def sc_three_key_spent(room, a, b, check, out):
+    """Three players open the same key door at once with two keys in the room: one key is spent, one is left for all."""
+    sims = room.sims
+    c = sims[2]
+    d = 0x10 // 2
+    for s in sims:
+        s.state('sw58.state')
+    room.sync()
+    a.poke16(0x402, a.peek16(0x402) | 0x01); set_keys(a, d, 1)
+    a.run(40)
+    room.sync(rounds=2)
+    b.poke16(0x402, b.peek16(0x402) | 0x04); set_keys(b, d, 2)
+    b.run(40)
+    room.sync(rounds=3, frames=60)
+    k = [keys(s, d) for s in sims]
+    check('three_key_spent', 'two keys before the door', k == [2, 2, 2], 'A %d B %d C %d' % tuple(k))
+    for s in sims:
+        s.poke16(0x400, s.peek16(0x400) | 0x2000)
+        set_keys(s, d, 1)
+    for s in sims:
+        s.run(40)
+    room.sync(rounds=3, frames=60)
+    k = [keys(s, d) for s in sims]
+    check('three_key_spent', 'one key left for the three, not none', k == [1, 1, 1], 'A %d B %d C %d' % tuple(k))
+
+
+def sc_three_notices(room, a, b, check, out):
+    """A marks the map and dies: B and C get the mark and are told each once."""
+    sims = room.sims
+    c = sims[2]
+    a.state('ow30.state'); b.state('house2.state'); c.state('sw58.state')
+    room.sync()
+    n = {id(s): len(s.notices) for s in (b, c)}
+    a.cmd('ping 321 123')
+    room.sync(rounds=2)
+    a.poke(0x10, 0x12)
+    a.run(4)
+    room.sync(rounds=3)
+    for s, name in ((b, 'B'), (c, 'C')):
+        new = s.notices[n[id(s)]:]
+        check('three_notices', "%s has A's mark" % name, ' 1:321,123' in s.coop().split('pings')[1], s.coop())
+        check('three_notices', '%s is told of the mark' % name, any('marked the map' in t for t in new), '; '.join(new))
+        check('three_notices', '%s is told A died, once' % name, len([t for t in new if 'died' in t]) == 1, '; '.join(new))
+
+
+def sc_three_map_heads(room, a, b, check, out):
+    """A and C outdoors, B opens the game's world map: two heads, at A's and C's places, in seats 0 and 2's colours."""
+    sims = room.sims
+    c = sims[2]
+    a.state('ow30.state'); b.state('ow28.state'); c.state('ow30.state')
+    c.poke16(0x22, c.peek16(0x22) + 32)
+    room.sync(rounds=3)
+    want = {0x38: (a.peek16(0x22), a.peek16(0x20)), 0x36: (c.peek16(0x22), c.peek16(0x20))}
+    b.cmd('press 0x200 6')
+    b.run(150)
+    room.sync(rounds=2)
+    b.run(2)
+    h = b.peek(0x17900, 14)
+    b.shot(out + '/three_map_heads_b.bmp')
+    got = {h[2 + 6 * i + 4]: (h[2 + 6 * i] | h[3 + 6 * i] << 8, h[4 + 6 * i] | h[5 + 6 * i] << 8) for i in range(min(h[0], 2))}
+    check('three_map_heads', "B's map has two heads", h[0] == 2, ' '.join('%02X' % x for x in h))
+    check('three_map_heads', "each at its player's place, in its seat's colour", got == want, '%s want %s' % (got, want))
+
+
 SCENARIOS = [
     ('chest_same_room', sc_chest_same_room, None),
     ('door_same_room', sc_door_same_room, None),
@@ -1050,8 +1136,12 @@ SCENARIOS = [
     ('map_head', sc_map_head, None),
     ('died', sc_died, None),
     ('older_save', sc_older_save, None),
+    ('three_same_room', sc_three_same_room, None),
+    ('three_key_spent', sc_three_key_spent, None),
+    ('three_notices', sc_three_notices, None),
+    ('three_map_heads', sc_three_map_heads, None),
 ]
-SEATS = {'three_seats': 3, 'leave': 3}
+SEATS = {'three_seats': 3, 'leave': 3, 'three_same_room': 3, 'three_key_spent': 3, 'three_notices': 3, 'three_map_heads': 3}
 OPTIONS = {'rupees_own': {'rupees': 'own'}}
 ROMS = {'play_key_chest_both': (275, 0x24)}   # scenario: (location, item) changed in the lab's ROM
 

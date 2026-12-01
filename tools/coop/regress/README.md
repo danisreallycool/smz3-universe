@@ -66,6 +66,10 @@ new player in a seat someone left got the log's events of that seat, took them f
 | leave | a player leaves for good and a new one takes the seat: the new one starts with everything, the leaver's finds too |
 | map_head | one player opens the game's world map: the partner's head is on it where the partner is, in the seat's colour |
 | died | a player dies: the partner is told once |
+| three_same_room | three in one room: a chest and a key door open live for the other two, one key count for all |
+| three_key_spent | three open one key door at once with two keys in the room: one key is spent |
+| three_notices | a map mark and a death reach both partners, each told once |
+| three_map_heads | the game's world map shows both partners' heads, each at its place in its seat's colour |
 | older_save | a player finds two chests, then the game is opened again from a save made before them: they come back from the room |
 
 The game itself was checked frame by frame for the other keys: a key from a chest or from the floor comes in the
