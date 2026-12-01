@@ -23,7 +23,7 @@ cd "$WORK/src"
 awk '/^  macos:/{on=1; next} on && /^  [a-z0-9_-]+:$/{exit} on' .github/workflows/pc.yml \
     | grep -E '^\s+git (clone|-C vendor/[A-Za-z0-9]+ checkout)' | sed 's/^\s*//' | sh
 mkdir -p vendor/Lemuroid/lemuroid-app/src/main/assets/smz3
-[ -f data/sm_rooms.json ] || echo '[]' > data/sm_rooms.json
+[ -f data/sm_rooms.json ] || cp "$ROOT/data/sm_rooms.json" data/   # tags before v0.17.1 have no room table of their own
 python3 tools/prepare_assets.py >/dev/null
 PATH="$(echo "$PATH" | tr ':' '\n' | grep -v cargo | paste -sd:)" tools/maprando/fetch.sh >/dev/null   # its cargo build is the Mac's job
 

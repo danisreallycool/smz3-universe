@@ -40,7 +40,7 @@ for name in ("map_patches.png", "map_patches.json"):
 print(len(json.loads((root / "data/map_patches.json").read_text())), "map patches")
 
 
-# Super Metroid room rectangles (from the user's own ROM via tools/sm_rooms.py) and ALttP dungeon centres,
+# Super Metroid room rectangles (data/sm_rooms.json, written by tools/sm_rooms.py from a ROM) and ALttP dungeon centres,
 # both in pixels of the half-size map, for the discovered-area view and the position marker.
 sm_rooms = json.loads((root / "data/sm_rooms.json").read_text())
 (assets / "sm_rooms.json").write_text(json.dumps(

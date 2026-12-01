@@ -7343,7 +7343,7 @@ new file mode 100644
 index 0000000..45c74d7
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
-@@ -0,0 +1,707 @@
+@@ -0,0 +1,713 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -7741,6 +7741,12 @@ index 0000000..45c74d7
 +    fun centerOnPlayerNow() {
 +        if (gameShown()) { Smz3Native.gameMapStep(0); gameFitted = false; invalidate(); return }
 +        centerOnPlayer()
++        invalidate()
++    }
++
++    /** The [+] and [-] buttons: zoom about the middle of the view, as a pinch there would. */
++    fun zoomBy(f: Float) {
++        (if (gameShown()) gameMatrix else matrix).postScale(f, f, width / 2f, height / 2f)
 +        invalidate()
 +    }
 +
@@ -8545,7 +8551,7 @@ new file mode 100644
 index 0000000..32a9f92
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1509 @@
+@@ -0,0 +1,1523 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -9190,6 +9196,18 @@ index 0000000..32a9f92
 +            setOnClickListener { view.nextGameArea() }
 +        }
 +        mapAreaButton = areaBtn
++        val zoomOut = label(14f, Role.ACCENT).apply {
++            text = "[-]"
++            setPadding(dp(14), dp(10), dp(14), dp(10))
++            setBackgroundColor(Color.argb(170, 0, 0, 0))
++            setOnClickListener { view.zoomBy(1f / 1.4f) }
++        }
++        val zoomIn = label(14f, Role.ACCENT).apply {
++            text = "[+]"
++            setPadding(dp(14), dp(10), dp(14), dp(10))
++            setBackgroundColor(Color.argb(170, 0, 0, 0))
++            setOnClickListener { view.zoomBy(1.4f) }
++        }
 +        val overlay = buildMarkOverlay().also { markOverlay = it }
 +        view.onMapTap = { x, y -> showAddMark(x, y) }
 +        view.onMarkTap = { mark -> showMark(mark) }
@@ -9198,6 +9216,8 @@ index 0000000..32a9f92
 +            val buttons = LinearLayout(context).apply {
 +                orientation = LinearLayout.HORIZONTAL
 +                addView(areaBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, dp(8), 0) })
++                addView(zoomOut, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, dp(8), 0) })
++                addView(zoomIn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, dp(8), 0) })
 +                addView(followBtn)
 +                addView(center, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(8), 0, 0, 0) })
 +            }
