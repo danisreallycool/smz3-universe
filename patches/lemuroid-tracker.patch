@@ -5485,7 +5485,7 @@ new file mode 100644
 index 0000000..66012d4
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3DungeonPanel.kt
-@@ -0,0 +1,287 @@
+@@ -0,0 +1,288 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.graphics.Canvas
@@ -5596,7 +5596,8 @@ index 0000000..66012d4
 +        val count = maps.floorCount(dn)
 +        val lv = live
 +
-+        val colW = if (interactive) 50f * d else if (count > 1) 38f * d else 0f
++        val k = if (interactive) 1f else (minOf(w, h) / (170f * d)).coerceIn(0.45f, 1f)   /* the mini map's sizes fit its box */
++        val colW = if (interactive) 50f * d else if (count > 1) 38f * d * k else 0f
 +        val barH = if (interactive) 40f * d else 0f
 +        if (interactive) {
 +        // floor list, top floor first
@@ -5625,13 +5626,13 @@ index 0000000..66012d4
 +
 +        } else if (count > 1) {
 +            // the mini map: the floors of the dungeon Link is in, top floor first, to look at the other levels
-+            for (i in count - 1 downTo 0) {
-+                val row = count - 1 - i
-+                val r = RectF(4f * d, 30f * d + row * 34f * d, 4f * d + 32f * d, 30f * d + row * 34f * d + 28f * d)
-+                chip(canvas, r, maps.floorLabel(dn, i), on = i == idx) { pick(dn, i) }
-+            }
-+            if (lv != null && idx != lv.idx) {
-+                chip(canvas, RectF(4f * d, 30f * d + count * 34f * d, 4f * d + 32f * d, 30f * d + count * 34f * d + 28f * d), "HERE") { mode = MODE_AUTO; view.invalidate() }
++            val here = lv != null && idx != lv.idx
++            val top0 = 30f * d * k
++            val rowH = minOf(34f * d * k, (h - top0 - 4f * d) / (count + if (here) 1 else 0))
++            for (row in 0..count - (if (here) 0 else 1)) {
++                val r = RectF(4f * d, top0 + row * rowH, 4f * d + 32f * d * k, top0 + (row + 1) * rowH - 6f * d * k)
++                if (row == count) chip(canvas, r, "HERE") { mode = MODE_AUTO; view.invalidate() }
++                else chip(canvas, r, maps.floorLabel(dn, count - 1 - row), on = count - 1 - row == idx) { pick(dn, count - 1 - row) }
 +            }
 +        }
 +
@@ -5641,7 +5642,7 @@ index 0000000..66012d4
 +        val cols = b[2] - b[0] + 1
 +        val rows = b[3] - b[1] + 1
 +        val areaL = colW + 6f * d
-+        val areaT = if (interactive) 44f * d else 30f * d
++        val areaT = if (interactive) 44f * d else 30f * d * k
 +        val areaR = w - 6f * d
 +        val areaB = if (interactive) h - barH - 12f * d else h - 6f * d
 +        var scale = minOf((areaR - areaL) / (cols * Smz3DungeonMaps.ROOM), (areaB - areaT) / (rows * Smz3DungeonMaps.ROOM))
@@ -5659,9 +5660,9 @@ index 0000000..66012d4
 +        dst.set(left, top, left + picW, top + picH)
 +        canvas.drawBitmap(bmp, src, dst, bitmapPaint)
 +
-+        title.textSize = 16f * d
++        title.textSize = 16f * d * k
 +        if (interactive) canvas.drawText(maps.floorLabel(dn, idx) + "  (" + (idx + 1) + "/" + count + ")", left, areaT - 6f * d, title)
-+        else canvas.drawText(maps.name(dn) + "  " + maps.floorLabel(dn, idx), 8f * d, 22f * d, title)
++        else canvas.drawText(maps.name(dn) + "  " + maps.floorLabel(dn, idx), 6f * d * k, 22f * d * k, title)
 +
 +        // unopened checks: at their chest when the game's room data places it, else together at the room's centre
 +        val grid = maps.grid(dn, idx)
