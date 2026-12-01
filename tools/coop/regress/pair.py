@@ -8,6 +8,7 @@ something the game would do, syncs, and checks the other player's game.
 DIR holds the ROM (base.sfc) and the .state files; they come from the user's own game and stay out of the repository.
 """
 import argparse
+from collections import deque
 import json
 import os
 import subprocess
@@ -592,6 +593,244 @@ def sc_cave_picture(room, a, b, check, out):
     check('cave_picture', 'nothing is drawn outdoors', got and got[0].split()[1] == '-1', got[0] if got else '')
 
 
+# ---- playing with the pad: Link walks a path over the room's collision map and presses buttons ----
+
+PAD_U, PAD_D, PAD_L, PAD_R, PAD_A = 0x10, 0x20, 0x40, 0x80, 0x100   # pc_emu.h
+ATTRS = 0x12000        # $7F2000: the room's tile attributes, 64 x 64
+
+
+def link_at(sim):
+    b = sim.peek(0x20, 4)
+    return (b[2] | b[3] << 8) & 0x1FF, (b[0] | b[1] << 8) & 0x1FF
+
+
+def put_link(sim, x, y):
+    """Link to (x, y) in the room, as if he had dropped there (a spot the room's doors do not reach)."""
+    sim.poke16(0x22, sim.peek16(0x22) & ~0x1FF | x)
+    sim.poke16(0x20, sim.peek16(0x20) & ~0x1FF | y)
+    sim.run(10)
+
+
+def walkable(a):
+    return a == 0 or 0x80 <= a <= 0x8F   # floor, and the passages between a room's quarters
+
+
+def path(sim, goal):
+    """Tiles from Link's to goal (his top left, 8 px a tile) where his feet, two tiles wide, find floor; None if none."""
+    at = sim.peek(ATTRS, 0x1000)
+    free = lambda x, y: 0 <= x < 63 and 0 <= y < 62 and all(walkable(at[(y + j) * 64 + x + i]) for i in (0, 1) for j in (1, 2))
+    x, y = link_at(sim)
+    start = (x // 8, y // 8)
+    prev, q = {start: None}, deque([start])
+    while q and goal not in prev:
+        c = q.popleft()
+        for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (c[0] + d[0], c[1] + d[1])
+            if n not in prev and free(*n):
+                prev[n] = c
+                q.append(n)
+    if goal not in prev:
+        return None
+    p, c = [], goal
+    while c:
+        p.append(c)
+        c = prev[c]
+    return p[::-1]
+
+
+def playing(sim):
+    return sim.peek(0x10, 2) in ([7, 0], [9, 0])
+
+
+def settle(sim, limit=400):
+    sim.cmd('pad 0')
+    for _ in range(limit):
+        if playing(sim):
+            return True
+        sim.run(1)
+    return False
+
+
+def walk(sim, goal, tries=6):
+    """Walks Link to tile goal with the pad. A scroll between a room's quarters moves him on its own: it is waited out
+    and the path made again from where he is. Returns '' or what went wrong."""
+    for _ in range(tries):
+        settle(sim)
+        p = path(sim, goal)
+        if not p:
+            return 'no path from %s to %s' % (link_at(sim), goal)
+        done = True
+        for tx, ty in p[1:]:
+            for _ in range(40):
+                if not playing(sim):
+                    done = False
+                    break
+                x, y = link_at(sim)
+                dx, dy = tx * 8 - x, ty * 8 - y
+                if abs(dx) < 2 and abs(dy) < 2:
+                    break
+                sim.cmd('pad %d' % ((PAD_R if dx > 1 else PAD_L if dx < -1 else 0) | (PAD_D if dy > 1 else PAD_U if dy < -1 else 0)))
+                sim.run(1)
+            else:
+                done = False
+            if not done:
+                break
+        sim.cmd('pad 0')
+        if done:
+            return ''
+    return 'stuck at %s on the way to %s' % (link_at(sim), goal)
+
+
+def open_chest(sim):
+    """Link facing the chest above him: A, then A through the item's text until he can move again."""
+    sim.cmd('press %d 12' % PAD_U)
+    sim.cmd('press %d 4' % PAD_A)
+    for _ in range(12):
+        sim.run(20)
+        if playing(sim) and sim.peek(0x2E4)[0] == 0:
+            sim.run(20)
+            if playing(sim):
+                break
+        sim.cmd('press %d 4' % PAD_A)
+    settle(sim)
+
+
+def push_until(sim, pad, cond, frames=120):
+    """Holds pad until cond(sim) or frames pass; True if cond came."""
+    sim.cmd('pad %d' % pad)
+    for _ in range(frames // 2):
+        sim.run(2)
+        if cond(sim):
+            sim.cmd('pad 0')
+            return True
+    sim.cmd('pad 0')
+    return False
+
+
+def gives_waiting(sim):
+    return int(sim.coop().split(' ngive ')[1].split()[0])
+
+
+HOUSE_CHEST = (56, 55)   # Link's house (room 0x104): below its chest (index 0, $0402 bit 0x0100, loc 235)
+SW_DOOR_STAND = (47, 55)   # Skull Woods 0x58: above door 2, a small key door in the bottom wall ($0400 bit 0x2000)
+
+
+def sc_play_chest(room, a, b, check, out):
+    """A walks to the chest in Link's house and opens it with A; B stands in the house."""
+    a.state('house2.state'); b.state('house2.state')
+    room.sync()
+    n = len(b.notices)
+    err = walk(a, HOUSE_CHEST)
+    check('play_chest', 'A walks to the chest', not err, err)
+    open_chest(a)
+    check('play_chest', "A's game opens it", a.peek16(0x402) & 0x100, '$0402=%04X' % a.peek16(0x402))
+    room.sync(rounds=3, frames=60)
+    b.run(60)
+    b.shot(out + '/play_chest_b.bmp')
+    check('play_chest', 'it opens in front of B', b.peek16(0x402) & 0x100, '$0402=%04X' % b.peek16(0x402))
+    check('play_chest', 'B is told what A found', any('found' in t for t in b.notices[n:]), '; '.join(b.notices[n:]))
+    check('play_chest', 'nothing waits', gives_waiting(b) == 0 and not b.peek(0x17741)[0])
+
+
+def sc_play_chest_both(room, a, b, check, out):
+    """Both walk to the house chest and open it before a poll: each gets the item from it, nobody a second time."""
+    a.state('house2.state'); b.state('house2.state')
+    room.sync()
+    for s in (a, b):
+        err = walk(s, HOUSE_CHEST)
+        check('play_chest_both', '%s walks to the chest' % s.name, not err, err)
+        open_chest(s)
+    n = [len([t for t in s.notices if 'found' in t]) for s in (a, b)]
+    room.sync(rounds=4, frames=60)
+    m = [len([t for t in s.notices if 'found' in t]) for s in (a, b)]
+    check('play_chest_both', 'both opened it', all(s.peek16(0x402) & 0x100 for s in (a, b)))
+    check('play_chest_both', "nobody is given the other's find", m == n, '%s then %s' % (n, m))
+    check('play_chest_both', 'nothing waits', [gives_waiting(s) for s in (a, b)] == [0, 0])
+
+
+def room_keys(room, a, b, d, k):
+    """The room's count for dungeon d made k: A finds them after the first poll, so they reach the server as found."""
+    room.sync()
+    set_keys(a, d, k)
+    a.run(40)
+    room.sync(rounds=3, frames=40)
+
+
+def open_sw_door(sim):
+    err = walk(sim, SW_DOOR_STAND)
+    if err:
+        return err
+    if not push_until(sim, PAD_D, lambda s: s.peek16(0x400) & 0x2000):
+        return 'the door did not open: $0400=%04X keys %d' % (sim.peek16(0x400), sim.peek(SAVE + 0x36F)[0])
+    settle(sim)
+    return ''
+
+
+def sc_play_key_door(room, a, b, check, out):
+    """A walks into Skull Woods' key door with the room's one key; B stands in the room."""
+    a.state('s58.state'); b.state('s58.state')
+    d = 0x10 // 2
+    room_keys(room, a, b, d, 1)
+    check('play_key_door', 'B has the key A found', b.peek(SAVE + 0x36F)[0] == 1, str(b.peek(SAVE + 0x36F)[0]))
+    err = open_sw_door(a)
+    check('play_key_door', "A's game opens the door and spends the key", not err and a.peek(SAVE + 0x36F)[0] == 0, err)
+    room.sync(rounds=3, frames=60)
+    b.run(60)
+    b.shot(out + '/play_key_door_b.bmp')
+    check('play_key_door', 'it opens in front of B', b.peek16(0x400) & 0x2000 and b.peek16(0x68C) & 0x2000,
+          '$0400=%04X $068C=%04X' % (b.peek16(0x400), b.peek16(0x68C)))
+    check('play_key_door', 'B has no key left either', b.peek(SAVE + 0x36F)[0] == 0, str(b.peek(SAVE + 0x36F)[0]))
+
+
+def sc_play_partner_door(room, a, b, check, out):
+    """A opens the key door; B, with no key, walks through it into the room below."""
+    a.state('s58.state'); b.state('s58.state')
+    d = 0x10 // 2
+    room_keys(room, a, b, d, 1)
+    err = open_sw_door(a)
+    check('play_partner_door', 'A opens the door', not err, err)
+    room.sync(rounds=3, frames=60)
+    b.run(60)
+    err = walk(b, SW_DOOR_STAND)
+    went = not err and push_until(b, PAD_D, lambda s: s.peek16(0xA0) == 0x68, frames=240)
+    settle(b)
+    b.shot(out + '/play_partner_door_b.bmp')
+    check('play_partner_door', 'B goes through into room 0x68', went, err or 'room %X' % b.peek16(0xA0))
+    check('play_partner_door', 'no key spent', b.peek(SAVE + 0x36F)[0] == 0 and keys(b, d) == keys(a, d),
+          'B %d A %d' % (keys(b, d), keys(a, d)))
+
+
+def sc_play_key_door_both(room, a, b, check, out):
+    """Both open the same key door with the room's one key before a poll: the key is spent once."""
+    a.state('s58.state'); b.state('s58.state')
+    d = 0x10 // 2
+    room_keys(room, a, b, d, 2)
+    for s in (a, b):
+        err = open_sw_door(s)
+        check('play_key_door_both', '%s opens the door' % s.name, not err, err)
+    room.sync(rounds=4, frames=60)
+    check('play_key_door_both', 'one key left for both', [s.peek(SAVE + 0x36F)[0] for s in (a, b)] == [1, 1],
+          'A %d B %d' % (a.peek(SAVE + 0x36F)[0], b.peek(SAVE + 0x36F)[0]))
+
+
+def sc_play_floor_key(room, a, b, check, out):
+    """A walks onto the small key lying in Tower of Hera's Basement Cage (room 0x87; reached from the floor above, so A
+    is put inside); B stands in the room."""
+    a.state('r87b.state'); b.state('r87b.state')
+    room.sync()
+    put_link(a, 104, 400)
+    err = walk(a, (16, 51))
+    a.run(30)
+    check('play_floor_key', "A's game picks it up", not err and a.peek16(0x402) & 0x4000 and a.peek(SAVE + 0x36F)[0] == 1,
+          err or '$0402=%04X keys %d' % (a.peek16(0x402), a.peek(SAVE + 0x36F)[0]))
+    room.sync(rounds=4, frames=80)
+    b.run(60)
+    b.shot(out + '/play_floor_key_b.bmp')
+    check('play_floor_key', "it is gone from B's room", floor_sprites(b, 0xEB) == 0, str(floor_sprites(b, 0xEB)))
+    check('play_floor_key', 'B has the key too', b.peek(SAVE + 0x36F)[0] == 1, str(b.peek(SAVE + 0x36F)[0]))
+    check('play_floor_key', 'nothing waits', gives_waiting(b) == 0 and not b.peek(0x17741)[0])
+
+
 SCENARIOS = [
     ('chest_same_room', sc_chest_same_room, None),
     ('door_same_room', sc_door_same_room, None),
@@ -621,6 +860,12 @@ SCENARIOS = [
     ('area_notice', sc_area_notice, None),
     ('bombed_entrance', sc_bombed_entrance, None),
     ('floor_item', sc_floor_item, None),
+    ('play_chest', sc_play_chest, None),
+    ('play_chest_both', sc_play_chest_both, None),
+    ('play_key_door', sc_play_key_door, None),
+    ('play_partner_door', sc_play_partner_door, None),
+    ('play_key_door_both', sc_play_key_door_both, None),
+    ('play_floor_key', sc_play_floor_key, None),
 ]
 SEATS = {'three_seats': 3}
 OPTIONS = {'rupees_own': {'rupees': 'own'}}

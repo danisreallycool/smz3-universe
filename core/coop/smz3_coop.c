@@ -161,7 +161,7 @@ static void key_bits(SmzCoop *c, const uint8_t *w)
     int room = get16(w, 0xA0), b402 = get16(w, 0x402), b400 = get16(w, 0x400);
     if (room != c->key_room_at) {
         if (!c->key_got_bits && !c->key_spent_bits) c->key_room_at = room;
-    } else if (w[0x11] == 0) {   /* normal play: during a room change the bits are the new room's being loaded */
+    } else if (w[0x11] == 0 || w[0x11] == 4) {   /* play or a door unlocking; in a room change they are the next room's */
         c->key_got_bits |= b402 & ~c->key_prev402;
         c->key_spent_bits |= b400 & ~c->key_prev400;
     }
@@ -192,7 +192,8 @@ static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
         c->base[o] |= (uint8_t)v;
         if (fresh & ~c->room[o]) push(c, SMZ_COOP_FLAG, o, fresh & ~c->room[o], NULL);
     }
-    for (int i = 1; i < SMZ_COOP_KEYS; i++) {   /* 0, the sewers, is counted with Hyrule Castle (1) */
+    /* a door unlocking ($11 = 4) takes the key frames before it sets its bit: the key waits for the bit, its cause */
+    for (int i = 1; i < SMZ_COOP_KEYS && !(w[0x10] == 0x07 && w[0x11] == 4); i++) {   /* 0, the sewers, goes with 1 */
         int k = keys_of(w, i);
         if (!c->have_keys) { c->key_base[i] = k; continue; }
         char cause[24];
@@ -206,8 +207,10 @@ static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
             push(c, SMZ_COOP_KEY, i, -1, bits ? cause : NULL);
         }
     }
-    c->have_keys = 1;
-    c->key_got_bits = c->key_spent_bits = 0;
+    if (!(w[0x10] == 0x07 && w[0x11] == 4)) {
+        c->have_keys = 1;
+        c->key_got_bits = c->key_spent_bits = 0;
+    }
     int rup = w[SAVE + 0x360] | w[SAVE + 0x361] << 8;
     if (c->have_rup && c->rupees_shared && rup != c->rup_base) push(c, SMZ_COOP_RUP, rup - c->rup_base, 0, NULL);
     c->rup_base = rup;

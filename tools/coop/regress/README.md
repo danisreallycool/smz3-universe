@@ -24,7 +24,15 @@ They come from a real game and never go into the repository. Screenshots and map
 `build/coop-regress/out`.
 
 Point it at a staging server, not production. The server makes at most 30 rooms an hour for one address, and refused
-tries count too. A full run uses about 28 rooms, so restart the staging server between full runs.
+tries count too. A full run uses about 34 rooms: run it in two halves (name the scenarios) with a restart in between.
+
+## Two kinds of case
+
+Most cases set the bits the game would set (a chest's bit in `$0402`, a door's in `$0400`) and check what the co-op code
+makes of them. The `play_*` cases play instead: Link walks a path over the room's collision map (`$7F2000`) with the
+pad and presses A, so the ROM opens the chest, spends the key or picks the item up itself, and the checks see what it
+really did. They found what the others could not: the game takes a key frames before it marks the door, and the key
+then went out with no cause, so two players opening one door spent two keys.
 
 ## What is covered
 
@@ -46,6 +54,10 @@ tries count too. A full run uses about 28 rooms, so restart the staging server b
 | rupees_shared, rupees_own | the room's rupee option |
 | ping, where, where_cave | map marks, and each player's place in a dungeon, a house or a cave |
 | cave_picture | a cave room is drawn for the map from memory; nothing is drawn outdoors |
+| play_chest, play_chest_both | Link walks to the chest in his house and opens it: it opens for the partner, who is told; both opening it is no double give |
+| play_key_door, play_key_door_both | Link walks into a key door with the room's key: it opens for the partner and the key is spent once, also when both open it |
+| play_partner_door | the partner, with no key, walks through the door the other opened |
+| play_floor_key | Link picks up a key lying on the floor: it goes away for the partner, who has the key too |
 
 Not covered yet: curtains (the lab has no state where Link stands free in a room with one; its only one is Agahnim's
 cutscene, where co-op waits on purpose). Super Metroid has no co-op to test: co-op is offered in A Link to the Past
