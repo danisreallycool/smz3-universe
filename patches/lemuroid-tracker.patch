@@ -16828,7 +16828,7 @@ new file mode 100644
 index 0000000..7e89e37
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,129 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -16938,9 +16938,13 @@ index 0000000..7e89e37
 +        fit(layer)
 +    }
 +
-+    /** The game's box in the window, as the game screen lays it out (null: the whole window). */
++    /** The game's box in the window, as the game screen lays it out (null: the whole window); the picture is the 4:3 middle of it. */
 +    fun bounds(r: androidx.compose.ui.geometry.Rect?) {
-+        val b = r?.let { android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
++        val b = r?.let {
++            val w = minOf(it.width, it.height * 4f / 3f); val h = minOf(it.height, it.width * 3f / 4f)
++            val x = it.left + (it.width - w) / 2; val y = it.top + (it.height - h) / 2
++            android.graphics.Rect(x.toInt(), y.toInt(), (x + w).toInt(), (y + h).toInt())
++        }
 +        if (b == box) return
 +        box = b
 +        layers.values.forEach { fit(it) }
