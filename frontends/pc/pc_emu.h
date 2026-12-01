@@ -25,6 +25,8 @@ const int16_t *emu_take_audio(size_t *frames);
 
 /* Work RAM (128 KB) and the cartridge save RAM; either may be NULL when not available. */
 const uint8_t *emu_wram(size_t *len);
+/* The video RAM (64 KB): the cave pictures (core/ui/smz3_cave.h) read the room's tiles from it. */
+const uint8_t *emu_vram(size_t *len);
 uint8_t *emu_sram(size_t *len);
 
 size_t emu_state_size(void);

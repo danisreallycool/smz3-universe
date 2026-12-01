@@ -13,6 +13,7 @@
 #include "smz3_smmap.h"
 #include "smz3_z3.h"
 #include "smz3_state.h"
+#include "smz3_cave.h"
 
 #define MAP_W 1623.0f
 #define MAP_H 958.0f
@@ -259,9 +260,87 @@ void map_legend(SDL_Renderer *r, float x, float y, float h, int dungeon, int log
     }
 }
 
+static SmzCave cave;
+static int cave_ready;
+
+void map_cave_tick(void)
+{
+    static unsigned frames;
+    if (frames++ % 8) return;
+    if (!cave_ready) { smz_cave_init(&cave); cave_ready = 1; }
+    size_t wl, sl, vl;
+    const uint8_t *w = emu_wram(&wl), *v = emu_vram(&vl);
+    const uint8_t *s = emu_sram(&sl);
+    if (w && v && smz3_current_game(s, sl) == SMZ3_GAME_ZELDA) smz_cave_capture(&cave, w, wl, v, vl);
+}
+
+/* Link's cave room while he is in one, the room changes included (smz_cave_here only counts normal play); else -1. */
+static int cave_room(const uint8_t *w, size_t len, int *lx, int *ly)
+{
+    size_t sl;
+    const uint8_t *s = emu_sram(&sl);
+    if (!cave_ready || len < 0x10000 || smz3_current_game(s, sl) != SMZ3_GAME_ZELDA || w[0x10] != 0x07 || !w[0x1B] || w[0x40C] != 0xFF) return -1;
+    *lx = (w[0x22] | w[0x23] << 8) & 0x1FF;
+    *ly = (w[0x20] | w[0x21] << 8) & 0x1FF;
+    return (w[0xA0] | w[0xA1] << 8) & 0x1FF;
+}
+
+/* The cave Link is in, fitted to the area, with him and the co-op partners in it; 0 when he is in none kept. */
+static int cave_draw(SDL_Renderer *r, SDL_Rect area, const uint8_t *wram, size_t wram_len, Uint32 ticks)
+{
+    static SDL_Texture *texs[2][SMZ_CAVE_SLOTS];
+    static uint32_t keys[2][SMZ_CAVE_SLOTS];
+    static uint32_t argb[SMZ_CAVE_PX * SMZ_CAVE_PX];
+    int lx, ly, room = cave_room(wram, wram_len, &lx, &ly), slot[SMZ_CAVE_SLOTS], x0, y0, x1, y1;
+    int n = room < 0 ? 0 : smz_cave_group(&cave, room, slot, &x0, &y0, &x1, &y1);
+    if (!n) return 0;
+    SDL_Texture **tex = texs[gfx_slot()];
+    uint32_t *key = keys[gfx_slot()];
+    float pad = 8, s = fminf((area.w - 2 * pad) / (x1 - x0), (area.h - 2 * pad) / (y1 - y0));
+    float ox = area.x + area.w / 2.0f - (x0 + x1) / 2.0f * s, oy = area.y + area.h / 2.0f - (y0 + y1) / 2.0f * s;
+    SDL_RenderSetClipRect(r, &area);
+    gfx_rect((float)area.x, (float)area.y, (float)area.w, (float)area.h, (SDL_Color){0x0B, 0x0E, 0x12, 255});
+    for (int k = 0; k < n; k++) {
+        const SmzCaveRoom *cr = &cave.r[slot[k]];
+        uint32_t want = cr->sum ^ (uint32_t)cr->quads * 2654435761u ^ (uint32_t)cr->room << 20;
+        if (!tex[slot[k]] || key[slot[k]] != want) {
+            if (!tex[slot[k]]) {
+                tex[slot[k]] = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, SMZ_CAVE_PX, SMZ_CAVE_PX);
+                SDL_SetTextureBlendMode(tex[slot[k]], SDL_BLENDMODE_BLEND);
+                SDL_SetTextureScaleMode(tex[slot[k]], SDL_ScaleModeLinear);
+            }
+            smz_cave_argb(cr, argb);
+            SDL_UpdateTexture(tex[slot[k]], NULL, argb, SMZ_CAVE_PX * 4);
+            key[slot[k]] = want;
+        }
+        SDL_FRect dst = {ox + (cr->room & 15) * SMZ_CAVE_PX * s, oy + (cr->room >> 4) * SMZ_CAVE_PX * s, SMZ_CAVE_PX * s, SMZ_CAVE_PX * s};
+        SDL_RenderCopyF(r, tex[slot[k]], NULL, &dst);
+    }
+    SDL_Color black = {0, 0, 0, 255}, white = {255, 255, 255, 255};
+    int pseat[3], pwhere[3][5];
+    char pletter[3];
+    for (int k = 0, np = smz3_z3_alone() ? coop_partners(pseat, pletter, pwhere) : 0; k < np; k++) {
+        static const SDL_Color SEAT[4] = {{0x4F, 0x9D, 0xE0, 255}, {0x5C, 0xC2, 0x6B, 255}, {0xB0, 0x7C, 0xE8, 255}, {0xE8, 0x6A, 0x5A, 255}};
+        int px, py, pr_room = smz_cave_where(pwhere[k], &px, &py), in = 0;
+        for (int j = 0; j < n; j++) in |= cave.r[slot[j]].room == pr_room;
+        if (pr_room < 0 || !in) continue;
+        float cx = ox + ((pr_room & 15) * SMZ_CAVE_PX + px) * s, cy = oy + ((pr_room >> 4) * SMZ_CAVE_PX + py) * s, pr = fminf(12, fmaxf(6, 16 * s));
+        char t[2] = {pletter[k], 0};
+        map_circle(r, cx, cy, pr * 1.25f, black, 0);
+        map_circle(r, cx, cy, pr, SEAT[pseat[k] & 3], 0);
+        gfx_text(cx, cy - pr * 0.8f, pr * 1.6f, white, 1, t);
+    }
+    float px = ox + ((room & 15) * SMZ_CAVE_PX + lx) * s, py = oy + ((room >> 4) * SMZ_CAVE_PX + ly) * s, pr = fminf(14, fmaxf(7, 18 * s));
+    if ((ticks / 350) % 2 == 0) { map_circle(r, px, py, pr * 1.5f, black, 0); map_circle(r, px, py, pr * 1.15f, white, 0); map_circle(r, px, py, pr, (SDL_Color){0xE9, 0xA2, 0x3B, 255}, 0); }
+    else map_circle(r, px, py, pr * 0.45f, white, 0);
+    SDL_RenderSetClipRect(r, NULL);
+    return 1;
+}
+
 void map_draw(SDL_Renderer *r, MapView *v, SDL_Rect area, const SmzTracker *t, const SmzDiscovery *d, int discovered_only,
               const uint8_t *in_logic, const uint8_t *wram, size_t wram_len, Uint32 ticks)
 {
+    if (v->follow && wram && cave_draw(r, area, wram, wram_len, ticks)) return;
     if (!ready) load(r);
     patches_apply();
     if (v->follow && d->has_position) { v->cx = d->x; v->cy = d->y; }

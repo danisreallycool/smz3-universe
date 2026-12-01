@@ -113,6 +113,12 @@ const uint8_t *emu_wram(size_t *len)
     return g_open ? retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM) : NULL;
 }
 
+const uint8_t *emu_vram(size_t *len)
+{
+    *len = g_open ? retro_get_memory_size(RETRO_MEMORY_VIDEO_RAM) : 0;
+    return g_open ? retro_get_memory_data(RETRO_MEMORY_VIDEO_RAM) : NULL;
+}
+
 uint8_t *emu_sram(size_t *len)
 {
     *len = g_open ? retro_get_memory_size(RETRO_MEMORY_SAVE_RAM) : 0;

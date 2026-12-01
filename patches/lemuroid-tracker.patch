@@ -4539,7 +4539,7 @@ new file mode 100644
 index 0000000..1a5680e
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Bosses.kt
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,71 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** A boss or dungeon reward shown on the map; [icon] is a file in assets/smz3/rewards. */
@@ -4547,6 +4547,12 @@ index 0000000..1a5680e
 +
 +/** A co-op partner on the map: [seat] picks the colour, [letter] is the first of the player's name. */
 +class PartnerMark(val x: Float, val y: Float, val seat: Int, val letter: Char)
++
++/**
++ * The ALttP cave Link is in (core/ui/smz3_cave.h), as Smz3Native.caveGroup gives it: [box] is x0, y0, x1, y1 in pixels of
++ * the 16-column room grid, [rooms] slot, room and picture key for each room shown, [link] and [partners] on that grid.
++ */
++class CaveShot(val box: IntArray, val rooms: IntArray, val link: MapPosition, val partners: List<PartnerMark>)
 +
 +/** Which bosses are beaten, read from the game RAM, and where to draw them on the half-size map. */
 +object Smz3Bosses {
@@ -7245,7 +7251,7 @@ new file mode 100644
 index 0000000..45c74d7
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,672 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -7534,6 +7540,62 @@ index 0000000..45c74d7
 +        invalidate()
 +    }
 +
++    private var cave: CaveShot? = null
++    private val caveBitmaps = HashMap<Int, Pair<Int, Bitmap>>()   // slot to picture key and picture
++    private val caveDst = RectF()
++    private val cavePaint = Paint(Paint.FILTER_BITMAP_FLAG)
++
++    fun setCave(shot: CaveShot?) {
++        if (shot == null && cave == null) return
++        cave = shot
++        invalidate()
++    }
++
++    /** The cave Link is in (core/ui/smz3_cave.h), fitted to the view, with him and the partners in it; false when none. */
++    private fun drawCave(canvas: Canvas): Boolean {
++        val c = cave ?: return false
++        val pad = 8f * resources.displayMetrics.density
++        val bw = (c.box[2] - c.box[0]).toFloat()
++        val bh = (c.box[3] - c.box[1]).toFloat()
++        if (bw <= 0 || bh <= 0) return false
++        val s = minOf((width - 2 * pad) / bw, (height - 2 * pad) / bh)
++        val ox = width / 2f - (c.box[0] + c.box[2]) / 2f * s
++        val oy = height / 2f - (c.box[1] + c.box[3]) / 2f * s
++        for (k in 0 until c.rooms.size / 3) {
++            val slot = c.rooms[k * 3]
++            val room = c.rooms[k * 3 + 1]
++            val key = c.rooms[k * 3 + 2]
++            val bmp = caveBitmaps[slot]?.takeIf { it.first == key }?.second ?: run {
++                val px = Smz3Native.caveArgb(slot) ?: return@run null
++                val b = caveBitmaps[slot]?.second ?: Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
++                b.setPixels(px, 0, 512, 0, 0, 512, 512)
++                caveBitmaps[slot] = key to b
++                b
++            } ?: continue
++            caveDst.set(ox + (room and 15) * 512 * s, oy + (room shr 4) * 512 * s, ox + ((room and 15) + 1) * 512 * s, oy + ((room shr 4) + 1) * 512 * s)
++            canvas.drawBitmap(bmp, null, caveDst, cavePaint)
++        }
++        for (p in c.partners) {
++            val pr = (16f * s * 2).coerceIn(6f, 12f)
++            partnerFill.color = SEAT_COLOURS[p.seat and 3]
++            partnerText.textSize = pr * 1.4f
++            canvas.drawCircle(ox + p.x * s, oy + p.y * s, pr * 1.25f, partnerRim)
++            canvas.drawCircle(ox + p.x * s, oy + p.y * s, pr, partnerFill)
++            canvas.drawText(p.letter.toString(), ox + p.x * s, oy + p.y * s + pr * 0.5f, partnerText)
++        }
++        val lx = ox + c.link.x * s
++        val ly = oy + c.link.y * s
++        val pr = (18f * s * 2).coerceIn(7f, 14f)
++        if ((android.os.SystemClock.uptimeMillis() / 350) % 2 == 0L) {
++            canvas.drawCircle(lx, ly, pr * 1.5f, ring)
++            canvas.drawCircle(lx, ly, pr, me)
++            canvas.drawCircle(lx, ly, pr, ring)
++        } else {
++            canvas.drawCircle(lx, ly, pr * 0.45f, me)
++        }
++        return true
++    }
++
 +    private fun icon(name: String): Bitmap? = icons.getOrPut(name) {
 +        runCatching { context.assets.open("smz3/rewards/$name").use { BitmapFactory.decodeStream(it) } }.getOrNull()
 +    }
@@ -7713,6 +7775,7 @@ index 0000000..45c74d7
 +            return
 +        }
 +        if (panel.showsDungeon()) { panel.drawDungeon(canvas, width, height); if (follow) drawZoom(canvas); postInvalidateDelayed(175); return }
++        if ((follow || following) && drawCave(canvas)) { postInvalidateDelayed(175); return }
 +        val bmp = bitmap ?: return
 +        if (follow) centerOnPlayer() else if (following) keepCentered()
 +        canvas.save()
@@ -7937,7 +8000,7 @@ new file mode 100644
 index 0000000..449acda
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,327 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8171,6 +8234,10 @@ index 0000000..449acda
 +    @JvmStatic external fun coopNotice(): String?
 +    /** The co-op partners in the game (ALttP alone): seat, name's letter, then smz_coop_where's five, for each. */
 +    @JvmStatic external fun coopPartners(): IntArray
++    /** ALttP caves on the map (core/ui/smz3_cave.h): the room Link is in, drawn from the work and video RAM, then his cave. */
++    @JvmStatic external fun caveCapture(wram: ByteArray, vram: ByteArray)
++    @JvmStatic external fun caveGroup(wram: ByteArray): IntArray
++    @JvmStatic external fun caveArgb(slot: Int): IntArray?
 +    /** A goal that defeats one boss ("Defeat Arrghus"): {name, goal icon ("" when none), place}; null for the other goals. */
 +    @JvmStatic external fun goalBoss(text: String): Array<String>?
 +    /** The daily chat's quick lines, emotes among them. */
@@ -8344,7 +8411,7 @@ new file mode 100644
 index 0000000..32a9f92
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1501 @@
+@@ -0,0 +1,1503 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -9812,6 +9879,8 @@ index 0000000..32a9f92
 +        miniMap?.setBosses(s.bosses)
 +        map?.setPartners(s.partners)
 +        miniMap?.setPartners(s.partners)
++        map?.setCave(s.cave)
++        miniMap?.setCave(s.cave)
 +        loadMarks()
 +
 +        regions.forEachIndexed { i, region ->
@@ -10641,7 +10710,7 @@ new file mode 100644
 index 0000000..c0c857c
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,538 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -10696,6 +10765,7 @@ index 0000000..c0c857c
 +    val discoveredOnly: Boolean = false,
 +    val bosses: List<BossMark> = emptyList(),
 +    val partners: List<PartnerMark> = emptyList(),
++    val cave: CaveShot? = null,
 +    val help: HelpInfo = HelpInfo(),
 +    val areaBox: android.graphics.RectF? = null,
 +)
@@ -10703,6 +10773,32 @@ index 0000000..c0c857c
 +/** Reads SMZ3 memory from the running core and shows the run on the secondary display (the AYN Thor's bottom screen). */
 +object Smz3Tracker {
 +    private const val WRAM_SIZE = 0x20000
++
++    /** Draws Link's cave room when he stands in one (indoors, no dungeon): only then is the video RAM read. */
++    private fun caveCapture(view: GLRetroView, w: ByteArray) {
++        if (w.size < 0x10000 || w[0x10].toInt() != 7 || w[0x1B].toInt() == 0 || (w[0x40C].toInt() and 0xFF) != 0xFF) return
++        val v = view.readMemory(GLRetroView.MEMORY_VIDEO_RAM, 0, 0x10000)
++        if (v.size >= 0x10000) Smz3Native.caveCapture(w, v)
++    }
++
++    /** The cave for the map, with the co-op partners standing in its rooms (smz_cave_where), or null. */
++    private fun caveShot(view: GLRetroView, wram: ByteArray): CaveShot? {
++        caveCapture(view, wram)
++        val g = Smz3Native.caveGroup(wram)
++        if (g.size < 7) return null
++        val rooms = g.copyOfRange(7, g.size)
++        val shown = (0 until rooms.size / 3).map { rooms[it * 3 + 1] }.toSet()
++        fun spot(room: Int, x: Int, y: Int) = MapPosition(((room and 15) * 512 + x).toFloat(), ((room shr 4) * 512 + y).toFloat())
++        val p = Smz3Native.coopPartners()
++        val partners = (0 until p.size / 7).mapNotNull { k ->
++            val at = k * 7 + 2
++            val w = p[at + 1]
++            val room = p[at + 2] and 0x1FF
++            if (p[at] != 1 || (w and 2) == 0 || (w shr 2) != 0 || room !in shown) null
++            else spot(room, p[at + 3] and 0x1FF, p[at + 4] and 0x1FF).let { PartnerMark(it.x, it.y, p[k * 7], Char(p[k * 7 + 1])) }
++        }
++        return CaveShot(g.copyOfRange(3, 7), rooms, spot(g[0], g[1], g[2]), partners)
++    }
 +    private const val SRAM_SIZE = 0x100000
 +    private const val MAX_RECENT = 8
 +    private const val MAX_RECENT_ITEMS = 8
@@ -10843,6 +10939,7 @@ index 0000000..c0c857c
 +                    val w = view.readMemory(GLRetroView.MEMORY_SYSTEM_RAM, 0, WRAM_SIZE)
 +                    val sr = view.readMemory(GLRetroView.MEMORY_SAVE_RAM, 0, SRAM_SIZE)
 +                    Smz3Native.countersTick(w, sr, lastGame, -1)   // an enemy's death lasts less than the full read's 500 ms
++                    if (lastGame == 1) caveCapture(view, w)
 +                    Smz3WorldGoalNotice.check(context)
 +                    if (Smz3Native.summarize(w, sr)[0] == 3) break
 +                }
@@ -11022,6 +11119,7 @@ index 0000000..c0c857c
 +                    partners = Smz3Native.coopPartners().let { p ->
 +                        (0 until p.size / 7).mapNotNull { k -> discovery.place(p, k * 7 + 2)?.let { PartnerMark(it.x, it.y, p[k * 7], Char(p[k * 7 + 1])) } }
 +                    },
++                    cave = if (started && s[0] == 1) caveShot(view, wram) else null,
 +                )
 +                val wasOver = lastGame == 3   // the read that sees the end still counts the time up to it
 +                currentGame = if (started) s[0] else 0

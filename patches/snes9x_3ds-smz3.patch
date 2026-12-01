@@ -3859,7 +3859,7 @@ new file mode 100644
 index 0000000..254cbf9
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7159 @@
+@@ -0,0 +1,7225 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -5764,6 +5764,7 @@ index 0000000..254cbf9
 +
 +extern "C" {
 +#include "smz3_discovery.h"
++#include "smz3_cave.h"
 +#include "smz3_shortcuts.h"
 +#include "smz3_dungeonmaps.h"
 +extern const SmzMapData SMZ3_MAP_DATA;
@@ -6494,6 +6495,62 @@ index 0000000..254cbf9
 +    }
 +}
 +
++// ALttP caves (core/ui/smz3_cave.h): the rooms Link walks through, drawn from the work and video RAM once a second.
++static SmzCave *cave;
++
++static void caveTick()
++{
++    if (!Memory.RAM || !Memory.VRAM || smz3_current_game(Memory.SRAM, 0x20000) != SMZ3_GAME_ZELDA) return;
++    if (!cave && (cave = (SmzCave *)malloc(sizeof *cave))) smz_cave_init(cave);
++    if (cave) smz_cave_capture(cave, Memory.RAM, 0x20000, Memory.VRAM, 0x10000);
++}
++
++// The cave Link is in, fitted to the area, with him and the partners in it; false when he is in none kept.
++static bool drawCave(int ax, int ay, int aw, int ah, bool mini)
++{
++    const uint8 *w = Memory.RAM;
++    if (!cave || !w || smz3_current_game(Memory.SRAM, 0x20000) != SMZ3_GAME_ZELDA || w[0x10] != 0x07 || !w[0x1B] || w[0x40C] != 0xFF) return false;
++    int room = (w[0xA0] | w[0xA1] << 8) & 0x1FF, lx = (w[0x22] | w[0x23] << 8) & 0x1FF, ly = (w[0x20] | w[0x21] << 8) & 0x1FF;
++    int slot[SMZ_CAVE_SLOTS], x0, y0, x1, y1, n = smz_cave_group(cave, room, slot, &x0, &y0, &x1, &y1);
++    if (!n) return false;
++    float pad = 4, s = fminf((aw - 2 * pad) / (x1 - x0), (ah - 2 * pad) / (y1 - y0));
++    float ox = ax + aw / 2.0f - (x0 + x1) / 2.0f * s, oy = ay + ah / 2.0f - (y0 + y1) / 2.0f * s;
++    fill(ax, ay, ax + aw, ay + ah, 0x0B0E12);
++    int cx0 = ax < clipX0 ? clipX0 : ax, cx1 = ax + aw > clipX1 ? clipX1 : ax + aw;
++    int cy0 = ay < clipY0 ? clipY0 : ay, cy1 = ay + ah > clipY1 ? clipY1 : ay + ah;
++    for (int x = cx0; x < cx1; x++) {
++        int gx = (int)((x + 0.5f - ox) / s);
++        if (gx < x0 || gx >= x1) continue;
++        u16 *p = trkFb + x * 240 + 239 - cy0;
++        for (int y = cy0; y < cy1; y++, p--) {
++            int gy = (int)((y + 0.5f - oy) / s);
++            if (gy < y0 || gy >= y1) continue;
++            int r = (gy / SMZ_CAVE_PX) << 4 | gx / SMZ_CAVE_PX, rx = gx % SMZ_CAVE_PX, ry = gy % SMZ_CAVE_PX;
++            for (int k = 0; k < n; k++) {
++                const SmzCaveRoom &cr = cave->r[slot[k]];
++                if (cr.room != r || !(cr.quads >> ((ry >> 8) * 2 + (rx >> 8)) & 1)) continue;
++                *p = to565((int)(cr.pal[cr.pix[ry * SMZ_CAVE_PX + rx]] & 0xFFFFFF));
++                break;
++            }
++        }
++    }
++    int pseat[3], pwhere[3][5];
++    for (int k = 0, np = smz3_z3_alone() ? smzCoopPartners(pseat, pwhere) : 0; k < np; k++) {
++        static const int SEAT[4] = {0x4F9DE0, 0x5CC26B, 0xB07CE8, 0xE86A5A};
++        int px, py, pr = smz_cave_where(pwhere[k], &px, &py), in = 0;
++        for (int j = 0; j < n; j++) in |= cave->r[slot[j]].room == pr;
++        if (pr < 0 || !in) continue;
++        float qx = ox + ((pr & 15) * SMZ_CAVE_PX + px) * s, qy = oy + ((pr >> 4) * SMZ_CAVE_PX + py) * s, rad = mini ? 3.5f : 4.5f;
++        dot(qx, qy, rad * 1.4f, 0x000000);
++        dot(qx, qy, rad, SEAT[pseat[k] & 3]);
++    }
++    float px = ox + ((room & 15) * SMZ_CAVE_PX + lx) * s, py = oy + ((room >> 4) * SMZ_CAVE_PX + ly) * s, pr = mini ? 4 : 5;
++    dot(px, py, pr * 1.6f, 0x000000);
++    dot(px, py, pr * 1.3f, 0xFFFFFF);
++    dot(px, py, pr, 0xE05A4F);
++    return true;
++}
++
 +static void drawMap(TrkMapView &v, int ax, int ay, int aw, int ah, bool mini)
 +{
 +    buildStacks();
@@ -6511,6 +6568,14 @@ index 0000000..254cbf9
 +        fill(ax, ay, ax + aw, ay + ah, 0x0B0E12);
 +        text(ax, ay + ah / 2 - 15, theme.dim, mini ? "Map Rando's map" : "Map Rando rebuilds the map:", HALIGN_CENTER, ax + aw);
 +        text(ax, ay + ah / 2 + 1, theme.dim, mini ? "is in the game" : "see the game's own map", HALIGN_CENTER, ax + aw);
++        setClip(sx0, sy0, sx1, sy1);
++        return;
++    }
++    if (v.follow && drawCave(ax, ay, aw, ah, mini)) {
++        fill(ax, ay, ax + aw, ay + 1, theme.panel);
++        fill(ax, ay + ah - 1, ax + aw, ay + ah, theme.panel);
++        fill(ax, ay, ax + 1, ay + ah, theme.panel);
++        fill(ax + aw - 1, ay, ax + aw, ay + ah, theme.panel);
 +        setClip(sx0, sy0, sx1, sy1);
 +        return;
 +    }
@@ -10083,6 +10148,7 @@ index 0000000..254cbf9
 +    if (deadBosses) smz_prepared_apply(deadBosses, Memory.RAM, 0x20000, Memory.SRAM, 0x20000);   // a mid-game daily start
 +    smz_tracker_tick(&trk, Memory.RAM, 0x20000, Memory.SRAM, 0x20000, dt, 1);
 +    if (trk.started) smz_disc_update(&disc, Memory.RAM, 0x20000, (int)trk.game);
++    if (trk.started) caveTick();
 +    logicTick();
 +    dungeonReadLive();
 +    raceTick();

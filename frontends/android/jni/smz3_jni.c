@@ -2039,3 +2039,69 @@ JNIEXPORT jstring JNICALL NATIVE(coopSettingsJson)(JNIEnv *env, jclass cls)
 JNIEXPORT void JNICALL NATIVE(uiCoopEnable)(JNIEnv *env, jclass cls, jboolean on) { g_ui.race.coop_ok = on; }
 /* The race screens are a co-op room's (Championship's Co-op row) */
 JNIEXPORT jboolean JNICALL NATIVE(uiRaceCoop)(JNIEnv *env, jclass cls) { return g_ui.race.coop ? JNI_TRUE : JNI_FALSE; }
+
+/* ---- ALttP cave pictures on the tracker map (core/ui/smz3_cave.h): the tracker's reads capture, the map takes the
+ * pictures. Both threads go through g_cave_lock. ---- */
+#include "smz3_cave.h"
+
+static pthread_mutex_t g_cave_lock = PTHREAD_MUTEX_INITIALIZER;
+static SmzCave g_cave;
+static int g_cave_ready;
+
+JNIEXPORT void JNICALL NATIVE(caveCapture)(JNIEnv *env, jclass cls, jbyteArray wram, jbyteArray vram)
+{
+    jsize wl = (*env)->GetArrayLength(env, wram), vl = (*env)->GetArrayLength(env, vram);
+    jbyte *w = (*env)->GetByteArrayElements(env, wram, NULL), *v = (*env)->GetByteArrayElements(env, vram, NULL);
+    pthread_mutex_lock(&g_cave_lock);
+    if (!g_cave_ready) { smz_cave_init(&g_cave); g_cave_ready = 1; }
+    smz_cave_capture(&g_cave, (const uint8_t *)w, (size_t)wl, (const uint8_t *)v, (size_t)vl);
+    pthread_mutex_unlock(&g_cave_lock);
+    (*env)->ReleaseByteArrayElements(env, vram, v, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, wram, w, JNI_ABORT);
+}
+
+/* Link's cave on the map: room, his spot (0..511), the group's box (x0, y0, x1, y1 on the 16-column room grid), then slot,
+ * room and picture key for each room in it. Empty when he is not in a cave kept (room changes count as in it). */
+JNIEXPORT jintArray JNICALL NATIVE(caveGroup)(JNIEnv *env, jclass cls, jbyteArray wram)
+{
+    jint out[7 + 3 * SMZ_CAVE_SLOTS];
+    int n = 0;
+    jsize wl = (*env)->GetArrayLength(env, wram);
+    jbyte *jw = (*env)->GetByteArrayElements(env, wram, NULL);
+    const uint8_t *w = (const uint8_t *)jw;
+    pthread_mutex_lock(&g_cave_lock);
+    if (g_cave_ready && wl >= 0x10000 && w[0x10] == 0x07 && w[0x1B] && w[0x40C] == 0xFF) {
+        int room = (w[0xA0] | w[0xA1] << 8) & 0x1FF, slot[SMZ_CAVE_SLOTS], x0, y0, x1, y1;
+        int k = smz_cave_group(&g_cave, room, slot, &x0, &y0, &x1, &y1);
+        if (k) {
+            out[0] = room; out[1] = (w[0x22] | w[0x23] << 8) & 0x1FF; out[2] = (w[0x20] | w[0x21] << 8) & 0x1FF;
+            out[3] = x0; out[4] = y0; out[5] = x1; out[6] = y1;
+            n = 7;
+            for (int i = 0; i < k; i++) {
+                const SmzCaveRoom *r = &g_cave.r[slot[i]];
+                out[n++] = slot[i];
+                out[n++] = r->room;
+                out[n++] = (jint)(r->sum ^ (uint32_t)r->quads * 2654435761u);
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_cave_lock);
+    (*env)->ReleaseByteArrayElements(env, wram, jw, JNI_ABORT);
+    jintArray a = (*env)->NewIntArray(env, n);
+    if (a && n) (*env)->SetIntArrayRegion(env, a, 0, n, out);
+    return a;
+}
+
+/* A kept room's picture, SMZ_CAVE_PX square, as ARGB ints (Bitmap.setPixels) */
+JNIEXPORT jintArray JNICALL NATIVE(caveArgb)(JNIEnv *env, jclass cls, jint slot)
+{
+    if (slot < 0 || slot >= SMZ_CAVE_SLOTS) return NULL;
+    jintArray a = (*env)->NewIntArray(env, SMZ_CAVE_PX * SMZ_CAVE_PX);
+    if (!a) return NULL;
+    jint *px = (*env)->GetIntArrayElements(env, a, NULL);
+    pthread_mutex_lock(&g_cave_lock);
+    smz_cave_argb(&g_cave.r[slot], (uint32_t *)px);
+    pthread_mutex_unlock(&g_cave_lock);
+    (*env)->ReleaseIntArrayElements(env, a, px, 0);
+    return a;
+}

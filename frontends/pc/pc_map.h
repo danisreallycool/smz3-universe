@@ -21,6 +21,10 @@ const uint8_t *map_visible(void);
 void map_draw(SDL_Renderer *r, MapView *v, SDL_Rect area, const SmzTracker *t, const SmzDiscovery *d, int discovered_only,
               const uint8_t *in_logic, const uint8_t *wram, size_t wram_len, Uint32 ticks);
 
+/* After every emulated frame: keeps the pictures of the ALttP caves Link is in (core/ui/smz3_cave.h). While he is in one
+ * and the view follows him, map_draw shows the cave instead of the world. */
+void map_cave_tick(void);
+
 /* The run's ROM, kept when it has the game's own pause map (Map Rando), which then replaces the tracker's map. */
 void map_game_rom(const uint8_t *rom, size_t len);
 int map_game_on(void);

@@ -2881,6 +2881,7 @@ static void play(int slot, int game_save_only)
             size_t gn = 0;
             for (int f = 0; f < frames; f++) {
                 emu_run_frame();
+                map_cave_tick();
                 if (slot + 1 == COOP_SLOT) {   /* the save RAM's size is known only once the game runs */
                     size_t cl, csl;
                     coop_set_sram(emu_sram(&csl), csl);

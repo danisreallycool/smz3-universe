@@ -19,3 +19,6 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
 - Your partners walk around your game as Link, with sword, shield and shadow, and show on the tracker map in their
   seat's colour (PC, 3DS and Android).
 - 3DS: the 3D slider no longer turns on fast forward.
+- A Link to the Past: the tracker map shows the cave or house you are in, drawn from the game as you see it (the parts
+  of a room you have had on screen, and the rooms of a cave you walk through), with you and your co-op partners on it.
+  It shows while the map follows you; move the map to see the world (PC, browser, Android and 3DS).
