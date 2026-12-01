@@ -50,6 +50,7 @@ typedef struct {
     int notice_seq;
     int noticed_where, noticed_bits;         /* the room a "partner opened something here" line was for, and its bits */
     uint8_t ow_snap[0x2000];                 /* the map16 tilemap before an area event's overlay was drawn live */
+    int key_room_at, key_got_bits, key_spent_bits, key_prev402, key_prev400;   /* what the room marked since the last scan: a key's cause */
     int ping_x[4], ping_y[4], ping_seq[4];   /* each seat's last mark on the tracker map (half-size map pixels); seq goes up with each */
 } SmzCoop;
 

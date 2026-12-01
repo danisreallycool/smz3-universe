@@ -152,6 +152,23 @@ static int safe_now(const uint8_t *w)
 
 static int get16(const uint8_t *w, int at) { return w[at] | w[at + 1] << 8; }
 
+/* Every frame in a room: the bits it marks as they are set ($0402: chests and keys from pots and enemies; $0400: doors), so
+ * a small key taken or spent goes out with the room and bits as its cause and the server counts a key two players took or
+ * spent at once only once. While a room's bits wait for the scan, another room's are not kept. */
+static void key_bits(SmzCoop *c, const uint8_t *w)
+{
+    if (w[0x10] != 0x07 || !w[0x1B]) return;
+    int room = get16(w, 0xA0), b402 = get16(w, 0x402), b400 = get16(w, 0x400);
+    if (room != c->key_room_at) {
+        if (!c->key_got_bits && !c->key_spent_bits) c->key_room_at = room;
+    } else if (w[0x11] == 0) {   /* normal play: during a room change the bits are the new room's being loaded */
+        c->key_got_bits |= b402 & ~c->key_prev402;
+        c->key_spent_bits |= b400 & ~c->key_prev400;
+    }
+    c->key_prev402 = b402;
+    c->key_prev400 = b400;
+}
+
 /* What changed here since the last tick, as events */
 static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
 {
@@ -173,10 +190,19 @@ static void scan(SmzCoop *c, const uint8_t *w, const SmzTracker *t)
     for (int i = 1; i < SMZ_COOP_KEYS; i++) {   /* 0, the sewers, is counted with Hyrule Castle (1) */
         int k = keys_of(w, i);
         if (!c->have_keys) { c->key_base[i] = k; continue; }
-        for (; k > c->key_base[i]; c->key_base[i]++) push(c, SMZ_COOP_KEY, i, 1, NULL);
-        for (; k < c->key_base[i]; c->key_base[i]--) push(c, SMZ_COOP_KEY, i, -1, NULL);
+        char cause[24];
+        for (int n = 0; k > c->key_base[i]; c->key_base[i]++, n++) {
+            if (c->key_got_bits) snprintf(cause, sizeof cause, "g%X.%X.%d", c->key_room_at, c->key_got_bits, n);
+            push(c, SMZ_COOP_KEY, i, 1, c->key_got_bits ? cause : NULL);
+        }
+        for (int n = 0; k < c->key_base[i]; c->key_base[i]--, n++) {
+            int bits = c->key_spent_bits ? c->key_spent_bits : c->key_got_bits << 16;   /* a key block marks $0402 */
+            if (bits) snprintf(cause, sizeof cause, "s%X.%X.%d", c->key_room_at, bits, n);
+            push(c, SMZ_COOP_KEY, i, -1, bits ? cause : NULL);
+        }
     }
     c->have_keys = 1;
+    c->key_got_bits = c->key_spent_bits = 0;
     int rup = w[SAVE + 0x360] | w[SAVE + 0x361] << 8;
     if (c->have_rup && c->rupees_shared && rup != c->rup_base) push(c, SMZ_COOP_RUP, rup - c->rup_base, 0, NULL);
     c->rup_base = rup;
@@ -318,6 +344,7 @@ static void smz3_frame(SmzCoop *c, uint8_t *w, size_t wl, const SmzTracker *t)
     c->cleared = t->cleared;
     if (wl < 0x18000) return;
     if (g == SMZ3_GAME_ZELDA) {
+        key_bits(c, w);
         if ((w[0x10] == 0x07 || w[0x10] == 0x09) && ++c->frame % TICK_FRAMES == 0) scan(c, w, t);
         c->settle = safe_now(w) ? c->settle + 1 : 0;
         if (c->settle >= SETTLE_FRAMES) apply(c, w);
@@ -345,6 +372,7 @@ void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker
     int playing = wram[0x10] == 0x07 || wram[0x10] == 0x09;
     c->cleared = t->cleared;
     ow_cells(c, wram);
+    key_bits(c, wram);
     if (playing && ++c->frame % TICK_FRAMES == 0) scan(c, wram, t);
     c->settle = safe_now(wram) ? c->settle + 1 : 0;
     if (c->settle >= SETTLE_FRAMES) apply(c, wram);
