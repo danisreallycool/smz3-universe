@@ -1101,6 +1101,55 @@ JNIEXPORT jint JNICALL NATIVE(goalIcons)(JNIEnv *env, jclass cls, jbyteArray sm,
 }
 
 #include "smz3_romderived.h"
+#include "smz3_dungeonmaps.h"
+
+static int write_file(const char *dir, const char *name, const void *p, size_t n)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    int ok = fwrite(p, 1, n, f) == n;
+    return fclose(f) == 0 && ok;
+}
+
+/* The game's dungeon maps drawn from the ALttP base ROM into dir, as tools/zelda-dungeon-maps.py lays them out:
+ * dungeon_maps.json (floors, room grids, chests; w and h of the atlases) and the two atlases as raw RGBA. 1 on success. */
+JNIEXPORT jint JNICALL NATIVE(dungeonMaps)(JNIEnv *env, jclass cls, jbyteArray z3, jstring dir)
+{
+    size_t atlas = (size_t)SMZ_DM_ATLAS_W * SMZ_DM_ATLAS_H * 4, cap = 64 * 1024;
+    SmzDungeonMeta *m = malloc(sizeof *m);
+    uint8_t *full = malloc(atlas), *hint = malloc(atlas);
+    char *js = malloc(cap);
+    jsize zl = (*env)->GetArrayLength(env, z3);
+    jbyte *z = (*env)->GetByteArrayElements(env, z3, NULL);
+    const char *d = (*env)->GetStringUTFChars(env, dir, NULL);
+    int ok = m && full && hint && js && smz_dungeon_maps((const uint8_t *)z, (size_t)zl, m, full, hint);
+    if (ok) {
+        size_t n = (size_t)snprintf(js, cap, "{\"cell\":%d,\"room\":%d,\"w\":%d,\"h\":%d,\"dungeons\":[", SMZ_DM_CELL, SMZ_DM_ROOM, SMZ_DM_ATLAS_W, SMZ_DM_ATLAS_H);
+        for (int k = 0; k < SMZ_DM_DUNGEONS && n < cap; k++) {
+            n += (size_t)snprintf(js + n, cap - n, "%s{\"below\":%d,\"above\":%d,\"floors\":[", k ? "," : "", m->below[k], m->above[k]);
+            for (int f = 0; f < m->below[k] + m->above[k] && f < SMZ_DM_FLOORS && n < cap; f++)
+                for (int c = 0; c < 25 && n < cap; c++) n += (size_t)snprintf(js + n, cap - n, "%s%d%s", c ? "," : f ? ",[" : "[", m->grid[k][f][c], c == 24 ? "]" : "");
+            n += (size_t)snprintf(js + n, cap - n, "]}");
+        }
+        n += (size_t)snprintf(js + n, cap - n, "],\"chests\":{");
+        for (int r = 0, first = 1; r < SMZ_DM_ROOMS && n < cap; r++) {
+            if (!m->chest_n[r]) continue;
+            n += (size_t)snprintf(js + n, cap - n, "%s\"%d\":[", first ? "" : ",", r);
+            first = 0;
+            for (int c = 0; c < m->chest_n[r] && c < SMZ_DM_CHESTS && n < cap; c++) n += (size_t)snprintf(js + n, cap - n, "%s[%d,%d]", c ? "," : "", m->chest_xy[r][c][0], m->chest_xy[r][c][1]);
+            n += (size_t)snprintf(js + n, cap - n, "]");
+        }
+        n += (size_t)snprintf(js + n, cap - n, "}}");
+        ok = n < cap && write_file(d, "dungeon_maps_full.rgba", full, atlas) && write_file(d, "dungeon_maps_hint.rgba", hint, atlas)
+            && write_file(d, "dungeon_maps.json", js, n);   /* last: its presence says the atlases are whole */
+    }
+    (*env)->ReleaseStringUTFChars(env, dir, d);
+    (*env)->ReleaseByteArrayElements(env, z3, z, JNI_ABORT);
+    free(js); free(hint); free(full); free(m);
+    return ok;
+}
 
 /* Writes the standing Link and Samus drawn from the base ROMs to dir/link/Original.pv and dir/samus/Original.pv; returns 1 on success. */
 JNIEXPORT jint JNICALL NATIVE(originalPreviews)(JNIEnv *env, jclass cls, jbyteArray sm, jbyteArray z3, jstring dir)

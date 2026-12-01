@@ -3131,7 +3131,7 @@ new file mode 100644
 index 0000000..92689a7
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/RunGenerator.kt
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,341 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -3318,7 +3318,7 @@ index 0000000..92689a7
 +    suspend fun findSmRom(context: Context, games: List<Game>): ByteArray? = withContext(Dispatchers.IO) { searchBaseRoms(context, games, true, false).first }
 +
 +    /** And A Link to the Past alone only its own. */
-+    suspend fun findZ3Rom(context: Context, games: List<Game>): ByteArray? = withContext(Dispatchers.IO) { searchBaseRoms(context, games, false, true).second }
++    suspend fun findZ3Rom(context: Context, games: List<Game>): ByteArray? = withContext(Dispatchers.IO) { searchBaseRoms(context, games, false, true).second?.also { dungeonMaps(context, it) } }
 +
 +    private fun searchBaseRoms(context: Context, games: List<Game>, needSm: Boolean, needZ3: Boolean): Pair<ByteArray?, ByteArray?> {
 +        var sm: ByteArray? = null
@@ -3358,6 +3358,7 @@ index 0000000..92689a7
 +     * "Original" Link and Samus into filesDir/sprites for phones without the sprite folder on the SD card.
 +     */
 +    fun goalIcons(context: Context, sm: ByteArray, z3: ByteArray) {
++        dungeonMaps(context, z3)
 +        val dir = File(context.filesDir, "goals").also { it.mkdirs() }
 +        if (!File(dir, "$GOAL_ICONS_MARK.pv").exists()) runCatching { Smz3Native.goalIcons(sm, z3, dir.path) }
 +        if (!originalsReady(context)) runCatching {
@@ -3369,9 +3370,16 @@ index 0000000..92689a7
 +
 +    private fun originalsReady(context: Context) = File(context.filesDir, "sprites/samus/Original.pv").exists()
 +
++    /** The tracker's dungeon maps, drawn from the player's ALttP ROM once (they cannot ship in the app). */
++    fun dungeonMaps(context: Context, z3: ByteArray) {
++        val dir = com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3DungeonMaps.dir(context)
++        if (!File(dir, "dungeon_maps.json").exists()) runCatching { dir.mkdirs(); Smz3Native.dungeonMaps(z3, dir.path) }
++    }
++
 +    /** The same for players who have their runs already: looks for the base ROMs as generation does. Returns whether icons were cut. */
 +    suspend fun goalIconsAtStart(context: Context, games: List<Game>): Boolean = withContext(Dispatchers.IO) {
-+        if (File(File(context.filesDir, "goals"), "$GOAL_ICONS_MARK.pv").exists() && originalsReady(context)) return@withContext false
++        val maps = File(com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3DungeonMaps.dir(context), "dungeon_maps.json").exists()
++        if (File(File(context.filesDir, "goals"), "$GOAL_ICONS_MARK.pv").exists() && originalsReady(context) && maps) return@withContext false
 +        findBaseRoms(context, games) != null
 +    }
 +
@@ -5268,7 +5276,7 @@ new file mode 100644
 index 0000000..d5c4d50
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3DungeonMaps.kt
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,201 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -5276,6 +5284,7 @@ index 0000000..d5c4d50
 +import android.graphics.BitmapFactory
 +import android.graphics.Canvas
 +import android.graphics.Rect
++import java.io.File
 +import org.json.JSONObject
 +
 +/** Where Link is inside a dungeon: the dungeon, the floor index, the room cell on the 5 x 5 grid and the spot inside the room (0..15). */
@@ -5306,7 +5315,8 @@ index 0000000..d5c4d50
 +        var h: Bitmap? = null
 +        var ch = emptyMap<Int, List<IntArray>>()
 +        runCatching {
-+            val o = JSONObject(context.assets.open("smz3/dungeon_maps.json").use { String(it.readBytes()) })
++            val made = File(dir(context), "dungeon_maps.json")   // drawn from the player's ROM (RunGenerator.dungeonMaps)
++            val o = JSONObject(if (made.exists()) made.readText() else context.assets.open("smz3/dungeon_maps.json").use { String(it.readBytes()) })
 +            c = o.getInt("cell")
 +            val a = o.getJSONArray("dungeons")
 +            list = (0 until a.length()).map { i ->
@@ -5324,8 +5334,13 @@ index 0000000..d5c4d50
 +            o.optJSONObject("chests")?.let { co ->
 +                ch = co.keys().asSequence().associate { k -> k.toInt() to co.getJSONArray(k).let { a -> List(a.length()) { i -> intArrayOf(a.getJSONArray(i).getInt(0), a.getJSONArray(i).getInt(1)) } } }
 +            }
-+            f = context.assets.open("smz3/dungeon_maps.png").use { BitmapFactory.decodeStream(it) }
-+            h = context.assets.open("smz3/dungeon_maps_hint.png").use { BitmapFactory.decodeStream(it) }
++            fun atlas(name: String): Bitmap? {
++                val raw = File(dir(context), "dungeon_maps_$name.rgba")
++                if (!made.exists() || !raw.exists()) return context.assets.open(if (name == "full") "smz3/dungeon_maps.png" else "smz3/dungeon_maps_hint.png").use { BitmapFactory.decodeStream(it) }
++                return Bitmap.createBitmap(o.getInt("w"), o.getInt("h"), Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(raw.readBytes())) }
++            }
++            f = atlas("full")
++            h = atlas("hint")
 +        }
 +        cell = c; dungeons = list; full = f; hint = h; chests = ch
 +        available = f != null && h != null && list.size == 14
@@ -5453,8 +5468,14 @@ index 0000000..d5c4d50
 +
 +        @Volatile private var shared: Smz3DungeonMaps? = null
 +
-+        fun get(context: Context): Smz3DungeonMaps =
-+            shared ?: synchronized(this) { shared ?: Smz3DungeonMaps(context.applicationContext).also { shared = it } }
++        /** Where the maps drawn from the player's ROM are kept. */
++        fun dir(context: Context) = File(context.filesDir, "dungeons")
++
++        /** Made again while unavailable once the maps from the ROM exist (they are drawn after the first start). */
++        fun get(context: Context): Smz3DungeonMaps = synchronized(this) {
++            shared?.takeIf { it.available || !File(dir(context), "dungeon_maps.json").exists() }
++                ?: Smz3DungeonMaps(context.applicationContext).also { shared = it }
++        }
 +    }
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3DungeonPanel.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3DungeonPanel.kt
@@ -8103,7 +8124,7 @@ new file mode 100644
 index 0000000..449acda
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,334 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8270,6 +8291,8 @@ index 0000000..449acda
 +    @JvmStatic external fun goalIcons(sm: ByteArray, z3: ByteArray, dir: String): Int
 +    /** The "Original" sprite previews drawn from the base ROMs, into dir/link and dir/samus (the folders must exist). */
 +    @JvmStatic external fun originalPreviews(sm: ByteArray, z3: ByteArray, dir: String): Int
++    /** The game's dungeon maps drawn from the ALttP base ROM into dir (dungeon_maps.json and two RGBA atlases); 1 on success. */
++    @JvmStatic external fun dungeonMaps(z3: ByteArray, dir: String): Int
 +    @JvmStatic external fun uiOption(opt: Int): Int
 +    @JvmStatic external fun uiScreen(): Int
 +    @JvmStatic external fun uiGameMode(): Int

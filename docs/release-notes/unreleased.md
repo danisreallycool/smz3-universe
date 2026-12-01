@@ -32,5 +32,7 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
   where they went in while they are indoors.
 - In co-op a partner's death shows "Name died", and a partner's find shows the item's picture beside the note.
 - In co-op the tracker's RUN tab shows CO-OP and the room's players by their online names, with "(you)" and "(away)".
+- Android: the tracker shows the dungeon maps (the floor you are on as you enter a dungeon), drawn from your ALttP ROM
+  the first time the app starts; they never showed on Android before.
 - Android, one screen in landscape with a controller: the map around you at the bottom of the right panel, as on PC,
   at the tracker map's zoom and without its zoom buttons.
