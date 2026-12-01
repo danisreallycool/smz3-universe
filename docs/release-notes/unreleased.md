@@ -17,5 +17,5 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
   vanishes in front of you. Shutters and room events (water, moving walls, torches) show "Opened by a partner:
   re-enter if you don't see it" instead.
 - Your partners walk around your game as Link, with sword, shield and shadow, and show on the tracker map in their
-  seat's colour (PC and 3DS).
+  seat's colour (PC, 3DS and Android).
 - 3DS: the 3D slider no longer turns on fast forward.

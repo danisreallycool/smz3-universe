@@ -1979,6 +1979,25 @@ JNIEXPORT jstring JNICALL NATIVE(coopNotice)(JNIEnv *env, jclass cls)
     return fresh ? (*env)->NewStringUTF(env, t) : NULL;
 }
 
+/* The partners for the tracker map (ALttP alone): seat, the name's first letter, then the seat's smz_coop_where, seven a partner */
+JNIEXPORT jintArray JNICALL NATIVE(coopPartners)(JNIEnv *env, jclass cls)
+{
+    jint out[21];
+    int n = 0;
+    pthread_mutex_lock(&g_co_lock);
+    for (int s = 0; g_co.on && smz3_z3_alone() && s < 4 && n < 21; s++) {
+        if (s == g_co.seat || !g_co.where_on[s]) continue;
+        char c = g_co.names[s][0];
+        out[n++] = s;
+        out[n++] = c >= 'a' && c <= 'z' ? c - 32 : c ? c : '1' + s;
+        for (int i = 0; i < 5; i++) out[n++] = g_co.where[s][i];
+    }
+    pthread_mutex_unlock(&g_co_lock);
+    jintArray a = (*env)->NewIntArray(env, n);
+    if (a && n) (*env)->SetIntArrayRegion(env, a, 0, n, out);
+    return a;
+}
+
 /* A co-op run's ROM. A Link to the Past alone: the item shortcuts if missing, the give hook and the puppet, checksum.
  * Super Metroid alone (sm) and SMZ3 (told by its size): the receive queue's player names. False when it cannot be done. */
 JNIEXPORT jboolean JNICALL NATIVE(coopRom)(JNIEnv *env, jclass cls, jbyteArray rom, jboolean sm)

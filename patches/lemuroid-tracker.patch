@@ -4539,11 +4539,14 @@ new file mode 100644
 index 0000000..1a5680e
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Bosses.kt
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,65 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** A boss or dungeon reward shown on the map; [icon] is a file in assets/smz3/rewards. */
 +class BossMark(val x: Float, val y: Float, val icon: String, val done: Boolean)
++
++/** A co-op partner on the map: [seat] picks the colour, [letter] is the first of the player's name. */
++class PartnerMark(val x: Float, val y: Float, val seat: Int, val letter: Char)
 +
 +/** Which bosses are beaten, read from the game RAM, and where to draw them on the half-size map. */
 +object Smz3Bosses {
@@ -4989,7 +4992,7 @@ new file mode 100644
 index 0000000..3366f5f
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Discovery.kt
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,243 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -5174,6 +5177,22 @@ index 0000000..3366f5f
 +        val r = smRooms[ptr] ?: return null
 +        val origin = SM_ORIGINS.getOrNull(r.area) ?: return null
 +        return MapPosition((origin.first - 16 + 32 * r.col) / 2f + 8f * r.w, (origin.second - 16 + 32 * r.my) / 2f + 8f * r.h)
++    }
++
++    /** Where a co-op partner stands, from smz_coop_where's g, w, a, x, y at [at] in [p], as smz_disc_place has it. */
++    fun place(p: IntArray, at: Int): MapPosition? {
++        if (p[at] != 1) return null
++        val w = p[at + 1]
++        val area = p[at + 2]
++        val dark = (w and 1) != 0
++        val dungeon = DUNGEONS[((w shr 2) - 1) and 0xFF]
++        if ((w and 2) != 0) {
++            if (dungeon != null) return z3Regions[dungeon]?.let { MapPosition((it[0] + it[2]) / 2f, (it[1] + it[3]) / 2f) }
++            return Smz3Native.zeldaRoomLocation(area).let { i -> if (i >= 0) markerPos[i]?.let { MapPosition(it.x, it.y + Smz3Native.markerDy(i)) } else null }
++        }
++        if (area >= 0x80) return specialArea[area]
++        val scale = 958f / 4096f / 2f
++        return MapPosition(p[at + 3].coerceIn(0, 4095) * scale, p[at + 4].coerceIn(0, 4095) * scale + if (dark) 479f else 0f)
 +    }
 +
 +    /** Rectangles of the map that count as discovered. */
@@ -7226,7 +7245,7 @@ new file mode 100644
 index 0000000..45c74d7
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
-@@ -0,0 +1,591 @@
+@@ -0,0 +1,615 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -7501,6 +7520,17 @@ index 0000000..45c74d7
 +
 +    fun setBosses(list: List<BossMark>) {
 +        bosses = list
++        invalidate()
++    }
++
++    private var partners: List<PartnerMark> = emptyList()
++    private val partnerFill = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val partnerRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
++    private val partnerText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
++
++    fun setPartners(list: List<PartnerMark>) {
++        if (list.isEmpty() && partners.isEmpty()) return
++        partners = list
 +        invalidate()
 +    }
 +
@@ -7802,6 +7832,16 @@ index 0000000..45c74d7
 +                canvas.drawCircle(pts[0], pts[1], pr * 0.45f, me)
 +            }
 +        }
++        for (p in partners) {   // co-op partners: a disc in the seat's colour with the name's letter, as on PC
++            pts[0] = p.x; pts[1] = p.y
++            matrix.mapPoints(pts)
++            val pr = (5f + 2f * zoom).coerceIn(6f, 12f)
++            partnerFill.color = SEAT_COLOURS[p.seat and 3]
++            partnerText.textSize = pr * 1.4f
++            canvas.drawCircle(pts[0], pts[1], pr * 1.25f, partnerRim)
++            canvas.drawCircle(pts[0], pts[1], pr, partnerFill)
++            canvas.drawText(p.letter.toString(), pts[0], pts[1] + pr * 0.5f, partnerText)
++        }
 +        panel.drawWorldChip(canvas, height)
 +        if (follow) drawZoom(canvas)
 +    }
@@ -7816,6 +7856,9 @@ index 0000000..45c74d7
 +
 +        /** Where the Super Metroid half starts (the Zelda half is x 0..480, as smz_disc_area_box has it). */
 +        const val SM_LEFT = 480f
++
++        /** The co-op seats' colours, as pc_map.c and the 3DS map have them. */
++        val SEAT_COLOURS = intArrayOf(0xFF4F9DE0.toInt(), 0xFF5CC26B.toInt(), 0xFFB07CE8.toInt(), 0xFFE86A5A.toInt())
 +    }
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Marks.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Marks.kt
@@ -7894,7 +7937,7 @@ new file mode 100644
 index 0000000..449acda
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,323 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8126,6 +8169,8 @@ index 0000000..449acda
 +    @JvmStatic external fun coopPollDone(answer: String)
 +    /** The newest "Name found X" not shown yet, null when none. */
 +    @JvmStatic external fun coopNotice(): String?
++    /** The co-op partners in the game (ALttP alone): seat, name's letter, then smz_coop_where's five, for each. */
++    @JvmStatic external fun coopPartners(): IntArray
 +    /** A goal that defeats one boss ("Defeat Arrghus"): {name, goal icon ("" when none), place}; null for the other goals. */
 +    @JvmStatic external fun goalBoss(text: String): Array<String>?
 +    /** The daily chat's quick lines, emotes among them. */
@@ -8299,7 +8344,7 @@ new file mode 100644
 index 0000000..32a9f92
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1499 @@
+@@ -0,0 +1,1501 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -9765,6 +9810,8 @@ index 0000000..32a9f92
 +        miniMap?.setDiscovery(s.position, s.seen, s.discoveredOnly)
 +        map?.setBosses(s.bosses)
 +        miniMap?.setBosses(s.bosses)
++        map?.setPartners(s.partners)
++        miniMap?.setPartners(s.partners)
 +        loadMarks()
 +
 +        regions.forEachIndexed { i, region ->
@@ -10594,7 +10641,7 @@ new file mode 100644
 index 0000000..c0c857c
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
-@@ -0,0 +1,505 @@
+@@ -0,0 +1,509 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -10648,6 +10695,7 @@ index 0000000..c0c857c
 +    val seen: List<android.graphics.RectF> = emptyList(),
 +    val discoveredOnly: Boolean = false,
 +    val bosses: List<BossMark> = emptyList(),
++    val partners: List<PartnerMark> = emptyList(),
 +    val help: HelpInfo = HelpInfo(),
 +    val areaBox: android.graphics.RectF? = null,
 +)
@@ -10971,6 +11019,9 @@ index 0000000..c0c857c
 +                    seen = seenRects,
 +                    discoveredOnly = discoveredOnly,
 +                    bosses = if (started && slotNow != null) Smz3Bosses.marks(wram, discovery) else emptyList(),
++                    partners = Smz3Native.coopPartners().let { p ->
++                        (0 until p.size / 7).mapNotNull { k -> discovery.place(p, k * 7 + 2)?.let { PartnerMark(it.x, it.y, p[k * 7], Char(p[k * 7 + 1])) } }
++                    },
 +                )
 +                val wasOver = lastGame == 3   // the read that sees the end still counts the time up to it
 +                currentGame = if (started) s[0] else 0
