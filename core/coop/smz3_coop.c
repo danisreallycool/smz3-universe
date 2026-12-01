@@ -133,6 +133,46 @@ static const char *item_name(int item)
     return name[0] ? name : "an item";
 }
 
+int smz_coop_players(const SmzCoop *c, char *out, size_t cap)
+{
+    size_t n = 0;
+    int count = 0;
+    if (cap) out[0] = 0;
+    for (int s = 0; s < 4 && cap; s++) {
+        if (!c->in_room[s] && s != c->seat) continue;
+        char one[24];
+        if (c->names[s][0]) snprintf(one, sizeof one, "%s", c->names[s]);
+        else snprintf(one, sizeof one, "Player %d", s + 1);
+        int k = snprintf(out + n, cap - n, "%s%s%s", count ? ", " : "", one, s == c->seat ? " (you)" : c->away[s] ? " (away)" : "");
+        if (k < 0 || (size_t)k >= cap - n) break;
+        n += (size_t)k;
+        count++;
+    }
+    return count;
+}
+
+/* The tracker's picture of an ALttP item (its inventory icon name, as smz3_inventory_items has them), NULL for none */
+const char *smz_coop_z3_item_icon(int item)
+{
+    static const struct { uint8_t from, to; const char *icon; } PICS[] = {
+        {0x00, 0x03, "sword.png"}, {0x49, 0x49, "sword.png"}, {0x50, 0x50, "sword.png"}, {0x5E, 0x5E, "sword.png"},
+        {0x04, 0x06, "shield.png"}, {0x5F, 0x5F, "shield.png"}, {0x22, 0x23, "mail.png"}, {0x60, 0x60, "mail.png"},
+        {0x1B, 0x1C, "gloves.png"}, {0x61, 0x61, "gloves.png"}, {0x0B, 0x0B, "bow.png"}, {0x3A, 0x3B, "bow.png"},
+        {0x64, 0x65, "bow.png"}, {0x58, 0x58, "silver arrows.png"}, {0x0C, 0x0C, "blue boomerang.png"},
+        {0x2A, 0x2A, "red boomerang.png"}, {0x0A, 0x0A, "hookshot.png"}, {0x07, 0x07, "fire rod.png"},
+        {0x08, 0x08, "ice rod.png"}, {0x0F, 0x0F, "bombos.png"}, {0x10, 0x10, "ether.png"}, {0x11, 0x11, "quake.png"},
+        {0x12, 0x12, "lamp.png"}, {0x09, 0x09, "hammer.png"}, {0x21, 0x21, "bug catching net.png"},
+        {0x1D, 0x1D, "book of mudora.png"}, {0x15, 0x15, "cane of somaria.png"}, {0x18, 0x18, "cane of byrna.png"},
+        {0x19, 0x19, "magic cape.png"}, {0x1A, 0x1A, "magic mirror.png"}, {0x4B, 0x4B, "pegasus boots.png"},
+        {0x1E, 0x1E, "zora's flippers.png"}, {0x1F, 0x1F, "moon pearl.png"}, {0x0D, 0x0D, "magic powder.png"},
+        {0x29, 0x29, "mushroom.png"}, {0x13, 0x13, "shovel.png"}, {0x14, 0x14, "flute.png"}, {0x4A, 0x4A, "flute.png"},
+        {0x16, 0x16, "bottle.png"}, {0x2B, 0x2D, "bottle.png"}, {0x3C, 0x3D, "bottle.png"}, {0x48, 0x48, "bottle.png"},
+        {0x4E, 0x4F, "half magic.png"}, {0x3E, 0x3F, "heart container.png"}, {0x17, 0x17, "heart piece.png"},
+    };
+    for (size_t i = 0; i < sizeof PICS / sizeof PICS[0]; i++) if (item >= PICS[i].from && item <= PICS[i].to) return PICS[i].icon;
+    return NULL;
+}
+
 static int in_dungeon(const uint8_t *w) { return w[0x040C] != 0xFF ? w[0x040C] / 2 : -1; }
 
 /* The small keys of dungeon i as the player has them now: the live count inside it, else the stored one */
@@ -167,6 +207,14 @@ static void key_bits(SmzCoop *c, const uint8_t *w)
     }
     c->key_prev402 = b402;
     c->key_prev400 = b400;
+}
+
+/* Link's death, once as the game over module starts (a fairy in a bottle may still bring him back there) */
+static void death(SmzCoop *c, const uint8_t *w)
+{
+    int dead = w[0x10] == 0x12;
+    if (dead && !c->dead) push(c, SMZ_COOP_DIE, 0, 0, NULL);
+    c->dead = dead;
 }
 
 /* What changed here since the last tick, as events */
@@ -227,6 +275,7 @@ static void notice_here(SmzCoop *c, int where, int bits)
     if (!bits) return;
     c->noticed_bits |= bits;
     snprintf(c->notice, sizeof c->notice, "Opened by a partner: re-enter if you don't see it");
+    c->notice_icon = NULL;
     c->notice_seq++;
 }
 
@@ -321,6 +370,28 @@ static void apply(SmzCoop *c, uint8_t *w)
     }
 }
 
+#define MAP_HEADS 0x17900   /* $7F7900: the partners on the game's own world map (map_partners.asm) */
+
+/* The partners for the game's world map, every frame: their last place outdoors (the door they went in by while indoors),
+ * in the world the map shows, Link's map head in their seat's colour */
+static void map_heads(SmzCoop *c, uint8_t *w)
+{
+    static const uint8_t COLOUR[4] = {0x30 | 4 << 1, 0x30 | 5 << 1, 0x30 | 3 << 1, 0x30 | 1 << 1};   /* OAM palettes 4, 5, 3, 1: none looks like Link (7) */
+    for (int s = 0; s < 4; s++) {
+        const int *v = c->where[s];
+        if (c->where_on[s] && v[0] == 1 && !(v[1] & 2) && v[2] < 0x80) { c->ow_spot[s][0] = v[3]; c->ow_spot[s][1] = v[4]; c->ow_spot[s][2] = (v[1] & 1) + 1; }
+    }
+    int dark = (w[0x8A] & 0x40) != 0, n = 0;
+    for (int s = 0; s < 4 && n < 3; s++) {
+        if (s == c->seat || !c->where_on[s] || !c->ow_spot[s][2] || c->ow_spot[s][2] - 1 != dark) continue;
+        uint8_t *e = w + MAP_HEADS + 2 + 6 * n++;
+        put16(e, 0, c->ow_spot[s][0]);
+        put16(e, 2, c->ow_spot[s][1]);
+        e[4] = COLOUR[s];
+    }
+    w[MAP_HEADS] = (uint8_t)n;
+}
+
 /* An area event's overlay, step 2: the map16 cells it changed, those on screen (or near) for the ROM to draw; the rest
  * come in from the tilemap as the screen scrolls to them */
 static void ow_cells(SmzCoop *c, uint8_t *w)
@@ -353,6 +424,7 @@ static void smz3_frame(SmzCoop *c, uint8_t *w, size_t wl, const SmzTracker *t)
     if (wl < 0x18000) return;
     if (g == SMZ3_GAME_ZELDA) {
         key_bits(c, w);
+        death(c, w);
         if ((w[0x10] == 0x07 || w[0x10] == 0x09) && ++c->frame % TICK_FRAMES == 0) scan(c, w, t);
         c->settle = safe_now(w) ? c->settle + 1 : 0;
         if (c->settle >= SETTLE_FRAMES) apply(c, w);
@@ -380,7 +452,9 @@ void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker
     int playing = wram[0x10] == 0x07 || wram[0x10] == 0x09;
     c->cleared = t->cleared;
     ow_cells(c, wram);
+    map_heads(c, wram);
     key_bits(c, wram);
+    death(c, wram);
     if (playing && ++c->frame % TICK_FRAMES == 0) scan(c, wram, t);
     c->settle = safe_now(wram) ? c->settle + 1 : 0;
     if (c->settle >= SETTLE_FRAMES) apply(c, wram);
@@ -399,6 +473,7 @@ int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count)
         else if (e->kind == SMZ_COOP_MFLAG) sj_fmt(&b, "{\"t\":\"mflag\",\"o\":%d,\"m\":%d}", e->a, e->b);
         else if (e->kind == SMZ_COOP_KEY) { sj_fmt(&b, "{\"t\":\"key\",\"i\":%d,\"d\":%d,\"c\":", e->a, e->b); sj_quote(&b, e->cause); sj_add(&b, "}", 1); }
         else if (e->kind == SMZ_COOP_PING) sj_fmt(&b, "{\"t\":\"ping\",\"x\":%d,\"y\":%d}", e->a, e->b);
+        else if (e->kind == SMZ_COOP_DIE) sj_add(&b, "{\"t\":\"die\"}", 11);
         else sj_fmt(&b, "{\"t\":\"rup\",\"d\":%d}", e->a);
     }
     sj_add(&b, "]", 1);
@@ -443,6 +518,7 @@ static void partner_loc(SmzCoop *c, int j, int seat)
     const char *what = c->smz3 ? smz_coop_smz3_item_name(item) : c->sm ? smz_coop_sm_item_name(item) : item_name(item);
     if (seat < 4 && c->names[seat][0]) snprintf(c->notice, sizeof c->notice, "%s found %s", c->names[seat], what);
     else snprintf(c->notice, sizeof c->notice, "Player %d found %s", seat + 1, what);
+    c->notice_icon = c->smz3 || c->sm ? NULL : smz_coop_z3_item_icon(item);
     c->notice_seq++;
 }
 
@@ -453,12 +529,14 @@ void smz_coop_take_json(SmzCoop *c, const char *answer)
     long long seat_now = sj_int(sj_get(answer, "seat"), -1);
     if (seat_now >= 0) c->seat = (int)seat_now;
     const char *players = sj_get(sj_get(answer, "room"), "players");
-    if (players) memset(c->where_on, 0, sizeof c->where_on);
+    if (players) { memset(c->where_on, 0, sizeof c->where_on); memset(c->in_room, 0, sizeof c->in_room); }
     for (const char *p = sj_first(players); p; p = sj_next(p)) {
         int s = (int)sj_int(sj_get(p, "seat"), -1);
         if (s < 0 || s >= 4) continue;
         sj_str(sj_get(p, "name"), c->names[s], sizeof c->names[s]);
         const char *w = sj_get(p, "where"), *away = sj_get(p, "away");
+        c->in_room[s] = 1;
+        c->away[s] = away && !strncmp(away, "true", 4);
         if (!w || (away && !strncmp(away, "true", 4))) continue;
         static const char *const K[5] = {"g", "w", "a", "x", "y"};
         for (int k = 0; k < 5; k++) c->where[s][k] = (int)sj_int(sj_get(w, K[k]), 0);
@@ -501,12 +579,19 @@ void smz_coop_take_json(SmzCoop *c, const char *answer)
             int i = (int)sj_int(sj_get(e, "i"), -1);
             if (i >= 0 && i < SMZ_COOP_KEYS) { c->key_room[i] = (int)sj_int(sj_get(e, "k"), 0); c->key_new[i] = 1; }
         } else if (!strcmp(kind, "rup") && !mine) c->rup_in += (int)sj_int(sj_get(e, "d"), 0);
+        else if (!strcmp(kind, "die") && !mine && !state && seat >= 0 && seat < 4) {   /* a reconnect's log holds old ones too */
+            if (c->names[seat][0]) snprintf(c->notice, sizeof c->notice, "%s died", c->names[seat]);
+            else snprintf(c->notice, sizeof c->notice, "Player %d died", seat + 1);
+            c->notice_icon = NULL;
+            c->notice_seq++;
+        }
         else if (!strcmp(kind, "ping") && !mine && !state && seat >= 0 && seat < 4) {   /* a reconnect's log holds old pings: not shown */
             c->ping_x[seat] = (int)sj_int(sj_get(e, "x"), 0);
             c->ping_y[seat] = (int)sj_int(sj_get(e, "y"), 0);
             c->ping_seq[seat]++;
             if (c->names[seat][0]) snprintf(c->notice, sizeof c->notice, "%s marked the map", c->names[seat]);
             else snprintf(c->notice, sizeof c->notice, "Player %d marked the map", seat + 1);
+            c->notice_icon = NULL;
             c->notice_seq++;
         }
     }

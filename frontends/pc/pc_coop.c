@@ -296,11 +296,19 @@ void coop_poll_done(int count, const char *answer)
     unlock();
 }
 
-int coop_notice(char *out, size_t cap)
+int coop_players(char *out, size_t cap)
+{
+    lock();
+    int n = co.on ? smz_coop_players(&co, out, cap) : 0;
+    unlock();
+    return n;
+}
+
+int coop_notice(char *out, size_t cap, const char **icon)
 {
     lock();
     int fresh = co.on && co.notice_seq != co_shown;
-    if (fresh) { co_shown = co.notice_seq; snprintf(out, cap, "%s", co.notice); }
+    if (fresh) { co_shown = co.notice_seq; snprintf(out, cap, "%s", co.notice); *icon = co.notice_icon; }
     unlock();
     return fresh;
 }

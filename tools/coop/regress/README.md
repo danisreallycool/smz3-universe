@@ -24,7 +24,7 @@ They come from a real game and never go into the repository. Screenshots and map
 `build/coop-regress/out`.
 
 Point it at a staging server, not production. The server makes at most 30 rooms an hour for one address, and refused
-tries count too. A full run uses about 38 rooms: run it in two halves (name the scenarios) with a restart in between.
+tries count too. A full run uses about 42 rooms: run it in two halves (name the scenarios) with a restart in between.
 
 ## Two kinds of case
 
@@ -64,6 +64,9 @@ new player in a seat someone left got the log's events of that seat, took them f
 | restart | a player's game is closed and opened again from an older save: back in the room, it gets what was found meanwhile, once |
 | away | a player stops polling: after 15 s the others no longer show them; back, they show again and get what was found |
 | leave | a player leaves for good and a new one takes the seat: the new one starts with everything, the leaver's finds too |
+| map_head | one player opens the game's world map: the partner's head is on it where the partner is, in the seat's colour |
+| died | a player dies: the partner is told once |
+| older_save | a player finds two chests, then the game is opened again from a save made before them: they come back from the room |
 
 The game itself was checked frame by frame for the other keys: a key from a chest or from the floor comes in the
 frame its bit is set, so it goes out with its cause.

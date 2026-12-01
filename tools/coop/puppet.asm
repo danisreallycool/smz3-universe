@@ -55,6 +55,7 @@ org $B88100
 PuppetFrame:
     JSL $A18000          ; the frame hook this one follows (z3_rom_coop_hooks fills it in)
     JSL LiveOpen
+    JSL MapPartners
     PHP
     SEP #$30
     PHB : LDA.b #$7E : PHA : PLB
@@ -204,4 +205,5 @@ PuppetNMI:
     RTS
 
 incsrc "live_open.asm"
+incsrc "map_partners.asm"
 incsrc "puppet_marker_tiles.asm"

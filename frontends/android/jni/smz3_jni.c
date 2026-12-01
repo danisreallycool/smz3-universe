@@ -1969,15 +1969,29 @@ JNIEXPORT void JNICALL NATIVE(coopPollDone)(JNIEnv *env, jclass cls, jstring ans
     (*env)->ReleaseStringUTFChars(env, answer, a);
 }
 
-/* The newest "Name found X" not shown yet, else null */
+/* The newest "Name found X" not shown yet, else null; a found item's picture comes first, then a tab ("hookshot.png\t...") */
 JNIEXPORT jstring JNICALL NATIVE(coopNotice)(JNIEnv *env, jclass cls)
 {
-    char t[96];
+    char t[128];
     pthread_mutex_lock(&g_co_lock);
     int fresh = g_co.on && g_co.notice_seq != g_co_shown;
-    if (fresh) { g_co_shown = g_co.notice_seq; snprintf(t, sizeof t, "%s", g_co.notice); }
+    if (fresh) {
+        g_co_shown = g_co.notice_seq;
+        if (g_co.notice_icon) snprintf(t, sizeof t, "%s\t%s", g_co.notice_icon, g_co.notice);
+        else snprintf(t, sizeof t, "%s", g_co.notice);
+    }
     pthread_mutex_unlock(&g_co_lock);
     return fresh ? (*env)->NewStringUTF(env, t) : NULL;
+}
+
+/* A co-op run's players for the RUN tab ("Ana (you), Bob"), else null */
+JNIEXPORT jstring JNICALL NATIVE(coopPlayers)(JNIEnv *env, jclass cls)
+{
+    char t[128];
+    pthread_mutex_lock(&g_co_lock);
+    int n = g_co.on ? smz_coop_players(&g_co, t, sizeof t) : 0;
+    pthread_mutex_unlock(&g_co_lock);
+    return n ? (*env)->NewStringUTF(env, t) : NULL;
 }
 
 /* A co-op mark on the tracker map (half-size map pixels), at most one a second */

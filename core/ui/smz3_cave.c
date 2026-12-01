@@ -6,6 +6,7 @@
 #define BG1_MAP 0x4000
 #define PALETTE 0xC500
 #define CHARS 0x4000           /* BG12NBA $22: both layers' 4bpp tiles start at word $2000 */
+#define ATTRS 0x12000          /* $7F2000: the room's collision, a byte per 8 x 8 tile, 64 x 64 */
 
 static int u16(const uint8_t *w, int a) { return w[a] | w[a + 1] << 8; }
 
@@ -71,6 +72,42 @@ static int seen_quads(const uint8_t *w)
     return q;
 }
 
+/* The quadrants Link can walk to from where he stands, through anything but walls ($01) on the room's collision map, and
+ * from a door across its frame to the door on the other side: the room's real parts, seen or not yet (an unused quadrant
+ * has walls drawn too, but nothing leads into it). */
+static int door(int attr) { return (attr & 0xF0) == 0x80 || (attr & 0xF0) == 0xF0; }   /* doorways, and doors with locks */
+
+static int reach_quads(const uint8_t *w, size_t wl)
+{
+    if (wl < ATTRS + 0x1000) return 0;
+    const uint8_t *a = w + ATTRS;
+    static uint8_t seen[64 * 64];
+    static uint16_t todo[64 * 64];
+    int tx = (u16(w, 0x22) & 0x1FF) / 8 + 1, ty = ((u16(w, 0x20) & 0x1FF) + 12) / 8;   /* the middle of his feet */
+    if (tx > 63 || ty > 63 || a[ty * 64 + tx] == 0x01) return 0;
+    memset(seen, 0, sizeof seen);
+    int n = 0, cells[4] = {0};
+    todo[n++] = (uint16_t)(ty * 64 + tx);
+    seen[ty * 64 + tx] = 1;
+    while (n) {
+        int t = todo[--n], x = t & 63, y = t >> 6;
+        cells[(y >> 5) * 2 + (x >> 5)]++;
+        static const int D[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int k = 0; k < 4; k++)
+            for (int step = 1; step <= (door(a[t]) ? 5 : 1); step++) {   /* a door goes on through its frame to the next part */
+                int nx = x + D[k][0] * step, ny = y + D[k][1] * step;
+                if (nx < 0 || nx > 63 || ny < 0 || ny > 63) break;
+                int u = ny * 64 + nx;
+                if (a[u] == 0x01 || (step > 1 && !door(a[u]))) continue;
+                if (!seen[u]) { seen[u] = 1; todo[n++] = (uint16_t)u; }
+                break;
+            }
+    }
+    int q = 0;
+    for (int i = 0; i < 4; i++) if (cells[i] >= 32) q |= 1 << i;   /* more than a doorway's few tiles */
+    return q;
+}
+
 static void crop(SmzCaveRoom *r)
 {
     r->x0 = r->quads & 5 ? 0 : 256; r->x1 = r->quads & 10 ? 512 : 256;
@@ -95,7 +132,7 @@ int smz_cave_capture(SmzCave *c, const uint8_t *w, size_t wl, const uint8_t *vra
     SmzCaveRoom *r = &c->r[slot];
     r->used = c->clock;
     r->visit = c->visit;
-    int q = r->quads | seen_quads(w);
+    int q = r->quads | seen_quads(w) | (r->sum != sum ? reach_quads(w, wl) : 0);
     if (q != r->quads) { r->quads = q; crop(r); c->seq++; }
     if (r->sum == sum) return slot;
     r->sum = sum;

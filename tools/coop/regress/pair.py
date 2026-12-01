@@ -966,6 +966,47 @@ def sc_play_key_chest_both(room, a, b, check, out):
           'A %d B %d' % (a.peek(SAVE + 0x36F)[0], b.peek(SAVE + 0x36F)[0]))
 
 
+def sc_map_head(room, a, b, check, out):
+    """B opens the game's world map while A is outdoors: B's map has A's head where A is, in seat 0's colour."""
+    a.state('ow30.state'); b.state('ow28.state')
+    room.sync(rounds=3)
+    ax, ay = a.peek16(0x22), a.peek16(0x20)
+    b.cmd('press 0x200 6')
+    b.run(150)
+    room.sync(rounds=2)
+    b.run(2)
+    h = b.peek(0x17900, 8)
+    b.shot(out + '/map_head_b.bmp')
+    check('map_head', "B's map has one head, at A's place", h[0] == 1 and h[2] | h[3] << 8 == ax and h[4] | h[5] << 8 == ay,
+          ' '.join('%02X' % x for x in h) + ' A at %d,%d' % (ax, ay))
+    check('map_head', 'the head is in the colour of seat 0', h[6] == 0x38, '%02X' % h[6])
+
+
+def sc_died(room, a, b, check, out):
+    """A dies: B is told once."""
+    a.state('ow30.state'); b.state('house2.state')
+    room.sync()
+    n = len(b.notices)
+    a.poke(0x10, 0x12)
+    a.run(4)
+    room.sync(rounds=3)
+    told = [t for t in b.notices[n:] if 'died' in t]
+    check('died', 'B is told A died, once', len(told) == 1, '; '.join(b.notices[n:]))
+
+
+def sc_older_save(room, a, b, check, out):
+    """B finds two chests, then the game is opened again from a save made before: B gets them back from the room."""
+    a.state('house2.state'); b.state('sw58.state')
+    room.sync()
+    b.poke16(SAVE + 0x57 * 2, room_word(b, 0x57) | 0x0030)
+    b.run(40)
+    room.sync(rounds=4, frames=80)
+    check('older_save', 'A has the chests B found', room_word(room.sims[0], 0x57) & 0x30 == 0x30, '%04X' % room_word(room.sims[0], 0x57))
+    b = room.restart(1, 'sw58.state', room.exe, room.lab)
+    room.sync(rounds=4, frames=80)
+    check('older_save', 'B has its own chests again after the older save', room_word(b, 0x57) & 0x30 == 0x30, '%04X' % room_word(b, 0x57))
+
+
 SCENARIOS = [
     ('chest_same_room', sc_chest_same_room, None),
     ('door_same_room', sc_door_same_room, None),
@@ -1006,6 +1047,9 @@ SCENARIOS = [
     ('restart', sc_restart, None),
     ('away', sc_away, None),
     ('leave', sc_leave, 2),
+    ('map_head', sc_map_head, None),
+    ('died', sc_died, None),
+    ('older_save', sc_older_save, None),
 ]
 SEATS = {'three_seats': 3, 'leave': 3}
 OPTIONS = {'rupees_own': {'rupees': 'own'}}

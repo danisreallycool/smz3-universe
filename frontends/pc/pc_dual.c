@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pc_coop.h"
 #include "pc_dual.h"
 #include "pc_gfx.h"
 #include "pc_hints.h"
@@ -322,6 +323,12 @@ static void run_left(float x, float top, float cw, float h)
     if (F.race) {
         gfx_text(x, y, 12 * u, DIM, 0, "RACE"); y += 16 * u;
         y = race_lanes(F.race, x, y, cw, u) + 6 * u;
+    }
+    char players[128];
+    if (coop_players(players, sizeof players)) {
+        gfx_text(x, y, 12 * u, DIM, 0, "CO-OP"); y += 16 * u;
+        float px = fit_px(players, cw, 13 * u, 9 * u);
+        gfx_text(x, y, px, TEXT, 0, cut_text(players, cw, px)); y += 20 * u;
     }
     if ((smz3_sm_alone() || smz3_z3_alone()) && settings_seed_code()) {   /* a single game: its seed hash where the other game's count goes */
         if (run_hash[0] && smz3_z3_alone() && map_hash_icons(R, x, y - 2 * u, fminf(24 * u, cw / 6), run_hash) > 0) y += 29 * u;

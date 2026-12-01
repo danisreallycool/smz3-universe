@@ -1370,7 +1370,7 @@ new file mode 100644
 index 0000000..a28fecb
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,212 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1526,11 +1526,19 @@ index 0000000..a28fecb
 +    unlock();
 +}
 +
-+bool smzCoopNotice(char *out, size_t cap)
++int smzCoopPlayers(char *out, size_t cap)
++{
++    lock();
++    int n = co.on ? smz_coop_players(&co, out, cap) : 0;
++    unlock();
++    return n;
++}
++
++bool smzCoopNotice(char *out, size_t cap, const char **icon)
 +{
 +    lock();
 +    bool fresh = co.on && co.notice_seq != coShown;
-+    if (fresh) { coShown = co.notice_seq; snprintf(out, cap, "%s", co.notice); }
++    if (fresh) { coShown = co.notice_seq; snprintf(out, cap, "%s", co.notice); *icon = co.notice_icon; }
 +    unlock();
 +    return fresh;
 +}
@@ -1580,7 +1588,7 @@ new file mode 100644
 index 0000000..2c4c994
 --- /dev/null
 +++ b/source/smz3coop.h
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,38 @@
 +#ifndef SMZ3COOP_H
 +#define SMZ3COOP_H
 +
@@ -1608,8 +1616,10 @@ index 0000000..2c4c994
 +void smzCoopPollFields(char *out, size_t cap, int *count);
 +// A poll the server answered (200).
 +void smzCoopPollDone(int count, const char *answer);
-+// true with the newest "Name found X" not shown yet.
-+bool smzCoopNotice(char *out, size_t cap);
++// true with the newest "Name found X" not shown yet; icon: the found item's tracker picture ("hookshot.png"), NULL for none.
++bool smzCoopNotice(char *out, size_t cap, const char **icon);
++// A co-op run's players for RUN ("Ana (you), Bob"): how many, 0 when no co-op run is on.
++int smzCoopPlayers(char *out, size_t cap);
 +// The partners the last poll placed (in the room, not away): their seats and smz_coop_where's numbers; returns how many.
 +int smzCoopPartners(int seat[3], int where[3][5]);
 +// Co-op marks on the tracker map (half-size map pixels): send one (at most one a second), and the ones shown now (10 s each).
@@ -3890,7 +3900,7 @@ new file mode 100644
 index 0000000..254cbf9
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7264 @@
+@@ -0,0 +1,7283 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -3972,7 +3982,7 @@ index 0000000..254cbf9
 +#define SPRITE_ROMFS "romfs:/smz3/sprites"   // the community sprites shipped in the app
 +#define GOALS_DIR SMZ_DIR "/goals"   // the world goal icons cut from the base ROMs
 +
-+static bool gChallenge = false;   // the run being played is a daily challenge: no fast forward
++static bool gChallenge = false;   // a daily challenge or a co-op room's run: no fast forward, rewind or save states
 +static bool gRewindRun = false;   // the run being played allows rewind (an option of offline runs)
 +static int gPlaySlot = -1;   // slot of the run being played
 +static bool gRunStates, gNextStates, gNextLoadState;   // the run being played (the next one) keeps an auto state; the next one starts from it
@@ -4374,6 +4384,14 @@ index 0000000..254cbf9
 +    else if (!strcmp(key, "logo_big")) snprintf(path, sizeof path, "romfs:/smz3/logo_big.pv");   // and on the carousel's card, drawn at its own size
 +    else if (!strncmp(key, "reward/", 7)) snprintf(path, sizeof path, "romfs:/smz3/icons/%.24s_boss_token.pv", key + 7);   // a boss token
 +    else if (!strncmp(key, "flag/", 5)) snprintf(path, sizeof path, "romfs:/smz3/flags/%.2s.pv", key + 5);   // a country flag
++    else if (!strncmp(key, "item/", 5)) {   // "item/zora's flippers.png": the tracker's picture of the item
++        char k[40];
++        snprintf(k, sizeof k, "%s", key + 5);
++        char *dot = strrchr(k, '.');
++        if (dot) *dot = 0;
++        for (char *c = k; *c; c++) if (*c == ' ') *c = '_';
++        snprintf(path, sizeof path, "romfs:/smz3/icons/%s.pv", k);
++    }
 +    else if (!strncmp(key, "goal/", 5)) {   // "goal/boss/kraid": the app's goals/boss_kraid, or the sprite cut from the ROM
 +        char k[40];
 +        snprintf(k, sizeof k, "%s", key + 5);
@@ -7358,7 +7376,8 @@ index 0000000..254cbf9
 +    fillAlpha(0, 0, 320, 240, 0x05080C, 170);
 +    fill(40, 88, 280, 150, 0x2C4A5E);
 +    fill(41, 89, 279, 149, 0x0C1A24);
-+    const char *why = curSlot >= 0 && smzOnlineSlotKind(curSlot) > 0 ? "Ladder runs don't allow them"
++    const char *why = curSlot == SMZ_COOP_SLOT ? "Co-op doesn't allow them"
++                    : curSlot >= 0 && smzOnlineSlotKind(curSlot) > 0 ? "Ladder runs don't allow them"
 +                    : rg.on ? "Races don't allow them"
 +                    : gChallenge || curSlot == SMZ_DAILY_SLOT ? "The daily doesn't allow them" : "This run was made without them";
 +    text(40, 100, 0xE8ECF2, "No save states", HALIGN_CENTER, 280);
@@ -7898,6 +7917,12 @@ index 0000000..254cbf9
 +    text(x + pw + 6, y + 15, theme.text, s);
 +    y += 36;
 +    bool bars = !daily && !goalsRun;   // a challenge shows what it asks for instead
++    char players[128];
++    if (smzCoopPlayers(players, sizeof players)) {   // a co-op run: who plays it
++        text(x, y, theme.dim, "CO-OP");
++        textFit(x, y + 13, cw, theme.text, players);
++        y += 31;
++    }
 +    if (daily) y = drawDailyBlock(x, y, cw);
 +    else if (goalsRun) y = drawGoals(x, y, cw);
 +    else if (rg.on) y = drawRaceStandings(x, y, cw);   // the race as a horse race
@@ -8748,7 +8773,8 @@ index 0000000..254cbf9
 +// A server time as this 3DS's day and hour: its clock is local time.
 +static void raceWhen(int64_t ms, char *out, size_t cap) { smz_race_when(ms - rg.room.offset, out, cap); }
 +
-+static void raceNews(const char *text) { snprintf(rg.news, sizeof rg.news, "%.95s", text); rg.newsUntil = osGetTime() + 4000; rg.newsSeq++; uiCueSound(UI_CUE_OPEN); }
++static char newsIcon[40];   // the news's picture ("item/hookshot.png", a co-op partner's find), "" for none
++static void raceNews(const char *text) { snprintf(rg.news, sizeof rg.news, "%.95s", text); rg.newsUntil = osGetTime() + 4000; rg.newsSeq++; newsIcon[0] = 0; uiCueSound(UI_CUE_OPEN); }
 +
 +// A pause can be asked in the Full game, once it started and before anyone finished, with no other vote open.
 +static bool raceCanPause()
@@ -8858,7 +8884,8 @@ index 0000000..254cbf9
 +    static unsigned frames;
 +    if (++frames % 10) return;
 +    char m[96];
-+    if (smzCoopNotice(m, sizeof m)) raceNews(m);
++    const char *icon = NULL;
++    if (smzCoopNotice(m, sizeof m, &icon)) { raceNews(m); if (icon) snprintf(newsIcon, sizeof newsIcon, "item/%.32s", icon); }
 +    static SmzRace room;
 +    static char ans[32768];
 +    for (int k; (k = smzRaceTake(ans, sizeof ans)) >= 0;) {
@@ -9501,9 +9528,11 @@ index 0000000..254cbf9
 +    if (!overlayNews()) return;
 +    char cut[96];
 +    ui3dsEllipsize(rg.news, cut, sizeof cut, cvW * 6 / 10);
-+    int w = ui3dsGetStringWidth(cut);
++    const Preview *pic = newsIcon[0] ? getPreview(newsIcon) : NULL;
++    int w = ui3dsGetStringWidth(cut) + (pic ? 20 : 0);
 +    cvRect(cvW - w - 22, 6, cvW - 6, 26, 0x080B11, 215);
 +    cvRect(cvW - w - 22, 6, cvW - w - 20, 26, 0x4FC3F7, 255);
++    if (pic) cvIcon(pic, cvW - w - 16, 8, 16);
 +    cvText(cvW - 12, 9, 13, 0xE8ECF2, 255, cut, 2);
 +}
 +
@@ -10140,7 +10169,7 @@ index 0000000..254cbf9
 +        smz_goal_from_settings(r0.settings, &trk.goal);   // a daily challenge or a Draft ends at its goal
 +        trk.counts = &goalc;   // a Draft's kills and rupees goals
 +        if (curSlot == SMZ_DAILY_SLOT) trk.min_end_ms = SMZ_DAILY_MIN_MS;   // the server takes no daily time under this
-+        gChallenge = strstr(r0.settings, "\"challenge\":true") != NULL;
++        gChallenge = strstr(r0.settings, "\"challenge\":true") != NULL || curSlot == SMZ_COOP_SLOT;   // co-op: a state loaded would lose what came since
 +        rewindFree();
 +        gRewindRun = strstr(r0.settings, "\"rewind\":true") && !gChallenge && !(curSlot >= 0 && smzOnlineSlotKind(curSlot) >= 1);
 +        int kind = curSlot >= 0 ? smzOnlineRunMode(curSlot) : 0;   // the mode, online or not

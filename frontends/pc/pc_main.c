@@ -911,7 +911,8 @@ static void detach(void *(*fn)(void *), void *arg)
 static void refill_slots(void) { store_fill_slots(&ui); for (int i = 0; i < UI_SLOTS; i++) ui_set_slot_online(&ui, i, online_slot_kind(i + 1)); }
 static char g_note[200];
 static Uint32 g_note_until;
-static void note(const char *msg) { snprintf(g_note, sizeof g_note, "%s", msg); g_note_until = SDL_GetTicks() + 6000; }
+static const char *g_note_icon;   /* an item picture before the note (a partner's find), NULL for none */
+static void note(const char *msg) { snprintf(g_note, sizeof g_note, "%s", msg); g_note_until = SDL_GetTicks() + 6000; g_note_icon = NULL; }
 
 #ifdef __EMSCRIPTEN__
 /* Files the page put in /incoming (picked or dropped) are taken like a file dropped on the window */
@@ -2362,7 +2363,9 @@ static void play(int slot, int game_save_only)
     if (!ok) { note("the emulator could not load the ROM"); return; }
 
     /* runs that send a time online (the ladders, the daily challenge) and finished runs never allow states, whatever their options */
-    int states = json_flag(run.settings, "saveStates", 0) && !online_slot_kind(slot + 1) && !strstr(run.settings, "\"challenge\":true");
+    /* a co-op run neither: a state taken back would lose what came from the partners since (they are not given again) */
+    int coop_run = slot + 1 == COOP_SLOT;
+    int states = json_flag(run.settings, "saveStates", 0) && !online_slot_kind(slot + 1) && !strstr(run.settings, "\"challenge\":true") && !coop_run;
     int qslot = 0;
     size_t sl;
     uint8_t *sram = emu_sram(&sl);
@@ -2425,7 +2428,7 @@ static void play(int slot, int game_save_only)
     Uint32 next_ping = SDL_GetTicks() + 15000;   /* a ranked monthly or weekly run counts as played: soon, then every 4 minutes */
     smz_goal_from_settings(run.settings, &trk.goal);   /* a daily challenge or a Draft ends at its goal */
     trk.counts = &g_goalc;
-    int challenge = strstr(run.settings, "\"challenge\":true") != NULL;   /* no fast forward (save states are off in its settings) */
+    int challenge = strstr(run.settings, "\"challenge\":true") != NULL || coop_run;   /* no fast forward (nor states, above) */
     /* rewind, only when the run asks for it and sends nothing online: a state every frame for up to a minute, packed as
      * the changes between frames; without it nothing is kept or saved */
     size_t rw_size = emu_state_size();
@@ -2679,7 +2682,7 @@ static void play(int slot, int game_save_only)
                         else if (hk == HK_SAVE) quick_state(slot, qslot, 1);
                         else if (quick_state(slot, qslot, 0)) trk.state_loaded = 3;
                     } else if (hk == HK_NEXT) { qslot = (qslot + 1) % QSLOTS; char m[32]; snprintf(m, sizeof m, "Save slot %d", qslot + 1); note(m); }
-                    else if (hk == HK_FAST && challenge) note(rg.on ? rg.draft ? "No fast forward in an online draft" : "No fast forward in an online race" : "No fast forward in a daily challenge");
+                    else if (hk == HK_FAST && challenge) note(coop_run ? "No fast forward in co-op" : rg.on ? rg.draft ? "No fast forward in an online draft" : "No fast forward in an online race" : "No fast forward in a daily challenge");
                     else if (hk == HK_REWIND) { if (!rw) note("Rewind is off in this run"); else if (!finished) rw_cmd = 3; }
                     else if (hk == HK_LEAVE) { if (finished) exit_at = SDL_GetTicks(); else leaving = 1; }
                     if (hk >= 0) continue;
@@ -2867,7 +2870,7 @@ static void play(int slot, int game_save_only)
         {   /* one window: say why fast forward does nothing (the hotkeys say it with two) */
             static int ff_was;
             int want = !win2 && ((ffk != SDLK_UNKNOWN && keys[SDL_GetScancodeFromKey(ffk)]) || pad_ff);
-            if (want && !ff_was && challenge && !show && !opts && !leaving && !rw_open && !done_popup && !fail_popup && !rg.card) note(rg.on ? rg.draft ? "No fast forward in an online draft" : "No fast forward in an online race" : "No fast forward in a daily challenge");
+            if (want && !ff_was && challenge && !show && !opts && !leaving && !rw_open && !done_popup && !fail_popup && !rg.card) note(coop_run ? "No fast forward in co-op" : rg.on ? rg.draft ? "No fast forward in an online draft" : "No fast forward in an online race" : "No fast forward in a daily challenge");
             ff_was = want;
         }
         int ff = settings_ff_speed(), frames = fast ? ff : 1;
@@ -2922,7 +2925,8 @@ static void play(int slot, int game_save_only)
                 smz_counters_tick(&g_goalc, trk.started ? (int)trk.game : 0, wram, wl, sram, sl, (int)(trk.zelda_cleared + trk.metroid_cleared));
                 if (trk.started) wg_tick();
                 char coop_news[96];
-                if (coop_notice(coop_news, sizeof coop_news)) note(coop_news);
+                const char *news_icon = NULL;
+                if (coop_notice(coop_news, sizeof coop_news, &news_icon)) { note(coop_news); g_note_icon = news_icon; }
                 if (trk.save_changed && store_write(store_path("runs/slot%d.srm", slot + 1), sram, sl) == 0) sync_own(slot, SMZ_SYNC_SRM, sram, sl);
                 if (daily && trk.started && smz_daily_note_began(&dr, online_now_ms())) online_daily_save(&dr);   /* the clock starts with the game, as in the ladder */
                 if (rg.on && trk.started && ((trk.boss_mask & ~rg.bosses) || (trk.crystal_mask & 0x7F & ~rg.crystals))) {   /* news for the rivals */
@@ -3102,9 +3106,12 @@ static void play(int slot, int game_save_only)
             const char *msg = SDL_GetTicks() < hint_until ? hint_note : SDL_GetTicks() < g_note_until ? g_note : NULL;
             if (msg && !show && !rw_open) {
                 char fm[256];
-                float u = wh / 720.0f, px = fit_text(fm, sizeof fm, msg, 22 * u, gw - 68 * u), tw2 = gfx_text_width(px, fm);
-                gfx_rect(gx + (gw - tw2) / 2 - 14 * u, wh - 64 * u, tw2 + 28 * u, 40 * u, (SDL_Color){0x08, 0x0B, 0x11, 215});
-                gfx_text(gx + gw / 2, wh - 44 * u - px / 2, px, msg == hint_note ? C(0xF2, 0xA3, 0x3A) : C(0xE8, 0xEC, 0xF2), 1, fm);
+                SDL_Texture *ic = msg == g_note && g_note_icon ? map_item_icon(ren, g_note_icon) : NULL;
+                float u = wh / 720.0f, is = ic ? 34 * u : 0, px = fit_text(fm, sizeof fm, msg, 22 * u, gw - 68 * u - is), tw2 = gfx_text_width(px, fm);
+                float bx = gx + (gw - tw2 - is) / 2 - 14 * u;
+                gfx_rect(bx, wh - 64 * u, tw2 + is + 28 * u, 40 * u, (SDL_Color){0x08, 0x0B, 0x11, 215});
+                if (ic) { SDL_SetTextureAlphaMod(ic, 255); SDL_FRect d = {bx + 12 * u, wh - 58 * u, 28 * u, 28 * u}; SDL_RenderCopyF(ren, ic, NULL, &d); }
+                gfx_text(gx + gw / 2 + is / 2, wh - 44 * u - px / 2, px, msg == hint_note ? C(0xF2, 0xA3, 0x3A) : C(0xE8, 0xEC, 0xF2), 1, fm);
             }
         }
         Uint32 tip_age = SDL_GetTicks() - tracker_tip_at;

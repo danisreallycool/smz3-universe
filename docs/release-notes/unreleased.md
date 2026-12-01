@@ -24,4 +24,12 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
 - 3DS: the 3D slider no longer turns on fast forward.
 - A Link to the Past: the tracker map shows the cave or house you are in, drawn from the game as you see it (the parts
   of a room you have had on screen, and the rooms of a cave you walk through), with you and your co-op partners on it.
-  It shows while the map follows you; move the map to see the world (PC, browser, Android and 3DS).
+  It shows while the map follows you; move the map to see the world (PC, browser, Android and 3DS). A room shows every
+  part you can walk to from where you stand, not only the parts you have seen.
+- Co-op runs have no fast forward, rewind or save states, as in Championship. Saving in the game works as always, and
+  a game opened from an older save gets back from the room everything found since.
+- In co-op the game's own world map (X) shows your partners as Link's head in their seat's colour, where they are, or
+  where they went in while they are indoors.
+- In co-op a partner's death shows "Name died", and a partner's find shows the item's picture beside the note.
+- In co-op the tracker's RUN tab shows CO-OP and the room's players by their online names, with "(you)" and "(away)".
+- Android, one screen in landscape with a controller: the map around you at the bottom of the left panel, as on PC.

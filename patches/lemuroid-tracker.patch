@@ -333,7 +333,7 @@ new file mode 100644
 index 0000000..b05ce34
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt
-@@ -0,0 +1,536 @@
+@@ -0,0 +1,554 @@
 +package com.swordfish.lemuroid.app.mobile.feature.game
 +
 +import androidx.compose.ui.text.style.TextOverflow
@@ -355,6 +355,7 @@ index 0000000..b05ce34
 +import androidx.compose.foundation.layout.WindowInsets
 +import androidx.compose.foundation.layout.safeDrawing
 +import androidx.compose.foundation.layout.windowInsetsPadding
++import androidx.compose.foundation.layout.aspectRatio
 +import androidx.compose.foundation.layout.fillMaxHeight
 +import androidx.compose.foundation.layout.fillMaxSize
 +import androidx.compose.foundation.layout.fillMaxWidth
@@ -506,7 +507,7 @@ index 0000000..b05ce34
 +                val panelsOff by com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3ScreenMode.panelsOff.collectAsState()
 +                if (side >= 90.dp && panelsOff != true) {
 +                    snapshot?.let { s ->
-+                        SidePanelLeft(s, Modifier.align(Alignment.CenterStart).width(side).fillMaxHeight())
++                        SidePanelLeft(s, Modifier.align(Alignment.CenterStart).width(side).fillMaxHeight(), map = !touchVisible)
 +                        SidePanelRight(s, Modifier.align(Alignment.CenterEnd).width(side).fillMaxHeight())
 +                    }
 +                }
@@ -644,7 +645,7 @@ index 0000000..b05ce34
 +}
 +
 +@Composable
-+private fun SidePanelLeft(s: Smz3Snapshot, modifier: Modifier) {
++private fun SidePanelLeft(s: Smz3Snapshot, modifier: Modifier, map: Boolean) {
 +    Column(modifier.background(PANEL).padding(12.dp)) {
 +        // everything in the top rows: the pad's L button sits over the middle of the panel
 +        Text(percent(s), color = GOLD, fontSize = 30.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
@@ -678,6 +679,23 @@ index 0000000..b05ce34
 +                factory = { com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3RaceTrack(it) },
 +                update = { it.tag = s; it.update() },
 +                modifier = Modifier.fillMaxWidth(),
++            )
++        }
++        if (map) {   // no touch pad over the corner: the map around the player at the bottom, as on PC
++            Spacer(Modifier.weight(1f))
++            androidx.compose.ui.viewinterop.AndroidView(
++                factory = { com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3MapView(it, follow = true) },
++                update = { m ->
++                    m.setTheme(com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Theme.forGame(if (s.started) s.game else 0, com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3Theme.ZELDA))
++                    m.setVisibleChecks(s.help.visibleChecks)
++                    m.setCleared(s.cleared, s.inLogic)
++                    m.setDungeon(s.dungeonLive, s.dungeonData, !s.discoveredOnly)
++                    m.setDiscovery(s.position, s.seen, s.discoveredOnly)
++                    m.setBosses(s.bosses)
++                    m.setPartners(s.partners)
++                    m.setCave(s.cave)
++                },
++                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
 +            )
 +        }
 +    }
@@ -4042,7 +4060,7 @@ index 6d06420..807609f 100644
                      baseGameScreenViewModel.retroGameView.retroGameView?.audioEnabled,
                  )
 -                this.putExtra(GameMenuContract.EXTRA_FAST_FORWARD_SUPPORTED, system.fastForwardSupport)
-+                this.putExtra(GameMenuContract.EXTRA_FAST_FORWARD_SUPPORTED, system.fastForwardSupport && !Smz3Hotkeys.challengeRun(this@BaseGameActivity))
++                this.putExtra(GameMenuContract.EXTRA_FAST_FORWARD_SUPPORTED, system.fastForwardSupport && !Smz3Hotkeys.noFastForwardRun(this@BaseGameActivity))
                  this.putExtra(
                      GameMenuContract.EXTRA_FAST_FORWARD,
                      (baseGameScreenViewModel.retroGameView.retroGameView?.frameSpeed ?: 1) > 1,
@@ -4263,7 +4281,7 @@ index 8f91e6c..0bdf7f6 100644
 +
 +    /** Same path as the fast-forward hotkey: the configured speed, the run clock scaled with it, none in a daily challenge. */
 +    fun setFastForward(enabled: Boolean): Boolean {
-+        if (enabled && Smz3Hotkeys.challengeRun(appContext)) {
++        if (enabled && Smz3Hotkeys.noFastForwardRun(appContext)) {
 +            sideEffects.showToast(Smz3Hotkeys.noFastForward())
 +            return false
 +        }
@@ -6535,7 +6553,7 @@ new file mode 100644
 index 0000000..28aa8c3
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Hotkeys.kt
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,225 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -6655,7 +6673,7 @@ index 0000000..28aa8c3
 +
 +    /** Save states are a per-run option ("Save states" in the QoL tab), off unless the run was created with it on, and never on an online ladder run. */
 +    fun saveStatesAllowed(context: Context): Boolean {
-+        if (noAutosave(context)) return false
++        if (noAutosave(context) || coopRun(context)) return false
 +        val run = RunStore.activeSlot(context)?.let { RunStore.load(context, it) } ?: return true
 +        return runCatching { org.json.JSONObject(run.settings).optBoolean("saveStates", false) }.getOrDefault(false)
 +    }
@@ -6663,6 +6681,7 @@ index 0000000..28aa8c3
 +    /** A daily challenge run (its settings have "challenge":true): no fast forward. */
 +    /** Why fast forward is refused in a [challengeRun]. */
 +    fun noFastForward(): String = when {
++        coopOn -> "No fast forward in co-op"
 +        Smz3RaceState.on && Smz3RaceState.draft -> "No fast forward in an online draft"
 +        Smz3RaceState.on -> "No fast forward in an online race"
 +        else -> "No fast forward in a daily challenge"
@@ -6671,6 +6690,17 @@ index 0000000..28aa8c3
 +    fun challengeRun(context: Context): Boolean {
 +        val run = RunStore.activeSlot(context)?.let { RunStore.load(context, it) } ?: return false
 +        return runCatching { org.json.JSONObject(run.settings).optBoolean("challenge", false) }.getOrDefault(false)
++    }
++
++    /** A co-op room's run: no fast forward, rewind or save states, since a state loaded while playing would lose what the
++     * partners sent since (it is not given again). Continue may load the last state: the room's whole state comes after. */
++    fun coopRun(context: Context): Boolean = RunStore.activeSlot(context) == com.swordfish.lemuroid.app.mobile.feature.runs.RaceClient.COOP_SLOT
++    private var coopOn = false
++
++    /** No fast forward: a [challengeRun] or a [coopRun]. */
++    fun noFastForwardRun(context: Context): Boolean {
++        coopOn = coopRun(context)
++        return coopOn || challengeRun(context)
 +    }
 +
 +    /** Runs that send a time online (the ladders: original, monthly, weekly; and the daily challenge) allow no save state of any
@@ -6692,7 +6722,7 @@ index 0000000..28aa8c3
 +        when (action) {
 +            Smz3HotkeyAction.SAVE_STATE -> { h.hotkeySaveState(slot(context)); h.hotkeyToast("State saved in slot ${slot(context)}") }
 +            Smz3HotkeyAction.LOAD_STATE -> h.hotkeyLoadState(slot(context))   // its toast comes from the result
-+            Smz3HotkeyAction.FAST_FORWARD -> if (challengeRun(context)) h.hotkeyToast(noFastForward()) else h.hotkeyFastForward(speed(context))   // held: released in onKey
++            Smz3HotkeyAction.FAST_FORWARD -> if (noFastForwardRun(context)) h.hotkeyToast(noFastForward()) else h.hotkeyFastForward(speed(context))   // held: released in onKey
 +            Smz3HotkeyAction.REWIND -> when {
 +                !Smz3Rewind.allowed(context) -> h.hotkeyToast("Rewind is off in this run")
 +                Smz3Rewind.open() -> Smz3Rewind.heldOnOpen(keys(context, action).filter { it in pressed })
@@ -8068,7 +8098,7 @@ new file mode 100644
 index 0000000..449acda
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,330 @@
+@@ -0,0 +1,332 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8298,8 +8328,10 @@ index 0000000..449acda
 +    /** The room's poll: its co-op fields (JSON without braces), then the server's answer. */
 +    @JvmStatic external fun coopPollFields(): String
 +    @JvmStatic external fun coopPollDone(answer: String)
-+    /** The newest "Name found X" not shown yet, null when none. */
++    /** The newest "Name found X" not shown yet, null when none; a found item's picture (smz3/items, with spaces) and a tab first. */
 +    @JvmStatic external fun coopNotice(): String?
++    /** A co-op run's players for the RUN tab ("Ana (you), Bob"), null when no co-op run is on in this process. */
++    @JvmStatic external fun coopPlayers(): String?
 +    /** The co-op partners in the game (ALttP alone): seat, name's letter, then smz_coop_where's five, for each. */
 +    @JvmStatic external fun coopPartners(): IntArray
 +    /** Co-op marks on the tracker map: send one (half-size map pixels), and the ones to show (seat, x, y, age ms each). */
@@ -8482,7 +8514,7 @@ new file mode 100644
 index 0000000..32a9f92
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1503 @@
+@@ -0,0 +1,1509 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -8585,6 +8617,7 @@ index 0000000..32a9f92
 +
 +    private lateinit var game: TextView
 +    private lateinit var hashLine: TextView
++    private lateinit var coopLine: TextView
 +    private lateinit var hashIcons: LinearLayout
 +    private var hashShown: String? = null
 +    private lateinit var time: TextView
@@ -8824,6 +8857,8 @@ index 0000000..32a9f92
 +            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
 +        )
 +        column.addView(head, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++        coopLine = label(12f, Role.TEXT).apply { visibility = View.GONE; setLineSpacing(0f, 1.1f) }   // a co-op run: CO-OP and its players
++        column.addView(coopLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
 +        goals = Smz3GoalsView(context).apply { visibility = View.GONE; setTheme(theme) }
 +        dailyBlock = Smz3DailyBlock(context).apply { visibility = View.GONE; setTheme(theme) }
 +        standings = label(13f, Role.TEXT).apply { visibility = View.GONE; setLineSpacing(0f, 1.1f) }
@@ -9896,6 +9931,9 @@ index 0000000..32a9f92
 +            hashIcons.visibility = if (icons.size == 5) View.VISIBLE else View.GONE
 +            hashLine.visibility = if (hash.isEmpty() || icons.size == 5) View.GONE else View.VISIBLE
 +        }
++        val players = Smz3Native.coopPlayers()
++        coopLine.text = if (players == null) "" else "CO-OP\n$players"
++        coopLine.visibility = if (players == null) View.GONE else View.VISIBLE
 +        val sec = s.elapsedMs / 1000
 +        time.text = "%d:%02d:%02d".format(sec / 3600, sec / 60 % 60, sec % 60)
 +        val cleared = s.zeldaCleared + s.metroidCleared
@@ -10205,7 +10243,7 @@ index 0000000..de9dcfa
 +    private val tracks = arrayOfNulls<AudioTrack>(5)
 +
 +    fun allowed(context: Context): Boolean {
-+        if (Smz3Hotkeys.noAutosave(context)) return false
++        if (Smz3Hotkeys.noAutosave(context) || Smz3Hotkeys.coopRun(context)) return false
 +        val run = RunStore.activeSlot(context)?.let { RunStore.load(context, it) } ?: return false
 +        return runCatching { org.json.JSONObject(run.settings).optBoolean("rewind", false) }.getOrDefault(false)
 +    }
@@ -16760,7 +16798,7 @@ new file mode 100644
 index 0000000..7e89e37
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,89 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -16814,7 +16852,7 @@ index 0000000..7e89e37
 +        on = true
 +        val pad = (8 * activity.resources.displayMetrics.density).toInt()
 +        news = TextView(activity).apply {
-+            setTextColor(Color.rgb(0xE8, 0xEC, 0xF2)); textSize = 14f; typeface = Smz3Box.face(activity)
++            setTextColor(Color.rgb(0xE8, 0xEC, 0xF2)); textSize = 14f; typeface = Smz3Box.face(activity); gravity = Gravity.CENTER_VERTICAL
 +            setPadding(pad * 2, pad, pad * 2, pad); visibility = View.GONE
 +            setBackgroundColor(Color.argb(215, 8, 11, 17))
 +            activity.addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(pad, pad, pad, pad) })
@@ -16822,8 +16860,17 @@ index 0000000..7e89e37
 +        main.post(tick)
 +    }
 +
-+    private fun show(text: String) {
-+        news?.text = text
++    private fun show(notice: String) {
++        val icon = notice.substringBefore('\t', "")
++        val pic = if (icon.isEmpty()) null else runCatching {
++            activity.assets.open("smz3/items/" + icon.replace(' ', '_')).use { android.graphics.BitmapFactory.decodeStream(it) }
++        }.getOrNull()?.let { bmp ->
++            val size = (22 * activity.resources.displayMetrics.density).toInt()
++            android.graphics.drawable.BitmapDrawable(activity.resources, bmp).apply { paint.isFilterBitmap = false; setBounds(0, 0, size, size) }
++        }
++        news?.setCompoundDrawables(pic, null, null, null)
++        news?.compoundDrawablePadding = (6 * activity.resources.displayMetrics.density).toInt()
++        news?.text = notice.substringAfter('\t')
 +        news?.visibility = View.VISIBLE
 +        main.removeCallbacks(hide)
 +        main.postDelayed(hide, 4000)

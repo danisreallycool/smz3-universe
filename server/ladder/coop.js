@@ -14,9 +14,10 @@
 //   {t:'key', i, d, c}      small keys of dungeon i (0-14, 14 the generic count): d = +1 or -1 with cause c (a key
 //                           source or a door, at most 24 chars); the room keeps count = start + got - spent and sends it
 //   {t:'rup', d}            rupees gained (+) or spent (-), shared only when the room shares rupees
-// The room's log: {seq, seat, kind: 'loc'|'flag'|'keys'|'rup'|'ping'|'system', ...}; keys entries carry the absolute count k of
+//   {t:'ping', x, y}        a mark on the tracker map;  {t:'die'}  the player's Link died (a notice for the others)
+// The room's log: {seq, seat, kind: 'loc'|'flag'|'keys'|'rup'|'ping'|'die'|'system', ...}; keys entries carry the absolute count k of
 // dungeon i. A poll gets the system lines after since in log (shaped like a race's, for the room screens) and the others
-// after esince in events; an esince older than the log gets state {locs, flags, keys} to start from instead.
+// after esince in events; an esince of 0 or older than the log gets state {locs, flags, keys} to start from instead.
 const crypto = require('crypto');
 
 const SEATS = 4;
@@ -114,6 +115,8 @@ module.exports = function coop(ctx) {
         note(room, 'keys', me.seat, { i: e.i, k: k.count });
       } else if (e.t === 'rup' && Number.isInteger(e.d) && e.d !== 0 && Math.abs(e.d) <= 999 && room.options.rupees === 'shared') {
         note(room, 'rup', me.seat, { d: e.d });
+      } else if (e.t === 'die') {
+        note(room, 'die', me.seat, {});   // Link's death, for the others' notice; nothing in the room's state
       } else if (e.t === 'ping' && Number.isInteger(e.x) && Number.isInteger(e.y) && e.x >= 0 && e.x < 2048 && e.y >= 0 && e.y < 1024) {
         note(room, 'ping', me.seat, { x: e.x, y: e.y });   // a mark on the tracker map; nothing in the room's state
       }

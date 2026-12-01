@@ -1,7 +1,7 @@
 /* ALttP cave interiors on the tracker map. The game has no map of its caves, but while Link is in one the whole room is in
  * memory: both 64 x 64 tile layers in work RAM ($7E2000 BG2, $7E4000 BG1), the palette ($7EC500) and the tiles in video
  * RAM (BG char base $4000). smz_cave_capture draws the room from them and keeps the last rooms seen, so a cave of several
- * rooms shows the ones already walked through. */
+ * rooms shows the ones already walked through, each with every part Link can walk to (the room's collision map, $7F2000). */
 #ifndef SMZ3_CAVE_H
 #define SMZ3_CAVE_H
 
@@ -15,7 +15,7 @@ typedef struct {
     int room;                  /* the underworld room ($A0), -1 when the slot is free */
     uint32_t used, sum;        /* last capture (smz_cave_capture's clock) and the checksum of what it was drawn from */
     uint32_t visit;            /* the stay in caves it was seen in: rooms of one stay are shown together */
-    int quads;                 /* bit per 256 px quadrant (0 top left, 1 top right, 2, 3 below) of the parts seen on screen */
+    int quads;                 /* bit per 256 px quadrant (0 top left, 1 top right, 2, 3 below): seen on screen or walkable to */
     int x0, y0, x1, y1;        /* their box in the room's pixels */
     uint8_t pix[SMZ_CAVE_PX * SMZ_CAVE_PX];   /* palette index, 0 = nothing */
     uint32_t pal[256];         /* 0xAARRGGBB */

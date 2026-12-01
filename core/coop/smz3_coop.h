@@ -17,7 +17,7 @@
 #define SMZ_COOP_GIVE 64
 #define SMZ_COOP_OUT 256
 
-enum { SMZ_COOP_LOC = 1, SMZ_COOP_FLAG, SMZ_COOP_KEY, SMZ_COOP_RUP, SMZ_COOP_MFLAG, SMZ_COOP_PING };
+enum { SMZ_COOP_LOC = 1, SMZ_COOP_FLAG, SMZ_COOP_KEY, SMZ_COOP_RUP, SMZ_COOP_MFLAG, SMZ_COOP_PING, SMZ_COOP_DIE };
 
 typedef struct { int kind, a, b; char cause[24]; } SmzCoopEvent;
 
@@ -45,16 +45,25 @@ typedef struct {
     SmzCoopEvent out[SMZ_COOP_OUT];
     int nout;
     char names[4][24];                       /* each seat's player name, from the poll's room */
+    int in_room[4], away[4];                 /* each seat is in the room (has not left), and is away (game closed) */
     int where[4][5], where_on[4];            /* each seat's smz_coop_where from the poll, and whether it is in and not away */
+    int ow_spot[4][3];                       /* each seat's last place outdoors: x, y, dark world + 1 (0: none yet) */
     char notice[96];                         /* the latest "Name found ..." line; notice_seq goes up with each */
     int notice_seq;
+    const char *notice_icon;                 /* the found item's tracker picture ("hookshot.png"), NULL for none */
     int noticed_where, noticed_bits;         /* the room a "partner opened something here" line was for, and its bits */
     uint8_t ow_snap[0x2000];                 /* the map16 tilemap before an area event's overlay was drawn live */
     int key_room_at, key_got_bits, key_spent_bits, key_prev402, key_prev400;   /* what the room marked since the last scan: a key's cause */
+    int dead;                /* Link is in the game over module ($10 = 12): a death goes out once as it starts */
     int ping_x[4], ping_y[4], ping_seq[4];   /* each seat's last mark on the tracker map (half-size map pixels); seq goes up with each */
 } SmzCoop;
 
 void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);
+/* The room's players for the tracker's RUN tab: their online names by seat, "(you)" and "(away)" after them
+ * ("Ana (you), Bob, Cid (away)"); returns how many. */
+int smz_coop_players(const SmzCoop *c, char *out, size_t cap);
+/* The tracker's picture of an ALttP item ("hookshot.png", the inventory icon names), NULL for none. */
+const char *smz_coop_z3_item_icon(int item);
 /* The run's save RAM (Super Metroid's receive queue lives there); hosts whose emulator sizes it late call it every frame. */
 void smz_coop_set_sram(SmzCoop *c, uint8_t *sram, size_t len);
 /* Every frame while the run plays, after the emulator ran it. t is the run's tracker (its cleared locations). */
