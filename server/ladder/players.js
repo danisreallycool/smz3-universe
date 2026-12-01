@@ -103,7 +103,8 @@ module.exports = function players(ctx) {
     const f = fails[kind], hour = Math.floor(now / 3600000);
     if (f.hour !== hour) { f.hour = hour; f.n = 0; }
     if (failsBy.hour !== hour) { failsBy.hour = hour; failsBy.n.clear(); }
-    return (failsBy.n.get(net(ip)) || 0) >= FAILS_PER_NET || f.n >= FAILS_PER_HOUR;
+    const mine = failsBy.n.get(net(ip)) || 0;
+    return mine >= FAILS_PER_NET || (mine > 0 && f.n >= FAILS_PER_HOUR);   // the global cap never locks out a net with no wrong codes
   }
   function wrong(kind, ip) {
     fails[kind].n++;

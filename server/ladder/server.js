@@ -224,7 +224,7 @@ function proofSettings(game, kind, period, seed, preset) {
   return JSON.stringify(s);
 }
 
-// done(limits.BUSY) when the checker queue is full (never with must): the caller answers 503 and the client sends it again.
+// done(limits.BUSY) when the checker queue is full (must work: past MUST_WAITING): the caller answers 503 and the client retries.
 function verifyProof(game, kind, period, b, timeMs, done, preset, must) {
   const settings = proofSettings(game, kind, period, b.seed, preset);
   const queued = limits.run(CHECKER, [String(timeMs)], { timeout: 60000, maxBuffer: 1 << 16 }, settings + '\n' + b.proof, (err, out) => {
@@ -272,6 +272,7 @@ function readJson(req, res, then) {
   req.on('end', () => {
     if (over) return send(res, 413, { error: 'too large' });   // drained (Caddy caps it at 1 MB), so the proxy gets an answer, not a 502
     let b; try { b = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { return send(res, 400, { error: 'bad json' }); }
+    if (!b || typeof b !== 'object' || Array.isArray(b)) return send(res, 400, { error: 'bad json' });   // routes read b.x before onlyKeys
     then(b);
   });
 }
@@ -351,6 +352,7 @@ const server = http.createServer((req, res) => {
   const qgame = gameOf(url.searchParams.get('game'));
   if (req.method === 'GET' && ['/api/monthly', '/api/weekly', '/api/ladder'].includes(url.pathname) && !qgame) return send(res, 400, { error: 'unknown game' });
   if (req.method === 'GET' && url.pathname === '/api/games') return send(res, 200, { games: GAMES, presets: presetList });
+  if (req.method === 'GET' && ['/api/monthly', '/api/weekly', '/api/ladder'].includes(url.pathname) && limited('lb', ip, 1200)) return send(res, 429, { error: 'slow down' });
   if (req.method === 'GET' && url.pathname === '/api/monthly') {
     const month = monthOf(Date.now());
     return send(res, 200, board('m|' + qgame + '|' + month, () => ({ month, seed: seedFor(qgame, month), months: periods(qgame, 'monthly'), playing: playingNow(qgame, 'monthly', month) })));

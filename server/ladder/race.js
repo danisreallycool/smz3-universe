@@ -40,6 +40,7 @@ const SM_RULES = { logic: 'tournament', placement: 'split', race: 'true' };
 const Z3_FORMATS = { full: { tournament: 'true' }, sprint: { goals: 'fast_ganon', tower_open: '2', ganon_open: '2', tournament: 'true' },
   half: { goals: 'fast_ganon', tower_open: '4', ganon_open: '4', tournament: 'true' } };
 const DRAFT_MS = 30 * 60 * 1000;    // a Draft ends here even if nobody reached the goal
+const LADDER_KEEP = 1000;        // shown times kept per ladder table (and as many held ones)
 const FINISH_TRIES = 3;           // proof checks per player and race: a refused finish keeps timeMs null and could be sent again
 const DRAFT_MIN_MS = 60 * 1000;     // a Draft finish this soon can't be real, nor one under DRAFT_SHARE of its estimate
 const DRAFT_SHARE = 0.2;
@@ -105,6 +106,7 @@ module.exports = function race(ctx) {
   // results: finished races; ladder[format]: one best time per install
   let db = { results: [], ladder: { full: [], sprint: [], half: [] } };   // Draft has no ladder: its goals never repeat
   try { db = Object.assign(db, JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch (e) {}
+  for (const t of Object.values(db.ladder)) t.sort((a, b) => a.timeMs - b.timeMs);   // GET race/ladder reads them in order
   function save() {
     db.results = db.results.slice(-2000);
     fs.writeFileSync(FILE + '.tmp', JSON.stringify(db));
@@ -349,11 +351,15 @@ module.exports = function race(ctx) {
     } catch (e) {}
   }, 30000).unref();
 
+  const openCache = new Map();
   return function routes(req, res, url, ip) {
     const p = url.pathname;
     if (req.method === 'GET' && p === '/api/race/open') {
       const game = gameOf(url.searchParams.get('game'));
       if (!game) { fail(res, 400, 'unknown game'); return true; }
+      if (limited('ro', ip, 3 * 3600)) { fail(res, 429, 'slow down'); return true; }
+      const hit = openCache.get(game);
+      if (hit && clock() - hit.at < 2000) { send(res, 200, hit.body); return true; }   // one listing a game every 2 s, however many ask
       r.cmd('ZREVRANGE', K('open'), '0', '49').then(async ids => {   // the newest: old spam cannot push new rooms off the list
         const rooms = [];
         for (const id of ids || []) {
@@ -364,6 +370,7 @@ module.exports = function race(ctx) {
           if ((room.game || 'smz3') !== game) continue;
           rooms.push({ code: room.code, format: room.format, size: room.size, players: room.players.length, creator: named(room, room.creator) });
         }
+        openCache.set(game, { at: clock(), body: { rooms } });
         send(res, 200, { rooms });
       }).catch(() => fail(res, 503, 'race server unavailable'));
       return true;
@@ -372,7 +379,7 @@ module.exports = function race(ctx) {
       const game = gameOf(url.searchParams.get('game'));
       if (!game) { fail(res, 400, 'unknown game'); return true; }
       const f = GAMES[game].ladders.includes(url.searchParams.get('format')) ? url.searchParams.get('format') : 'full';
-      send(res, 200, { format: f, runs: (db.ladder[ladderKey(game, f)] || []).filter(e => !e.hold).sort((a, b) => a.timeMs - b.timeMs).slice(0, 100).map(({ install, hold, ...e }) => e) });
+      send(res, 200, { format: f, runs: (db.ladder[ladderKey(game, f)] || []).filter(e => !e.hold).slice(0, 100).map(({ install, hold, ...e }) => e) });
       return true;
     }
     if (req.method !== 'POST' || !p.startsWith('/api/race/')) return false;
@@ -438,6 +445,7 @@ module.exports = function race(ctx) {
           if (room.format === 'draft') {
             // one Draft per room: closed again after a kick, it keeps the one it was given
             if (!room.draft) {
+              if (limited('rd', ip, 6)) return fail(res, 429, 'slow down');   // each Draft may cost a generator run
               const d = await takeDraft(room.game || 'smz3');
               if (!d) return fail(res, 503, 'no Draft ready, try again');
               room.seed = String(d.seed);
@@ -562,6 +570,9 @@ module.exports = function race(ctx) {
           const i = table.findIndex(e => e.install === me.install && !e.hold === !hold);   // a held time waits beside the shown one
           const entry = { player: me.name, country: me.country, timeMs: me.timeMs, at: now, install: me.install, hold: hold || undefined, paused: room.pauses ? true : undefined };
           if (i < 0) table.push(entry); else if (table[i].timeMs > me.timeMs) table[i] = entry;
+          table.sort((a, b) => a.timeMs - b.timeMs);
+          const keep = table.filter(e => !e.hold).slice(0, LADDER_KEEP).concat(table.filter(e => e.hold).slice(-LADDER_KEEP));
+          table.splice(0, table.length, ...keep.sort((a, b) => a.timeMs - b.timeMs));
           save();
           return { ok: true, held: !!hold };
         }

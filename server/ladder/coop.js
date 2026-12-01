@@ -229,6 +229,8 @@ module.exports = function coop(ctx) {
             const seat = freeSeat(room);
             if (seat < 0) return fail(res, 409, 'full');
             const me = newPlayer(b, seat);
+            const gone = room.players.filter(q => q.left);
+            if (gone.length >= SEATS) room.players.splice(room.players.indexOf(gone[0]), 1);   // join and leave cannot grow the room
             room.players.push(me);
             note(room, 'system', seat, { text: me.name + ' joined' });
             await store(room);

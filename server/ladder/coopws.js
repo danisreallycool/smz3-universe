@@ -46,6 +46,7 @@ function refuse(socket, code, text) {
 
 function attach(server, ipOf) {
   server.on('upgrade', async (req, socket) => {
+    socket.on('error', () => {});   // before any refuse(): Node drops its own handler on upgrade
     const url = new URL(req.url, 'http://x');
     if (url.pathname !== PATH) return socket.destroy();
     const key = req.headers['sec-websocket-key'];
@@ -65,7 +66,6 @@ function attach(server, ipOf) {
       const n = (perIp.get(ip) || 1) - 1;
       if (n > 0) perIp.set(ip, n); else perIp.delete(ip);
     };
-    socket.on('error', () => {});
     let ok;
     try { ok = await inTime(seated(room, seat)); } catch (e) { release(); return refuse(socket, 503, 'Service Unavailable'); }
     if (socket.destroyed) return release();

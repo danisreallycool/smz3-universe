@@ -80,11 +80,14 @@ module.exports = function goals(ctx) {
 
   // Totals per key over the month's runs (online ones only when the catalog says so), and the daily challenges finished.
   function totals(m, cat, install) {
-    const all = {}, mine = {};
+    const all = {}, mine = {}, ok = verified(m);
     for (const [inst, runs] of Object.entries(db.runs[m] || {}))
       for (const r of Object.values(runs)) {
         if (cat.onlineOnly && !r.online) continue;
-        for (const [k, v] of Object.entries(r.counts)) { all[k] = (all[k] || 0) + v; if (inst === install) mine[k] = (mine[k] || 0) + v; }
+        for (const [k, v] of Object.entries(r.counts)) {
+          if (ok.has(inst)) all[k] = (all[k] || 0) + v;   // made-up installs move no world total
+          if (inst === install) mine[k] = (mine[k] || 0) + v;
+        }
       }
     const d = daily.finishesIn(ymOf(m), gameOfKey(m));
     all.daily = Object.values(d).reduce((a, b) => a + b, 0);
@@ -126,9 +129,13 @@ module.exports = function goals(ctx) {
   const who = inst => db.players[inst] || daily.nameOf(inst) || { player: 'Player', country: '' };
   // Installs with a daily challenge finished in time (proof checked) in month m or the one before: only they get gems
   // and a place in a top 10, since a report itself proves nothing.
+  const verifiedAt = new Map();   // m -> {at, set}: every goals read needs it, and it scans all daily results
   function verified(m) {
+    const hit = verifiedAt.get(m);
+    if (hit && clock() - hit.at < 30000) return hit.set;
     const out = new Set();
     for (const ym of [ymOf(m), ymOf(prevMonth(m))]) for (const g of GAMES) for (const i of Object.keys(daily.finishesIn(ym, g))) out.add(i);
+    verifiedAt.set(m, { at: clock(), set: out });
     return out;
   }
 
@@ -177,6 +184,7 @@ module.exports = function goals(ctx) {
     const now = clock(), cat = readCatalog();
     settle(now, cat);
     if (req.method === 'GET' && url.pathname === '/api/goals') {
+      if (limited('gg', ip, 1200)) return send(res, 429, { error: 'slow down' }), true;
       const install = url.searchParams.get('install'), game = url.searchParams.get('game') || 'smz3';
       if (!GAMES.includes(game)) return send(res, 400, { error: 'unknown game' }), true;
       const m = keyOf(game, monthOf(now)), mo = month(m, cat), t = totals(m, cat, daily.validInstall(install) ? install : null);

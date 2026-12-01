@@ -21,12 +21,13 @@ import cloudflare-ips.caddy
 			roll_size 50MiB
 			roll_keep 7
 		}
-		# Install ids are the players' credentials: never written to the log.
+		# Install ids, and the daily tokens that carry them, are the players' credentials: never written to the log.
 		format filter {
 			wrap json
 			fields {
 				request>uri query {
 					delete install
+					delete token
 				}
 			}
 		}
