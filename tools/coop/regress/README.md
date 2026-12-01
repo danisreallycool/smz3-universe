@@ -24,7 +24,7 @@ They come from a real game and never go into the repository. Screenshots and map
 `build/coop-regress/out`.
 
 Point it at a staging server, not production. The server makes at most 30 rooms an hour for one address, and refused
-tries count too. A full run uses about 20 rooms, so restart the staging server between full runs.
+tries count too. A full run uses about 28 rooms, so restart the staging server between full runs.
 
 ## What is covered
 
@@ -32,6 +32,10 @@ tries count too. A full run uses about 20 rooms, so restart the staging server b
 |---|---|
 | chest_same_room | a chest opened in the room the partner stands in opens there at once |
 | door_same_room, neighbour_door | a key door opens on the partner's side, live in the same room and saved in the next room |
+| bomb_wall, blast_wall | a bomb wall and the big blast wall open in front of the partner, with the game's own routines |
+| shutter_notice, room_event_notice, area_notice | what the client cannot draw live (a shutter, a room's event, the castle barrier) tells the partner to re-enter, once |
+| bombed_entrance | an overworld entrance bombed by one is drawn open on the partner's screen |
+| floor_item | an item lying on the floor (a small key in the lab's seed) goes away in the partner's room |
 | key_taken_twice, key_spent_twice | a small key found or spent by both at once counts once (the server dedupes by cause) |
 | overworld_event, overworld_areas | an area's event (desert, castle, Turtle Rock, Kakariko, Lake Hylia, Zora, 0x28) reaches the partner standing there |
 | heart_piece | an overworld item taken by one is gone for the other |
@@ -43,4 +47,6 @@ tries count too. A full run uses about 20 rooms, so restart the staging server b
 | ping, where, where_cave | map marks, and each player's place in a dungeon, a house or a cave |
 | cave_picture | a cave room is drawn for the map from memory; nothing is drawn outdoors |
 
-Not covered yet: bomb walls, the shutter and room event notices, items lying on the floor, Super Metroid.
+Not covered yet: curtains (the lab has no state where Link stands free in a room with one; its only one is Agahnim's
+cutscene, where co-op waits on purpose). Super Metroid has no co-op to test: co-op is offered in A Link to the Past
+Randomizer only.

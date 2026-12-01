@@ -425,11 +425,13 @@ static void partner_loc(SmzCoop *c, int j, int seat)
     if (j < 0 || j >= SMZ_TRK_MAX_LOCS || (unsigned)j >= smz3_location_count || c->known[j]) return;
     c->known[j] = 1;
     int bit, o = c->sm ? -1 : smz_coop_z3_loc_flag(j, &bit), flag = o >= 0 && o < SMZ_COOP_BLOCK;
-    int item = cleared && cleared[j] ? -1 : c->smz3 ? smz_coop_smz3_item(c, j) : c->sm ? smz_coop_sm_item(c, j) : item_for(c, j);
+    int done = cleared && cleared[j];
+    int item = done ? -1 : c->smz3 ? smz_coop_smz3_item(c, j) : c->sm ? smz_coop_sm_item(c, j) : item_for(c, j);
     static const uint8_t RUPEES[] = {0x34, 0x35, 0x36, 0x40, 0x41, 0x46, 0x47, 0x59};   /* the finder's counter sends them */
     int rupees = item >= 0 && !c->sm && c->rupees_shared && memchr(RUPEES, item, sizeof RUPEES);
+    int key = !done && item < 0 && !c->sm;   /* a small key: the key events count it */
     int give = item >= 0 && !rupees && c->ngive < SMZ_COOP_GIVE;
-    int mark = rupees && flag && !c->smz3 && c->ngive < SMZ_COOP_GIVE;   /* no item (FF), but its sprite goes */
+    int mark = (rupees || key) && flag && !c->smz3 && c->ngive < SMZ_COOP_GIVE;   /* no item (FF), but its sprite goes */
     if (give || mark) { c->give_loc[c->ngive] = j; c->give_seat[c->ngive] = seat; c->give[c->ngive++] = give ? item : 0xFF; }   /* its flag goes with the item */
     else if (flag) c->room[o] |= (uint8_t)bit;
     else if (c->smz3 && (o = smz_coop_sm_loc_flag(j, &bit)) >= 0) c->sm_locs[o - 0xB0] |= (uint8_t)bit;

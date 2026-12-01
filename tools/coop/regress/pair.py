@@ -177,19 +177,136 @@ def sc_chest_same_room(room, a, b, check, out):
 
 
 def sc_door_same_room(room, a, b, check, out):
-    """A opens a door in B's room spending a key: it opens in front of B and the key count is the room's for both."""
+    """A opens a key door in B's room spending a key: it opens in front of B and the key count is the room's for both."""
     a.state('sw58.state'); b.state('sw58.state')
-    d = 0x10 // 2   # Skull Woods: room 0x58's door 0x8000
+    d = 0x10 // 2   # Skull Woods: room 0x58's door 1 (type 1C, small key) is bit 0x4000
     set_keys(a, d, 1); set_keys(b, d, 1)
     room.sync()
     b.shot(out + '/door_b_before.bmp')
-    a.poke16(0x400, a.peek16(0x400) | 0x8000)
+    a.poke16(0x400, a.peek16(0x400) | 0x4000)
     set_keys(a, d, 0)
     a.run(40)
     room.sync(rounds=3, frames=60)
     b.shot(out + '/door_b_after.bmp')
-    check('door_same_room', "B's live door bits have the door", b.peek16(0x400) & 0x8000, '$0400=%04X' % b.peek16(0x400))
+    check('door_same_room', "B's key door is open", b.peek16(0x400) & 0x4000 and b.peek16(0x68C) & 0x4000,
+          '$0400=%04X $068C=%04X' % (b.peek16(0x400), b.peek16(0x68C)))
     check('door_same_room', 'both have the same key count', keys(a, d) == keys(b, d), 'A %d B %d' % (keys(a, d), keys(b, d)))
+
+
+def live_door(room, a, b, check, out, scenario, what, state, bit, frames=60, drawn=True):
+    """A opens door bit of the room both stand in: B's game opens it with its own routine."""
+    a.state(state); b.state(state)
+    room.sync()
+    b.shot(out + '/%s_before.bmp' % scenario)
+    a.poke16(0x400, a.peek16(0x400) | bit)
+    a.run(40)
+    room.sync(rounds=3, frames=frames)
+    b.run(frames)
+    b.shot(out + '/%s_after.bmp' % scenario)
+    ok = b.peek16(0x400) & bit and (not drawn or b.peek16(0x68C) & bit)
+    check(scenario, what, ok, '$0400=%04X $068C=%04X' % (b.peek16(0x400), b.peek16(0x68C)))
+
+
+def sc_bomb_wall(room, a, b, check, out):
+    """A bombs a wall of B's room: it opens in front of B (Skull Woods 0x58 door 3, 0x57 door 0; type 2E)."""
+    live_door(room, a, b, check, out, 'bomb_wall', "B's bomb wall in room 0x58 opens", 'sw58.state', 0x1000)
+    live_door(room, a, b, check, out, 'bomb_wall', "B's bomb wall in room 0x57 opens", 's57.state', 0x8000)
+
+
+def sc_blast_wall(room, a, b, check, out):
+    """A blows up the big blast wall of B's room (Skull Woods 0x58 door 0, type 30): it blows up in front of B."""
+    live_door(room, a, b, check, out, 'blast_wall', "B's blast wall goes", 'sw58.state', 0x8000, frames=200, drawn=False)
+
+
+def sc_shutter_notice(room, a, b, check, out):
+    """A opens a shutter of B's room (room 0x59 door 2, type 40), which no routine opens live: B is told to re-enter."""
+    a.state('r59.state'); b.state('r59.state')
+    room.sync()
+    n = len(b.notices)
+    a.poke16(0x400, a.peek16(0x400) | 0x2000)
+    a.run(40)
+    room.sync(rounds=3, frames=60)
+    check('shutter_notice', 'B is told to re-enter', any('re-enter' in t for t in b.notices[n:]), '; '.join(b.notices[n:]))
+    m = len(b.notices)
+    room.sync(rounds=2, frames=60)
+    check('shutter_notice', 'only once', len(b.notices) == m, '; '.join(b.notices[m:]))
+
+
+def sc_room_event_notice(room, a, b, check, out):
+    """A sets off an event of B's room from elsewhere (a save bit past its chests that is no location's): B is told."""
+    a.state('house2.state'); b.state('r59.state')
+    room.sync()
+    chests = ((1 << (b.peek(0x498)[0] // 2)) - 1) << 4
+    have = room_word(a, 0x59) | room_word(b, 0x59) | b.peek16(0x402) >> 4
+    bit = next((m for m in (0x0800, 0x0200, 0x0100, 0x0080) if not (have | chests | 0x0010) & m), 0)
+    n = len(b.notices)
+    a.poke16(SAVE + 0x59 * 2, room_word(a, 0x59) | bit)
+    a.run(40)
+    room.sync(rounds=3, frames=60)
+    check('room_event_notice', 'B is told of bit %04X' % bit, bit and any('re-enter' in t for t in b.notices[n:]),
+          '; '.join(b.notices[n:]))
+
+
+def sc_area_notice(room, a, b, check, out):
+    """A lifts the castle's Agahnim barrier (area 0x1B bit 0x40), which has no live drawing: B there is told."""
+    a.state('house2.state'); b.state('ow1b.state')
+    room.sync()
+    if (a.peek(SAVE + 0x29B)[0] | b.peek(SAVE + 0x29B)[0]) & 0x40:
+        check('area_notice', 'B is told', False, 'the barrier is gone already in the state')
+        return
+    n = len(b.notices)
+    a.poke(SAVE + 0x29B, a.peek(SAVE + 0x29B)[0] | 0x40)
+    a.run(40)
+    room.sync(rounds=3, frames=60)
+    check('area_notice', 'B is told', any('re-enter' in t for t in b.notices[n:]), '; '.join(b.notices[n:]))
+
+
+def sc_bombed_entrance(room, a, b, check, out):
+    """A bombs open an entrance in the area B stands in: B's screen shows it (the map16 tilemap changes). Only areas with
+    a bombable entrance (kSecondaryOverlayPerOw, $02:EB29, not 0)."""
+    for st, area, name in (('ow18.state', 0x18, 'Kakariko'), ('ow34.state', 0x34, 'area 0x34'), ('ow35b.state', 0x35, 'Lake Hylia')):
+        a.state('house2.state'); b.state(st)
+        room.sync()
+        o = SAVE + 0x280 + area
+        if b.peek(0x8A)[0] != area:
+            check('bombed_entrance', name, False, '%s is in area %02X' % (st, b.peek(0x8A)[0]))
+            continue
+        if (a.peek(o)[0] | b.peek(o)[0]) & 0x02:
+            check('bombed_entrance', name, False, 'already open in the state')
+            continue
+        before = b.peek(0x2000, 0x2000)
+        a.poke(o, a.peek(o)[0] | 0x02)
+        a.run(40)
+        room.sync(rounds=3, frames=80)
+        b.run(60)
+        b.shot(out + '/bombed_%02X.bmp' % area)
+        changed = sum(x != y for x, y in zip(before, b.peek(0x2000, 0x2000)))
+        check('bombed_entrance', '%s: B has the bit and its tilemap changed' % name, b.peek(o)[0] & 0x02 and changed,
+              'bit %02X, %d bytes changed' % (b.peek(o)[0], changed))
+
+
+def floor_sprites(sim, kind):
+    st, ty = sim.peek(0xDD0, 16), sim.peek(0xE20, 16)
+    return sum(1 for k in range(16) if st[k] and ty[k] == kind)
+
+
+def sc_floor_item(room, a, b, check, out):
+    """A picks up the item lying in Tower of Hera's Basement Cage (room 0x87) while B stands there: it goes away in B's
+    room and nothing waits. In the lab's seed it is a small key, which only the key count carries."""
+    a.state('r87.state'); b.state('r87.state')
+    room.sync()
+    lying = floor_sprites(b, 0xEB)
+    b.shot(out + '/floor_b_before.bmp')
+    a.poke16(0x402, a.peek16(0x402) | 0x4000)   # loc 298: o=0x10F bit 0x04, save bit 0x0400, $0402 bit 0x4000
+    a.run(40)
+    room.sync(rounds=4, frames=80)
+    b.run(120)
+    b.shot(out + '/floor_b_after.bmp')
+    check('floor_item', 'the item lay in B\'s room first', lying, str(lying))
+    check('floor_item', "it is gone from B's room", floor_sprites(b, 0xEB) == 0, str(floor_sprites(b, 0xEB)))
+    check('floor_item', "B's room has it taken", b.peek16(0x402) & 0x4000, '$0402=%04X' % b.peek16(0x402))
+    gives = int(b.coop().split(' ngive ')[1].split()[0])
+    check('floor_item', 'nothing waits', gives == 0 and not b.peek(0x17741)[0], 'ngive %d ask %d' % (gives, b.peek(0x17741)[0]))
 
 
 def sc_neighbour_door(room, a, b, check, out):
@@ -344,7 +461,7 @@ AREAS = [   # (state B stands in, area): an event set off by A in the area B is 
     ('ow1b.state', 0x1B, 'Hyrule Castle'),
     ('ow47.state', 0x47, 'Turtle Rock'),
     ('ow18.state', 0x18, 'Kakariko'),
-    ('ow35.state', 0x35, 'Lake Hylia'),
+    ('ow35b.state', 0x35, 'Lake Hylia'),
     ('ow81.state', 0x81, 'Zora'),
     ('ow28.state', 0x28, 'area 0x28'),
 ]
@@ -355,6 +472,9 @@ def sc_overworld_areas(room, a, b, check, out):
     for st, area, name in AREAS:
         a.state('house2.state'); b.state(st)
         room.sync()
+        if b.peek(0x8A)[0] != area:
+            check('overworld_areas', name, False, '%s is in area %02X' % (st, b.peek(0x8A)[0]))
+            continue
         o = 0x280 + area
         have = b.peek(SAVE + o)[0] | a.peek(SAVE + o)[0]
         bit = next((m for m in (0x20, 0x02, 0x80, 0x04, 0x08, 0x01) if not have & m), 0)
@@ -494,6 +614,13 @@ SCENARIOS = [
     ('rupees_own', sc_rupees_own, None),
     ('where_cave', sc_where_cave, None),
     ('cave_picture', sc_cave_picture, None),
+    ('bomb_wall', sc_bomb_wall, None),
+    ('blast_wall', sc_blast_wall, None),
+    ('shutter_notice', sc_shutter_notice, None),
+    ('room_event_notice', sc_room_event_notice, None),
+    ('area_notice', sc_area_notice, None),
+    ('bombed_entrance', sc_bombed_entrance, None),
+    ('floor_item', sc_floor_item, None),
 ]
 SEATS = {'three_seats': 3}
 OPTIONS = {'rupees_own': {'rupees': 'own'}}
