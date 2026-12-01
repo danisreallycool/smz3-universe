@@ -1860,7 +1860,7 @@ static SmzTracker g_co_trk;   /* only started and cleared, read every CO_TRACK_F
 static uint8_t *g_co_rom;
 static int g_co_where[5], g_co_shown, g_co_sent;
 static unsigned g_co_frames;
-static char g_co_room[8], g_co_host[128];
+static char g_co_room[8], g_co_host[128], g_co_token[100];   /* the room's token, from the poll: the fast channel's seat */
 static int g_co_port = 80;
 static uint8_t g_pose_mine[SMZ_POSE_MAX];
 static int g_pose_len;
@@ -1901,15 +1901,15 @@ static void *fast_loop(void *arg)
     (void)arg;
     smz3_ws *ws = NULL;
     uint32_t sent = 0, retry = 0;
-    char want[16] = "";
+    char want[128] = "";
     for (;;) {
         pthread_mutex_lock(&g_co_lock);
-        int on = g_co.on && g_co.seat >= 0 && g_co_room[0];
-        char key[16], host[128], room[8];
-        snprintf(key, sizeof key, "%s/%d", g_co_room, g_co.seat);
+        int on = g_co.on && g_co.seat >= 0 && g_co_room[0] && g_co_token[0];
+        char key[128], host[128], tok[100];
+        snprintf(key, sizeof key, "%s/%d", g_co_token, g_co.seat);
         snprintf(host, sizeof host, "%s", g_co_host);
-        snprintf(room, sizeof room, "%s", g_co_room);
-        int port = g_co_port, seat = g_co.seat;
+        snprintf(tok, sizeof tok, "%s", g_co_token);
+        int port = g_co_port;
         uint8_t mine[SMZ_POSE_MAX];
         int mlen = g_pose_len ? g_pose_len : SMZ_POSE_LEN;
         memcpy(mine, g_pose_mine, (size_t)mlen);
@@ -1918,8 +1918,8 @@ static void *fast_loop(void *arg)
         if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
         if (!ws && on && now - retry > 3000) {
             retry = now;
-            char path[96], err[96];
-            snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%d", room, seat);
+            char path[160], err[96];
+            snprintf(path, sizeof path, "/api/coop/ws?token=%s", tok);
             ws = smz3_ws_open(host, port, path, 5000, err, sizeof err);
             snprintf(want, sizeof want, "%s", key);
         }
@@ -1979,6 +1979,7 @@ JNIEXPORT void JNICALL NATIVE(coopEnd)(JNIEnv *env, jclass cls)
     pthread_mutex_lock(&g_co_lock);
     g_co.on = 0;
     g_co.rom = NULL;
+    g_co_token[0] = 0;
     free(g_co_rom);
     g_co_rom = NULL;
     pthread_mutex_unlock(&g_co_lock);
@@ -1988,10 +1989,13 @@ JNIEXPORT void JNICALL NATIVE(coopEnd)(JNIEnv *env, jclass cls)
 JNIEXPORT jlong JNICALL NATIVE(coopHook)(JNIEnv *env, jclass cls) { return (jlong)(intptr_t)coop_hook; }
 
 /* The poll's co-op fields without braces (esince, events, where); coopPollDone drops the events once answered. */
-JNIEXPORT jstring JNICALL NATIVE(coopPollFields)(JNIEnv *env, jclass cls)
+JNIEXPORT jstring JNICALL NATIVE(coopPollFields)(JNIEnv *env, jclass cls, jstring token)
 {
     static char out[8192];
+    const char *t = (*env)->GetStringUTFChars(env, token, NULL);
     pthread_mutex_lock(&g_co_lock);
+    snprintf(g_co_token, sizeof g_co_token, "%s", t ? t : "");
+    if (t) (*env)->ReleaseStringUTFChars(env, token, t);
     g_co_sent = 0;
     int k = snprintf(out, sizeof out, "\"esince\":%lld,\"events\":", g_co.on ? g_co.since : 0LL);
     if (!g_co.on || smz_coop_events_json(&g_co, out + k, sizeof out - k, &g_co_sent) < 0) { k += snprintf(out + k, sizeof out - k, "[]"); g_co_sent = 0; }

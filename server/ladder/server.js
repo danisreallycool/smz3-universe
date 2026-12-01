@@ -455,4 +455,9 @@ server.keepAliveTimeout = 130000;
 require('./coopws').attach(server, req => {
   if (ALLOW.length && !ALLOW.some(p => (req.socket.remoteAddress || '').replace(/^::ffff:/, '').startsWith(p))) return null;
   return (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',').pop().trim();
+}, t => {   // a co-op token, signed as coop.js signs it
+  const p = String(t).split('.');
+  if (p.length !== 3 || !/^[A-Za-z0-9-]{1,40}$/.test(p[0]) || !/^[A-Za-z0-9-]{1,40}$/.test(p[1])) return null;
+  const want = Buffer.from(hmac('coop:' + p[0] + '.' + p[1])), sig = Buffer.from(p[2]);
+  return sig.length === want.length && crypto.timingSafeEqual(sig, want) ? { id: p[0], pid: p[1] } : null;
 });

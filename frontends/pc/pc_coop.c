@@ -10,6 +10,7 @@
 #include "../../core/coop/smz3_coop_pose.h"
 #include "../../core/smz3_state.h"
 #include "pc_coop.h"
+#include "pc_race.h"
 
 #define RATE_HZ 12
 #define MSG_LEN 16
@@ -49,21 +50,21 @@ static void report(const char *when, uint32_t sent, uint16_t *rtt, int n, uint32
 
 int cmd_coop_ping(int argc, char **argv)
 {
-    const char *room = "s1-ping";
-    int secs = 600, seat = 0, port;
+    const char *token = "";
+    int secs = 600, port;
     char host[128];
     server_host(online_server(), host, sizeof host, &port);
     for (int i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "--room") && i + 1 < argc) room = argv[++i];
+        if (!strcmp(argv[i], "--token") && i + 1 < argc) token = argv[++i];
         else if (!strcmp(argv[i], "--secs") && i + 1 < argc) secs = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--seat") && i + 1 < argc) seat = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--host") && i + 1 < argc) server_host(argv[++i], host, sizeof host, &port);
-        else { fprintf(stderr, "usage: smz3 coop-ping [--host H[:port]] [--room R] [--seat 0-3] [--secs N]\n"); return 2; }
+        else { fprintf(stderr, "usage: smz3 coop-ping --token T [--host H[:port]] [--secs N]   (T: a co-op room token, from /api/coop/create or join)\n"); return 2; }
     }
+    if (!token[0]) { fprintf(stderr, "coop-ping: --token is needed\n"); return 2; }
     if (secs < 1 || secs > 3600) secs = 600;
 
-    char path[160], err[160];
-    snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%d&echo=1", room, seat);
+    char path[256], err[160];
+    snprintf(path, sizeof path, "/api/coop/ws?token=%s&echo=1", token);
     printf("ws://%s:%d%s for %d s\n", host, port, path, secs);
     smz3_ws *ws = smz3_ws_open(host, port, path, 5000, err, sizeof err);
     if (!ws) { fprintf(stderr, "coop-ping: %s\n", err); return 1; }
@@ -72,6 +73,7 @@ int cmd_coop_ping(int argc, char **argv)
     int n = 0, partner_seat = -1, step = 1000 / RATE_HZ;
     uint32_t start = smz3_ws_ms(), next = start, sent = 0, partner = 0, last_partner = 0, worst_gap = 0, next_report = start + 10000;
     uint8_t msg[MSG_LEN], in[SMZ3_WS_MAX];
+    uint32_t mark = start ^ (uint32_t)(uintptr_t)&msg;   /* tells this program's echoes from a partner's messages */
     while ((int)(smz3_ws_ms() - start) < secs * 1000) {
         uint32_t now = smz3_ws_ms();
         if ((int)(now - next) >= 0) {
@@ -79,6 +81,7 @@ int cmd_coop_ping(int argc, char **argv)
             msg[0] = 'C'; msg[1] = 'P';
             put32(msg + 2, sent);
             put32(msg + 6, now);
+            put32(msg + 10, mark);
             if (smz3_ws_send(ws, msg, sizeof msg) < 0) { fprintf(stderr, "coop-ping: connection lost\n"); break; }
             sent++;
             next += step;
@@ -86,7 +89,7 @@ int cmd_coop_ping(int argc, char **argv)
         int got;
         while ((got = smz3_ws_poll(ws, in, sizeof in)) > 0) {
             if (got < 1 + MSG_LEN || in[1] != 'C' || in[2] != 'P') continue;
-            if (in[0] == seat) {
+            if (get32(in + 11) == mark) {
                 if (n < MAX_SAMPLES) rtt[n++] = (uint16_t)SDL_min(smz3_ws_ms() - get32(in + 7), 65535);
             } else {
                 partner_seat = in[0];
@@ -107,7 +110,7 @@ int cmd_coop_ping(int argc, char **argv)
     SDL_Delay(500);   /* the last echoes */
     int got;
     while ((got = smz3_ws_poll(ws, in, sizeof in)) > 0)
-        if (got >= 1 + MSG_LEN && in[0] == seat && n < MAX_SAMPLES) rtt[n++] = (uint16_t)SDL_min(smz3_ws_ms() - get32(in + 7), 65535);
+        if (got >= 1 + MSG_LEN && get32(in + 11) == mark && n < MAX_SAMPLES) rtt[n++] = (uint16_t)SDL_min(smz3_ws_ms() - get32(in + 7), 65535);
     report("total", sent, rtt, n, partner, worst_gap, partner_seat);
     smz3_ws_close(ws);
     free(rtt);
@@ -234,12 +237,14 @@ static void fast_step(void)
 {
     static smz3_ws *ws;
     static uint32_t sent, retry;
-    static char want[16];   /* room/seat the connection is for */
+    static char want[128];   /* the token and seat the connection is for */
     {
+        char tok[100];
+        race_token(tok, sizeof tok);   /* the co-op room's token: the server seats the channel from it */
         lock();
-        int on = fast_on && co.on && co.seat >= 0 && fast_room[0];
-        char key[16];
-        snprintf(key, sizeof key, "%s/%d", fast_room, co.seat);
+        int on = fast_on && co.on && co.seat >= 0 && fast_room[0] && tok[0];
+        char key[128];
+        snprintf(key, sizeof key, "%s/%d", tok, co.seat);
         uint8_t mine[SMZ_POSE_MAX];
         int mlen = mine_len ? mine_len : SMZ_POSE_LEN;
         memcpy(mine, pose_mine, (size_t)mlen);
@@ -248,10 +253,10 @@ static void fast_step(void)
         if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
         if (!ws && on && now - retry > 3000) {
             retry = now;
-            char host[128], path[96], err[96];
+            char host[128], path[160], err[96];
             int port;
             server_host(online_server(), host, sizeof host, &port);
-            snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%s", fast_room, strchr(key, '/') + 1);
+            snprintf(path, sizeof path, "/api/coop/ws?token=%s", tok);
             ws = smz3_ws_open(host, port, path, 5000, err, sizeof err);
             snprintf(want, sizeof want, "%s", key);
         }

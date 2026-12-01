@@ -1,7 +1,7 @@
 // The co-op fast channel (docs/PLAN_COOP.md, spike S1): a WebSocket at /api/coop/ws that passes each player's small
 // puppet messages to the others in the same room, written on Node's http upgrade with no packages. Nothing is stored.
-//   GET /api/coop/ws?room=<code>&seat=<0-3>[&echo=1]   echo=1 also sends every message back to its sender (latency checks)
-// The room must be a live co-op room (coop.js) with a player in that seat. A message is binary, at most MAX_MSG bytes;
+//   GET /api/coop/ws?token=<co-op token>[&echo=1]   echo=1 also sends every message back to its sender (latency checks)
+// The token (coop.js) names the room and the player; the player must still be in it, and gets the seat they sit in. A message is binary, at most MAX_MSG bytes;
 // the others receive it with the sender's seat in front.
 'use strict';
 const crypto = require('crypto');
@@ -16,13 +16,12 @@ const perIp = new Map();   // limits.net block -> sockets
 let total = 0, redis = null;
 const K = s => 'smz3:coop:' + s;
 
-// Same Redis as coop.js; true when the code names a room with a player in that seat.
-async function seated(code, seat) {
+// Same Redis as coop.js; {code, seat} of a player still in the room, or null.
+async function seated(id, pid) {
   if (!redis) redis = require('./redis')({ host: process.env.SMZ3_REDIS_HOST || '127.0.0.1', port: Number(process.env.SMZ3_REDIS_PORT || 6379), db: Number(process.env.SMZ3_REDIS_DB || 5) });
-  const id = await redis.cmd('GET', K('code:' + code));
-  if (!id || id === 'x') return false;
   const s = await redis.cmd('GET', K('room:' + id)), room = s ? JSON.parse(s) : null;
-  return !!room && Array.isArray(room.players) && room.players.some(p => p.seat === seat && !p.left);
+  const me = room && Array.isArray(room.players) && room.players.find(p => p.pid === pid && !p.left);
+  return me && Number.isInteger(me.seat) && me.seat >= 0 && me.seat < SEATS ? { code: String(room.code), seat: me.seat } : null;
 }
 function inTime(p) {
   let t;
@@ -44,21 +43,21 @@ function refuse(socket, code, text) {
   socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-function attach(server, ipOf) {
+// readToken(t) -> {id, pid} for a token coop.js signed, else null.
+function attach(server, ipOf, readToken) {
   server.on('upgrade', async (req, socket) => {
     socket.on('error', () => {});   // before any refuse(): Node drops its own handler on upgrade
     const url = new URL(req.url, 'http://x');
     if (url.pathname !== PATH) return socket.destroy();
     const key = req.headers['sec-websocket-key'];
-    const room = (url.searchParams.get('room') || '').toUpperCase(), seat = Number(url.searchParams.get('seat'));
+    const who = readToken(url.searchParams.get('token') || '');
     if ((req.headers.upgrade || '').toLowerCase() !== 'websocket' || !key) return refuse(socket, 400, 'Bad Request');
-    if (!/^[A-Za-z0-9-]{4,24}$/.test(room) || !Number.isInteger(seat) || seat < 0 || seat >= SEATS) return refuse(socket, 400, 'Bad Request');
+    if (!who) return refuse(socket, 403, 'Forbidden');
     const addr = ipOf(req);
     if (addr === null) return socket.destroy();
     const ip = net(addr);
     if ((perIp.get(ip) || 0) >= PER_IP) return refuse(socket, 429, 'Too Many Requests');
     if (total >= SOCKETS) return refuse(socket, 503, 'Service Unavailable');
-    if ((rooms.get(room) || new Map()).has(seat)) return refuse(socket, 409, 'Conflict');
     perIp.set(ip, (perIp.get(ip) || 0) + 1);   // held while Redis answers, so a burst cannot pass the caps
     total++;
     const release = () => {
@@ -67,11 +66,12 @@ function attach(server, ipOf) {
       if (n > 0) perIp.set(ip, n); else perIp.delete(ip);
     };
     let ok;
-    try { ok = await inTime(seated(room, seat)); } catch (e) { release(); return refuse(socket, 503, 'Service Unavailable'); }
+    try { ok = await inTime(seated(who.id, who.pid)); } catch (e) { release(); return refuse(socket, 503, 'Service Unavailable'); }
     if (socket.destroyed) return release();
     if (!ok) { release(); return refuse(socket, 403, 'Forbidden'); }
+    const room = ok.code, seat = ok.seat;
     const seats = rooms.get(room) || new Map();
-    if (seats.has(seat)) { release(); return refuse(socket, 409, 'Conflict'); }
+    if (seats.has(seat)) seats.get(seat).destroy();   // the token's owner is back (a dropped link lingers until IDLE_MS)
 
     const accept = crypto.createHash('sha1').update(key + GUID).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);

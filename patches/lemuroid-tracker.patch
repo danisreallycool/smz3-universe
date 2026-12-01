@@ -8357,7 +8357,7 @@ index 0000000..449acda
 +    @JvmStatic external fun coopEnd()
 +    @JvmStatic external fun coopHook(): Long
 +    /** The room's poll: its co-op fields (JSON without braces), then the server's answer. */
-+    @JvmStatic external fun coopPollFields(): String
++    @JvmStatic external fun coopPollFields(token: String): String
 +    @JvmStatic external fun coopPollDone(answer: String)
 +    /** The newest "Name found X" not shown yet, null when none; a found item's picture (smz3/items, with spaces) and a tab first. */
 +    @JvmStatic external fun coopNotice(): String?
@@ -14317,7 +14317,7 @@ index 0000000..0392c1d
 +                if (token.isEmpty() || now - last < if (slow) 2000 else 1000) null
 +                else {
 +                    sentEvents = events.size; sentChats = chats.size
-+                    if (coop) JSONObject("{" + Smz3Native.coopPollFields() + "}").put("token", token).put("since", since)
++                    if (coop) JSONObject("{" + Smz3Native.coopPollFields(token) + "}").put("token", token).put("since", since)
 +                    else JSONObject().put("token", token).put("since", since).put("progress", progress)
 +                        .put("events", JSONArray(events.toList())).put("chat", JSONArray(chats.toList()))
 +                }
