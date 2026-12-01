@@ -46,4 +46,10 @@ function run(bin, args, opts, input, done, must) {
 // true when must work sent now would get BUSY, so a caller can answer busy before handing it in.
 const full = () => running >= RUNNING && queue.length >= MUST_WAITING;
 
-module.exports = { net, run, full, BUSY };
+// An IPv6 address's /48, the most a free tunnel hands one person; null for IPv4.
+function wide(ip) {
+  const n = net(ip);
+  return n.endsWith('::/64') ? n.split(':').slice(0, 3).join(':') + '::/48' : null;
+}
+
+module.exports = { net, wide, run, full, BUSY };

@@ -139,13 +139,18 @@ function onlyKeys(b, keys) {
 const clientKey = limits.net;
 
 const hits = new Map();
-function limited(bucket, ip, max) {
-  const now = Date.now(), key = bucket + '|' + clientKey(ip);
+function counted(key, max, now) {
   const list = (hits.get(key) || []).filter(t => now - t < 3600000);
   list.push(now);
   if (list.length > max + 1) list.splice(0, list.length - max - 1);   // enough to tell it is over, however hard it is hit
   hits.set(key, list);
   return list.length > max;
+}
+// Per /64, and per IPv6 /48 at ten times that: a /48 holds 65536 /64s, so one tunnel cannot multiply a budget past ten.
+function limited(bucket, ip, max) {
+  const now = Date.now(), w = limits.wide(ip);
+  const over = counted(bucket + '|' + clientKey(ip), max, now);
+  return (w ? counted(bucket + '|' + w, max * 10, now) : false) || over;
 }
 
 setInterval(() => {

@@ -24,7 +24,8 @@ const CODE_MS = 10 * 60 * 1000;
 const FAILS_PER_HOUR = 200;
 const FAILS_PER_NET = 20;   // one address block trips this first, so the global cap stays a last resort
 const HASH_KEEP_MS = 90 * 24 * 3600 * 1000;
-const PROOFS_MAX = 20000;   // hashes carrying a proof across all players; past it the oldest go
+const PROOFS_MAX = 3000;   // hashes carrying a proof across all players (12 KB each, all rewritten on a save); past it the oldest go
+const HASHES_MAX = 200000;   // all hashes; past it the oldest go
 const HASHES_PER_RUN = 64;
 const RUNS_PER_PLAYER = 32;
 const HOLD_MS = 7 * 24 * 3600 * 1000;
@@ -85,7 +86,15 @@ module.exports = function players(ctx) {
       proofs.sort((a, b) => a[0] - b[0]).slice(0, proofs.length - PROOFS_MAX).forEach(([, byHash, hash]) => delete byHash[hash]);
       dirty = true;
     }
+    const all = [];
+    for (const runs of Object.values(db.hashes)) for (const byHash of Object.values(runs)) for (const [hash, h] of Object.entries(byHash)) all.push([h.at, byHash, hash]);
+    if (all.length > HASHES_MAX) {
+      all.sort((a, b) => a[0] - b[0]).slice(0, all.length - HASHES_MAX).forEach(([, byHash, hash]) => delete byHash[hash]);
+      dirty = true;
+    }
+    added = 0;
   }
+  let added = 0;   // hashes stored since the last prune: a burst prunes at once instead of waiting the hour
   pruneHashes(clock());
   setInterval(() => { prune(clock()); flush(); }, SAVE_MS).unref();
   setInterval(() => pruneHashes(clock()), 3600000).unref();
@@ -228,6 +237,7 @@ module.exports = function players(ctx) {
         const proof = b.online && b.proof && b.proof.length <= PROOF_MAX ? b.proof : undefined;
         if (proof) for (const h of Object.values(byHash)) delete h.proof;   // only the newest proof of a run is kept
         byHash[b.hash] = Object.assign({ at: now }, b.online ? { playMs: b.playMs, proof } : {});
+        if (++added > 500) pruneHashes(now);
         const keys = Object.keys(byHash);
         if (keys.length > HASHES_PER_RUN) keys.sort((x, y) => byHash[x].at - byHash[y].at).slice(0, keys.length - HASHES_PER_RUN).forEach(k => delete byHash[k]);
         const lastAt = r => Math.max(0, ...Object.values(runs[r]).map(h => h.at));

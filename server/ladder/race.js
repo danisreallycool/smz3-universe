@@ -164,8 +164,8 @@ module.exports = function race(ctx) {
   const named = (room, pid) => (room.players.find(p => p.pid === pid) || {}).name || 'Player';
   const inRace = room => room.players.filter(p => !p.left);
 
-  function newPlayer(b) {
-    return { pid: crypto.randomBytes(4).toString('hex'), install: b.install, name: clean(b.player, 24) || 'Player',
+  function newPlayer(b, ip) {
+    return { pid: crypto.randomBytes(4).toString('hex'), install: b.install, net: hmac('net:' + limits.net(ip)).slice(0, 12), name: clean(b.player, 24) || 'Player',
       country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', link: '', samus: '', ready: false, joinedAt: clock(),
       lastSeen: clock(), progress: 0, chat: [] };
   }
@@ -397,7 +397,7 @@ module.exports = function race(ctx) {
         openBy(mine).then(n => {
           if (n >= OPEN_PER_NET) return fail(res, 429, 'too many open rooms');
           return newCode().then(code => {
-            const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b);
+            const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b, ip);
             const room = { id, code, game: game === 'smz3' ? undefined : game, public: !!b.public, mode: b.format === 'draft' ? 'draft' : 'championship', format: b.format, size, version: String(b.version || ''), creator: me.pid,
               state: 'open', createdAt: clock(), players: [me], seq: 0, log: [] };
             return r.cmd('SET', K('code:' + code), id, 'PX', ROOM_MS).then(() => store(room))
@@ -423,7 +423,7 @@ module.exports = function race(ctx) {
             const back = room.state === 'closed' && (room.gone || []).includes(b.install);   // left the ready room: may come back before the start
             if (room.state !== 'open' && !back) return fail(res, 409, 'closed');
             if (room.players.length >= room.size) return fail(res, 409, 'full');
-            const me = newPlayer(b);
+            const me = newPlayer(b, ip);
             room.players.push(me);
             if (back) room.gone = room.gone.filter(i => i !== b.install);
             note(room, 'system', me.pid, me.name + (back ? ' is back' : ' joined'));
@@ -565,7 +565,9 @@ module.exports = function race(ctx) {
           if ((room.state !== 'finished' && room.state !== 'running') || !mine || mine.place !== 1 || me.timeMs == null) return fail(res, 409, 'only the winner who finished');
           const table = db.ladder[ladderKey(game, room.format)] || (db.ladder[ladderKey(game, room.format)] = []);
           const own = table.filter(e => e.install === me.install && !e.hold).map(e => e.timeMs)[0];
-          const hold = me.held || (own != null && own <= me.timeMs ? null : speedHold(table.filter(e => e.install !== me.install && !e.hold).map(e => e.timeMs), me.timeMs));
+          // a race nobody from another network was in can be one person with two installs: its time waits for a review
+          const lone = new Set(room.players.map(q => q.net || q.pid)).size < 2 ? 'one network' : null;
+          const hold = me.held || lone || (own != null && own <= me.timeMs ? null : speedHold(table.filter(e => e.install !== me.install && !e.hold).map(e => e.timeMs), me.timeMs));
           if (hold && !me.held) console.log('race ladder held', room.id, me.timeMs, hold);
           const i = table.findIndex(e => e.install === me.install && !e.hold === !hold);   // a held time waits beside the shown one
           const entry = { player: me.name, country: me.country, timeMs: me.timeMs, at: now, install: me.install, hold: hold || undefined, paused: room.pauses ? true : undefined };
