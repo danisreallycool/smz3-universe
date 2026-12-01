@@ -613,6 +613,8 @@ void smz_coop_where(const uint8_t *w, size_t len, int out[5])
     memset(out, 0, sizeof(int) * 5);
     if (len < 0x10000) return;
     if (smz3_sm_alone() || (!smz3_z3_alone() && where_game == 2)) { smz_coop_sm_where(w, out); return; }
+    int m = w[0x10];
+    if (m < 0x06 || m == 0x14 || m == 0x17 || m > 0x18) return;   /* title, file select, attract, reset, ending: nowhere yet */
     out[0] = 1;
     out[1] = (w[SAVE + 0x3CA] & 0x40 ? 1 : 0) | (w[0x1B] ? 2 : 0) | ((w[0x40C] + 1) & 0xFF) << 2;   /* dark, indoors, dungeon + 1 */
     out[2] = w[0x1B] ? (w[0xA0] | w[0xA1] << 8) : w[0x8A];

@@ -27,6 +27,8 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
   It shows while the map follows you; move the map to see the world (PC, browser, Android and 3DS). A room shows every
   part you can walk to from where you stand, not only the parts you have seen. It stays while the item menu or a text
   box is open (it went back to the world map).
+- Online co-op: a partner who is still on the title or file select screen is not shown on the map (they showed in the
+  Lost Woods, the map's corner, until their game started).
 - Co-op runs have no fast forward, rewind or save states, as in Championship. Saving in the game works as always, and
   a game opened from an older save gets back from the room everything found since.
 - In co-op the game's own world map (X) shows your partners as Link's head in their seat's colour, where they are, or
