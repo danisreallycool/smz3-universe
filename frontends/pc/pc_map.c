@@ -277,15 +277,13 @@ void map_cave_tick(void)
     if (w && v && smz3_current_game(s, sl) == SMZ3_GAME_ZELDA) smz_cave_capture(&cave, w, wl, v, vl);
 }
 
-/* Link's cave room while he is in one, the room changes included (smz_cave_here only counts normal play); else -1. */
+/* Link's cave room while it is on screen (smz_cave_shown); else -1. */
 static int cave_room(const uint8_t *w, size_t len, int *lx, int *ly)
 {
     size_t sl;
     const uint8_t *s = emu_sram(&sl);
-    if (!cave_ready || len < 0x10000 || smz3_current_game(s, sl) != SMZ3_GAME_ZELDA || w[0x10] != 0x07 || !w[0x1B] || w[0x40C] != 0xFF) return -1;
-    *lx = (w[0x22] | w[0x23] << 8) & 0x1FF;
-    *ly = (w[0x20] | w[0x21] << 8) & 0x1FF;
-    return (w[0xA0] | w[0xA1] << 8) & 0x1FF;
+    if (!cave_ready || smz3_current_game(s, sl) != SMZ3_GAME_ZELDA) return -1;
+    return smz_cave_shown(w, len, lx, ly);
 }
 
 /* The cave Link is in, fitted to the area, with him and the co-op partners in it; 0 when he is in none kept. */

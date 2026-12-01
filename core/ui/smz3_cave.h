@@ -30,6 +30,8 @@ typedef struct {
 void smz_cave_init(SmzCave *c);
 /* Link's room and his spot in it (0..511) when he stands in a cave (indoors, no dungeon, normal play); else -1. */
 int smz_cave_here(const uint8_t *wram, size_t wram_len, int *lx, int *ly);
+/* The same while the cave stays on screen: normal play, room changes, and the item menu or a text box over it. */
+int smz_cave_shown(const uint8_t *wram, size_t wram_len, int *lx, int *ly);
 /* Draws Link's cave room from the work RAM and the video RAM (64 KB, as libretro and snes9x keep it). Returns the slot, -1
  * when he is not in a cave. Cheap when nothing changed (the checksum is compared first). */
 int smz_cave_capture(SmzCave *c, const uint8_t *wram, size_t wram_len, const uint8_t *vram, size_t vram_len);

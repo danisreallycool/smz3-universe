@@ -2171,11 +2171,12 @@ JNIEXPORT jintArray JNICALL NATIVE(caveGroup)(JNIEnv *env, jclass cls, jbyteArra
     jbyte *jw = (*env)->GetByteArrayElements(env, wram, NULL);
     const uint8_t *w = (const uint8_t *)jw;
     pthread_mutex_lock(&g_cave_lock);
-    if (g_cave_ready && wl >= 0x10000 && w[0x10] == 0x07 && w[0x1B] && w[0x40C] == 0xFF) {
-        int room = (w[0xA0] | w[0xA1] << 8) & 0x1FF, slot[SMZ_CAVE_SLOTS], x0, y0, x1, y1;
+    int lx, ly, room = g_cave_ready ? smz_cave_shown(w, (size_t)wl, &lx, &ly) : -1;
+    if (room >= 0) {
+        int slot[SMZ_CAVE_SLOTS], x0, y0, x1, y1;
         int k = smz_cave_group(&g_cave, room, slot, &x0, &y0, &x1, &y1);
         if (k) {
-            out[0] = room; out[1] = (w[0x22] | w[0x23] << 8) & 0x1FF; out[2] = (w[0x20] | w[0x21] << 8) & 0x1FF;
+            out[0] = room; out[1] = lx; out[2] = ly;
             out[3] = x0; out[4] = y0; out[5] = x1; out[6] = y1;
             n = 7;
             for (int i = 0; i < k; i++) {

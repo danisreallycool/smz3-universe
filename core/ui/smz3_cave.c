@@ -24,6 +24,14 @@ int smz_cave_here(const uint8_t *w, size_t len, int *lx, int *ly)
     return u16(w, 0xA0) & 0x1FF;
 }
 
+int smz_cave_shown(const uint8_t *w, size_t len, int *lx, int *ly)
+{
+    if (len < 0x10000 || (w[0x10] != 0x07 && w[0x10] != 0x0E) || !w[0x1B] || w[0x40C] != 0xFF) return -1;
+    if (lx) *lx = u16(w, 0x22) & 0x1FF;
+    if (ly) *ly = u16(w, 0x20) & 0x1FF;
+    return u16(w, 0xA0) & 0x1FF;
+}
+
 int smz_cave_where(const int where[5], int *lx, int *ly)
 {
     if (where[0] != 1 || !(where[1] & 2) || where[1] >> 2) return -1;   /* ALttP, indoors, no dungeon */

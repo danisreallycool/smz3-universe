@@ -25,7 +25,8 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
 - A Link to the Past: the tracker map shows the cave or house you are in, drawn from the game as you see it (the parts
   of a room you have had on screen, and the rooms of a cave you walk through), with you and your co-op partners on it.
   It shows while the map follows you; move the map to see the world (PC, browser, Android and 3DS). A room shows every
-  part you can walk to from where you stand, not only the parts you have seen.
+  part you can walk to from where you stand, not only the parts you have seen. It stays while the item menu or a text
+  box is open (it went back to the world map).
 - Co-op runs have no fast forward, rewind or save states, as in Championship. Saving in the game works as always, and
   a game opened from an older save gets back from the room everything found since.
 - In co-op the game's own world map (X) shows your partners as Link's head in their seat's colour, where they are, or

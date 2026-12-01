@@ -6560,8 +6560,8 @@ index 0000000..254cbf9
 +static bool drawCave(int ax, int ay, int aw, int ah, bool mini)
 +{
 +    const uint8 *w = Memory.RAM;
-+    if (!cave || !w || smz3_current_game(Memory.SRAM, 0x20000) != SMZ3_GAME_ZELDA || w[0x10] != 0x07 || !w[0x1B] || w[0x40C] != 0xFF) return false;
-+    int room = (w[0xA0] | w[0xA1] << 8) & 0x1FF, lx = (w[0x22] | w[0x23] << 8) & 0x1FF, ly = (w[0x20] | w[0x21] << 8) & 0x1FF;
++    int lx, ly, room = cave && w && smz3_current_game(Memory.SRAM, 0x20000) == SMZ3_GAME_ZELDA ? smz_cave_shown(w, 0x20000, &lx, &ly) : -1;
++    if (room < 0) return false;
 +    int slot[SMZ_CAVE_SLOTS], x0, y0, x1, y1, n = smz_cave_group(cave, room, slot, &x0, &y0, &x1, &y1);
 +    if (!n) return false;
 +    float pad = 4, s = fminf((aw - 2 * pad) / (x1 - x0), (ah - 2 * pad) / (y1 - y0));
