@@ -13,7 +13,7 @@ sudo mkdir -p /root/pre-deploy && sudo cp -a /etc/caddy /etc/ssh/sshd_config.d /
 ```sh
 sudo install -m 0644 $D/sysctl.d/60-smz3.conf /etc/sysctl.d/ && sudo sysctl --system
 ```
-Check: `sysctl net.ipv4.conf.all.rp_filter net.ipv4.tcp_syncookies`, then `curl -sI https://smz3-universe.duckdns.org/play/`.
+Check: `sysctl net.ipv4.conf.all.rp_filter net.ipv4.tcp_syncookies`, then `curl -sI https://smz3.com/play/`.
 Rollback: `sudo rm /etc/sysctl.d/60-smz3.conf && sudo reboot` (or set the old values by hand with `sysctl -w`).
 
 ## 2. rpcbind
@@ -85,8 +85,8 @@ Rollback: `sudo rm /etc/systemd/system/smz3.service.d/hardening.conf && sudo sys
 sudo install -D -m 0644 $D/caddy.service.d/hardening.conf /etc/systemd/system/caddy.service.d/hardening.conf
 sudo systemctl daemon-reload && sudo systemctl restart caddy
 ```
-Check: `systemctl status caddy`, `journalctl -u caddy -n 50`, `curl -sI https://smz3-universe.duckdns.org/play/`,
-`curl -s http://smz3-universe.duckdns.org/api/version`.
+Check: `systemctl status caddy`, `journalctl -u caddy -n 50`, `curl -sI https://smz3.com/play/`,
+`curl -s http://api.smz3.com/api/version`.
 Rollback: remove the drop-in, `daemon-reload`, `restart caddy`.
 
 ## 8. Caddyfile
@@ -109,8 +109,8 @@ starts with `mode verify_if_given`.
 ```sh
 sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
 ```
-A failed reload keeps the running config. Check duckdns first (unchanged for current clients):
-`curl -sI https://smz3-universe.duckdns.org/play/` (COOP/COEP, no `Server`), `curl -s http://smz3-universe.duckdns.org/api/version`.
+A failed reload keeps the running config. Check through Cloudflare (duckdns is closed since 2026-12-01):
+`curl -sI https://smz3.com/play/` (COOP/COEP, no `Server`), `curl -s http://api.smz3.com/api/version`.
 
 Then Cloudflare (`cloudflare/apply.sh` steps 1-2), and through it:
 ```sh
@@ -179,4 +179,4 @@ Unban: `sudo fail2ban-client set <jail> unbanip <ip>`. Rollback: `sudo systemctl
 
 ## 11. Firewall phase B
 
-Not now: only once no client uses duckdns. `firewall/README.md`.
+Applied 2026-12-01 together with the duckdns close. `firewall/README.md`.

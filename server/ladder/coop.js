@@ -6,7 +6,8 @@
 //   POST /api/coop/start  {token, rupees?, ammo?}   creator: makes the seed; rupees 'shared' (default) or 'own',
 //                                                   ammo (bombs, arrows) 'own' (default) or 'shared'
 //   POST /api/coop/poll   {token, since, esince, events, where}   -> {now, room, you, seat, seq, log, events} or, when esince
-//                                                   is too old, {.., state} instead of events
+//                                                   is too old, {.., state} instead of events; at most EVENTS_OUT events,
+//                                                   seq then the last one's so the next poll goes on from it
 //   POST /api/coop/leave  {token}
 // Events a client sends (at most EVENTS_PER_POLL a poll):
 //   {t:'loc', l}            one of its locations became cleared; a location already in the room's set goes no further
@@ -21,10 +22,16 @@
 const crypto = require('crypto');
 
 const SEATS = 4;
-const ROOM_S = 14 * 24 * 3600;      // a co-op run can go on for days; renewed by every poll
+const ROOM_S = 14 * 24 * 3600;      // a co-op run of 2+ players can go on for days; renewed by every stored poll
+const SOLO_S = 24 * 3600;           // a running room with one player (or none) left in it
 const OPEN_S = 3600;                // a room that never starts
-const LOG_KEEP = 4000;
+const LOG_KEEP = 500;
 const EVENTS_PER_POLL = 64;
+const NOISE_PER_POLL = 20;          // ping, die and keys entries one poll may add to the log
+const CAUSES = 32;                  // key sources or doors remembered per dungeon and direction
+const EVENTS_OUT = 200;             // events one poll answer carries; a client behind catches up over the next polls
+const MAX_ROOMS = 1000;             // live rooms on the server; create answers 503 busy past it
+const SEEN_MS = 5000;               // a poll that changed nothing is stored only this often, for lastSeen
 const LOCS = 1024, BLOCK = 0x500, SM_BLOCK = 0x150, KEY_DUNGEONS = 15;
 const AWAY_MS = 15 * 1000;
 const LISTED_MS = 2 * 60 * 1000;   // a public room nobody polled for this long leaves the list
@@ -48,8 +55,12 @@ module.exports = function coop(ctx) {
   }
 
   async function load(id) { const s = await r.cmd('GET', K('room:' + id)); return s ? JSON.parse(s) : null; }
+  const ttlOf = room => room.state === 'open' ? OPEN_S : room.players.filter(p => !p.left).length >= 2 ? ROOM_S : SOLO_S;
   async function store(room) {
-    await r.cmd('SET', K('room:' + room.id), JSON.stringify(room), 'EX', room.state === 'open' ? OPEN_S : ROOM_S);
+    const ttl = ttlOf(room);
+    await r.cmd('SET', K('room:' + room.id), JSON.stringify(room), 'EX', String(ttl));
+    await r.cmd('EXPIRE', K('code:' + room.code), String(ttl));
+    await r.cmd('ZADD', K('rooms'), String(clock() + ttl * 1000), room.id);
     if (room.public && room.players.some(p => !p.left) && freeSeat(room) >= 0) await r.cmd('ZADD', K('open'), room.createdAt, room.id);
     else if (room.public) await r.cmd('ZREM', K('open'), room.id);
   }
@@ -89,6 +100,7 @@ module.exports = function coop(ctx) {
 
   // A client's events into the room; returns nothing, the changes go to the log.
   function take(room, me, events) {
+    let noise = 0, rup = 0;
     for (const e of events.slice(0, EVENTS_PER_POLL)) {
       if (!e || typeof e !== 'object') continue;
       if (e.t === 'loc' && Number.isInteger(e.l) && e.l >= 0 && e.l < LOCS) {
@@ -109,27 +121,36 @@ module.exports = function coop(ctx) {
       } else if (e.t === 'key' && Number.isInteger(e.i) && e.i >= 0 && e.i < KEY_DUNGEONS && (e.d === 1 || e.d === -1)) {
         const k = room.keys[e.i], cause = typeof e.c === 'string' && e.c ? e.c.slice(0, 24) : '';
         const set = e.d > 0 ? k.got : k.spent;
+        if (++noise > NOISE_PER_POLL || (cause && !set.includes(cause) && set.length >= CAUSES)) continue;
         if (cause && set.includes(cause)) { note(room, 'keys', me.seat, { i: e.i, k: k.count }); continue; }   // both took it: the count stands
         if (cause) set.push(cause);
         k.count = Math.max(0, k.count + e.d);
         note(room, 'keys', me.seat, { i: e.i, k: k.count });
       } else if (e.t === 'rup' && Number.isInteger(e.d) && e.d !== 0 && Math.abs(e.d) <= 999 && room.options.rupees === 'shared') {
-        note(room, 'rup', me.seat, { d: e.d });
+        rup += e.d;   // one entry a poll: clients add up the d of every rup entry
       } else if (e.t === 'die') {
-        note(room, 'die', me.seat, {});   // Link's death, for the others' notice; nothing in the room's state
+        if (++noise <= NOISE_PER_POLL) note(room, 'die', me.seat, {});   // Link's death, for the others' notice; nothing in the room's state
       } else if (e.t === 'ping' && Number.isInteger(e.x) && Number.isInteger(e.y) && e.x >= 0 && e.x < 2048 && e.y >= 0 && e.y < 1024) {
-        note(room, 'ping', me.seat, { x: e.x, y: e.y });   // a mark on the tracker map; nothing in the room's state
+        if (++noise <= NOISE_PER_POLL) note(room, 'ping', me.seat, { x: e.x, y: e.y });   // a mark on the tracker map; nothing in the room's state
       }
     }
+    if (rup) note(room, 'rup', me.seat, { d: rup });
   }
 
   async function newCode() {
     for (let i = 0; i < 20; i++) {
       let c = '';
       for (const b of crypto.randomBytes(5)) c += CODE_CHARS[b % CODE_CHARS.length];
-      if ((await r.cmd('SET', K('code:' + c), 'x', 'NX', 'EX', String(ROOM_S))) === 'OK') return c;
+      if ((await r.cmd('SET', K('code:' + c), 'x', 'NX', 'EX', String(OPEN_S))) === 'OK') return c;
     }
     throw new Error('no code');
+  }
+
+  // Drops the expired rooms from the counts and lists; true when the server holds MAX_ROOMS live rooms already.
+  async function roomsFull() {
+    const now = String(clock()), gone = await r.cmd('ZRANGEBYSCORE', K('rooms'), '-inf', now, 'LIMIT', '0', '500');
+    if (gone && gone.length) { await r.cmd('ZREM', K('open'), ...gone); await r.cmd('ZREM', K('rooms'), ...gone); }
+    return (await r.cmd('ZCARD', K('rooms'))) >= MAX_ROOMS;
   }
 
   const fail = (res, code, error, more) => send(res, code, Object.assign({ error }, more));
@@ -145,10 +166,11 @@ module.exports = function coop(ctx) {
       if (!room) return fail(res, 404, 'no such room');
       const me = room.players.find(p => p.pid === t.pid && !p.left);
       if (!me) return fail(res, 403, 'not in this room');
+      const seq = room.seq, where = JSON.stringify(me.where), seen = me.lastSeen;
       me.lastSeen = clock();
       const out = await fn(room, me);
-      await store(room);
-      if (out) send(res, 200, out);
+      if (!out || !out.quiet || room.seq !== seq || JSON.stringify(me.where) !== where || clock() - seen >= SEEN_MS) await store(room);
+      if (out) { delete out.quiet; send(res, 200, out); }
     }).catch(e => { console.error('coop', e.message); fail(res, 503, 'co-op server unavailable'); });
   }
 
@@ -174,22 +196,22 @@ module.exports = function coop(ctx) {
     }
     if (req.method !== 'POST' || !p.startsWith('/api/coop/') || p === '/api/coop/ws') return false;
     const what = p.slice('/api/coop/'.length);
-    if (what === 'poll' ? limited('cp', ip, 8 * 3 * 3600) : limited('c', ip, 3600)) { fail(res, 429, 'slow down'); return true; }
+    if (what === 'poll' ? limited('cp', ip, 4 * 3600) : limited('c', ip, 3600)) { fail(res, 429, 'slow down'); return true; }
     readJson(req, res, b => {
       if (what === 'create') {
         const game = gameOf(b.game);
         if (!onlyKeys(b, ['install', 'player', 'country', 'version', 'game', 'public']) || !validInstall(b.install) || !game) return fail(res, 400, 'invalid');
         if (!okVersion(b.version)) return fail(res, 409, 'version', { need: VERSION });
         if (limited('cc', ip, 30)) return fail(res, 429, 'slow down');
-        return newCode().then(code => {
+        return roomsFull().then(full => full ? fail(res, 503, 'busy') : newCode().then(code => {
           const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b, 0);
           const room = { id, code, game, public: b.public === true, version: String(b.version || ''), creator: me.pid, state: 'open', createdAt: clock(),
             options: { rupees: 'shared', ammo: 'own' }, players: [me], seq: 0, log: [], locs: [], flags: {}, mflags: {},
             keys: Array.from({ length: KEY_DUNGEONS }, () => ({ count: 0, got: [], spent: [] })) };
           note(room, 'system', 0, { text: me.name + ' made the room' });
-          return r.cmd('SET', K('code:' + code), id, 'EX', String(ROOM_S)).then(() => store(room))
+          return r.cmd('SET', K('code:' + code), id, 'EX', String(OPEN_S)).then(() => store(room))
             .then(() => send(res, 200, { token: tokenOf(id, me.pid), id, code }));
-        }).catch(() => fail(res, 503, 'co-op server unavailable'));
+        })).catch(() => fail(res, 503, 'co-op server unavailable'));
       }
       if (what === 'join') {
         const game = gameOf(b.game);
@@ -240,12 +262,16 @@ module.exports = function coop(ctx) {
           }
           if (Array.isArray(b.events) && room.state === 'running') take(room, me, b.events);
           const since = Number.isInteger(b.since) ? b.since : 0, esince = Number.isInteger(b.esince) ? b.esince : 0;
-          const out = { now, room: view(room), you: me.pid, seat: me.seat, seq: room.seq };
+          const out = { now, room: view(room), you: me.pid, seat: me.seat, seq: room.seq, quiet: true };
           out.log = room.log.filter(e => e.seq > since && e.kind === 'system');
           const oldest = room.log.length ? room.log[0].seq : room.seq + 1;
           // new (a seat taken again: the log's events of that seat were the one who left) or too far behind: the whole state
           if ((esince === 0 || esince < oldest - 1) && room.state === 'running') out.state = snapshot(room);
-          else out.events = room.log.filter(e => e.seq > esince && e.kind !== 'system');
+          else {
+            out.events = [];
+            for (const e of room.log) if (e.seq > esince && e.kind !== 'system' && out.events.push(e) >= EVENTS_OUT) break;
+            if (out.events.length >= EVENTS_OUT) out.seq = out.events[EVENTS_OUT - 1].seq;   // the client's next esince
+          }
           return out;
         }
         default: return fail(res, 404, 'not found');

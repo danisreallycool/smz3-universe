@@ -1,10 +1,10 @@
 # Host firewall: phase A and phase B
 
-**Phase A (now):** Oracle's default iptables (`/etc/iptables/rules.v4`), INPUT accepts 22, 80 and 443 from anywhere, then
+**Phase A (until 2026-12-01):** Oracle's default iptables (`/etc/iptables/rules.v4`), INPUT accepts 22, 80 and 443 from anywhere, then
 REJECT. The Oracle security list matches. It stays like this while `smz3-universe.duckdns.org` is served directly.
 
-**Phase B (later, not applied):** 80 and 443 only from Cloudflare, 22 unchanged. Only after every client uses
-`smz3.com` / `api.smz3.com`: phase B cuts the duckdns site off, including its Let's Encrypt renewals. Remove the duckdns
+**Phase B (applied 2026-12-01):** 80 and 443 only from Cloudflare, 22 unchanged. It cut the duckdns site off, including
+its Let's Encrypt renewals; clients older than the move to `smz3.com` / `api.smz3.com` lost the online modes. Remove the duckdns
 block from the Caddyfile (and the `caddy-4xx` fail2ban jail, which then sees nothing) in the same change.
 
 ## Flood limit (phase A, applied)

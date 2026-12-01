@@ -27,6 +27,9 @@ const REVIEW_MS = 3 * 24 * 3600 * 1000;   // a closed window's held finishes hol
 const PRIZE = { finish: 10, rank: [15, 10, 5], streak: { 3: 5, 7: 15, 30: 50 } };
 const GAMES = ['smz3', 'sm', 'z3'];   // the games with a daily challenge
 const PREFIX = { smz3: '', sm: 'sm-', z3: 'z3-' };
+const STARTS_KEEP_MS = 30 * 24 * 3600 * 1000;
+const STREAK_TTL_MS = 30000;
+const SETTLE_EVERY_MS = 10000;
 
 module.exports = function daily(ctx) {
   const { DIR, hmac, sign, signedBy, speedHold, send, readJson, onlyKeys, limited, clean, verifyProof } = ctx;
@@ -40,10 +43,21 @@ module.exports = function daily(ctx) {
   // settled[window] = true once its rank prizes are paid; tokens[install] = {balance, history: [{at, window, amount, why}]}
   let db = { starts: {}, results: {}, settled: {}, tokens: {} };
   try { db = Object.assign(db, JSON.parse(fs.readFileSync(FILE, 'utf8'))); } catch (e) {}
-  function save() {
-    fs.writeFileSync(FILE + '.tmp', JSON.stringify(db));
-    fs.renameSync(FILE + '.tmp', FILE);
+  // Saved every few seconds when something changed, and on the way out (admin.js edits the file with the service stopped).
+  let dirty = false;
+  const streaks = new Map();   // install -> {at, day, n}: streakNow's answers
+  const save = () => { dirty = true; streaks.clear(); };
+  function flush() {
+    if (!dirty) return;
+    try {
+      fs.writeFileSync(FILE + '.tmp', JSON.stringify(db));
+      fs.renameSync(FILE + '.tmp', FILE);
+      dirty = false;
+    } catch (e) { console.log('daily.json not saved:', e.message); }
   }
+  setInterval(flush, 5000).unref();
+  process.on('exit', flush);
+  for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => process.exit(0));   // exit runs every module's flush
 
   const dayOf = t => new Date(t).toISOString().slice(0, 10);
   function windowAt(dayMs, i, game = 'smz3') {
@@ -133,12 +147,22 @@ module.exports = function daily(ctx) {
     for (let d = Date.parse(day + 'T00:00:00Z'); days.has(dayOf(d)); d -= 86400000) n++;
     return n;
   }
-  const streakNow = (install, now) => streak(install, dayOf(now)) || streak(install, dayOf(now - 86400000));   // today not played yet keeps it
+  // Polled about once a minute per device; each answer scans every result, so it is kept a little (save() drops them all).
+  function streakNow(install, now) {
+    const c = streaks.get(install), day = dayOf(now);
+    if (c && now - c.at < STREAK_TTL_MS && c.day === day) return c.n;
+    const n = streak(install, day) || streak(install, dayOf(now - 86400000));   // today not played yet keeps it
+    if (streaks.size > 20000) streaks.clear();
+    streaks.set(install, { at: now, day, n });
+    return n;
+  }
   function table(id) {
     return (db.results[id] || []).filter(finishedOk).sort((a, b) => a.timeMs - b.timeMs);
   }
   // Rank prizes are paid once a window has closed and its held finishes were reviewed (or REVIEW_MS went by).
+  let settledAt = 0;
   function settle(now) {
+    settledAt = now;
     let changed = false;
     for (const id of Object.keys(db.results)) {
       const w = windowById(id);
@@ -150,9 +174,17 @@ module.exports = function daily(ctx) {
     }
     if (changed) save();
   }
+  function pruneStarts(now) {
+    for (const id of Object.keys(db.starts)) {
+      const w = windowById(id);
+      if (!w || w.closesAt < now - STARTS_KEEP_MS) { delete db.starts[id]; dirty = true; }
+    }
+  }
+  pruneStarts(clock());
   setInterval(() => {
     const now = clock();
     settle(now);
+    pruneStarts(now);
     for (const g of GAMES) for (const w of [currentWindow(now, g), nextWindow(now, g)]) if (w) challenge(w.id, () => {});   // made ahead of time
   }, 60000).unref();
 
@@ -168,8 +200,9 @@ module.exports = function daily(ctx) {
   // ---------- routes ----------
   function handle(req, res, url, ip) {
     const now = clock();
-    settle(now);   /* cheap; the timer does it too */
+    if (Math.abs(now - settledAt) >= SETTLE_EVERY_MS) settle(now);   // the timer does it too
     if (req.method === 'GET' && url.pathname === '/api/daily') {
+      if (limited('dg', ip, 1200)) return send(res, 429, { error: 'slow down' }), true;
       const game = gameOf(url.searchParams.get('game'));
       if (!game) return send(res, 400, { error: 'unknown game' }), true;
       const install = url.searchParams.get('install'), cur = currentWindow(now, game), next = nextWindow(now, game);
@@ -294,6 +327,7 @@ module.exports = function daily(ctx) {
       return true;
     }
     if (req.method === 'GET' && url.pathname === '/api/tokens') {
+      if (limited('dt', ip, 1200)) return send(res, 429, { error: 'slow down' }), true;
       const install = url.searchParams.get('install');
       if (!validInstall(install)) return send(res, 400, { error: 'invalid' }), true;
       const t = db.tokens[install] || { balance: 0, history: [] };

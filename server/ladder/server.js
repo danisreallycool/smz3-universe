@@ -62,10 +62,31 @@ let db = { runs: [], used: [] };
 try { db = JSON.parse(fs.readFileSync(DATA, 'utf8')); } catch (e) {}
 const used = new Set(db.used);
 const inflight = new Set();   // token ids whose proof is being checked right now
-function save() {
-  db.used = [...used].slice(-5000);
-  fs.writeFileSync(DATA + '.tmp', JSON.stringify(db));
-  fs.renameSync(DATA + '.tmp', DATA);
+// Written every few seconds when something changed, and on the way out (goals.js runs process.exit on SIGTERM/SIGINT).
+let dirty = false;
+function save() { dirty = true; boards.clear(); }
+function flush() {
+  if (!dirty) return;
+  try {
+    db.used = [...used].slice(-5000);
+    fs.writeFileSync(DATA + '.tmp', JSON.stringify(db));
+    fs.renameSync(DATA + '.tmp', DATA);
+    dirty = false;
+  } catch (e) { console.log('ladder.json not saved:', e.message); }
+}
+setInterval(flush, 5000).unref();
+process.on('exit', flush);
+for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => process.exit(0));
+// GET /api/ladder, /api/monthly and /api/weekly answers for BOARD_MS, by query; an accepted finish empties it.
+const BOARD_MS = 30000;
+const boards = new Map();
+function board(key, make) {
+  const now = Date.now(), hit = boards.get(key);
+  if (hit && now - hit.at < BOARD_MS) return hit.body;
+  if (boards.size >= 1000) boards.clear();
+  const body = make();
+  boards.set(key, { at: now, body });
+  return body;
 }
 
 const hmac = s => crypto.createHmac('sha256', SECRET).update(s).digest('hex');
@@ -262,8 +283,11 @@ const verifyChallenge = (kind, period, b, timeMs, done) => verifyProof('smz3', k
 const CLOCK_SHIFT = Number(process.env.DAILY_CLOCK_SHIFT_MS || 0);   // local tests only: moves the daily challenge's clock
 // Every route but players.js sees a device's player id in place of its install id (players.js, PLAN_ROMM_SYNC.md).
 let playerOf = install => install;
+// A player counts for /api/stats only once a route took the request: a made-up id on a refusal or a 404 is not kept.
+const heardIfOk = (res, install) => res.once('finish', () => { if (res.statusCode >= 200 && res.statusCode < 300) stats.heard(install); });
+const HEARD_QUERY = new Set(['/api/daily', '/api/tokens', '/api/goals']);
 const readPlayerJson = (req, res, then) => readJson(req, res, b => {
-  if (b && typeof b.install === 'string') { b.install = playerOf(b.install); stats.heard(b.install); }
+  if (b && typeof b.install === 'string') { b.install = playerOf(b.install); heardIfOk(res, b.install); }
   then(b);
 });
 const dailyRoutes = require('./daily')({ DIR, hmac, sign, signedBy, speedHold, send, readJson: readPlayerJson, onlyKeys, limited, clean, verifyProof: verifyChallenge, now: CLOCK_SHIFT ? () => Date.now() + CLOCK_SHIFT : undefined });
@@ -304,7 +328,10 @@ const server = http.createServer((req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, '');
   if (req.method === 'GET' && url.pathname === '/') return send(res, 200, page, 'text/html');
   if (url.pathname === '/api/player' || url.pathname.startsWith('/api/player/') || url.pathname.startsWith('/api/sync/')) { if (playerRoutes(req, res, url, ip)) return; }
-  if (url.searchParams.has('install')) { url.searchParams.set('install', playerOf(url.searchParams.get('install'))); stats.heard(url.searchParams.get('install')); }
+  if (url.searchParams.has('install')) {
+    url.searchParams.set('install', playerOf(url.searchParams.get('install')));
+    if (HEARD_QUERY.has(url.pathname)) heardIfOk(res, url.searchParams.get('install'));
+  }
   if (url.pathname.startsWith('/api/daily') || url.pathname === '/api/tokens') { if (dailyRoutes(req, res, url, ip)) return; }
   if (url.pathname.startsWith('/api/goals')) { if (goalRoutes(req, res, url, ip)) return; }
   if (url.pathname.startsWith('/api/race/')) { if (raceRoutes(req, res, url, ip)) return; }
@@ -325,23 +352,23 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && url.pathname === '/api/games') return send(res, 200, { games: GAMES, presets: presetList });
   if (req.method === 'GET' && url.pathname === '/api/monthly') {
     const month = monthOf(Date.now());
-    return send(res, 200, { month, seed: seedFor(qgame, month), months: periods(qgame, 'monthly'), playing: playingNow(qgame, 'monthly', month) });
+    return send(res, 200, board('m|' + qgame + '|' + month, () => ({ month, seed: seedFor(qgame, month), months: periods(qgame, 'monthly'), playing: playingNow(qgame, 'monthly', month) })));
   }
   if (req.method === 'GET' && url.pathname === '/api/weekly') {
     const week = weekOf(Date.now());
-    return send(res, 200, { week, seed: seedFor(qgame, week), weeks: periods(qgame, 'weekly'), endsAt: weekEnd(Date.now()), playing: playingNow(qgame, 'weekly', week) });
+    return send(res, 200, board('w|' + qgame + '|' + week, () => ({ week, seed: seedFor(qgame, week), weeks: periods(qgame, 'weekly'), endsAt: weekEnd(Date.now()), playing: playingNow(qgame, 'weekly', week) })));
   }
   if (req.method === 'GET' && url.pathname === '/api/ladder') {
     const k = url.searchParams.get('kind');
     const kind = k === 'monthly' || k === 'weekly' ? k : 'original';
     if (kind === 'weekly') {
       const week = /^\d{4}-W\d{2}$/.test(url.searchParams.get('week') || '') ? url.searchParams.get('week') : weekOf(Date.now());
-      return send(res, 200, { kind, week, runs: ladder(qgame, kind, week) });
+      return send(res, 200, board('lw|' + qgame + '|' + week, () => ({ kind, week, runs: ladder(qgame, kind, week) })));
     }
     const month = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') || '') ? url.searchParams.get('month') : monthOf(Date.now());
     const preset = kind === 'original' ? presetOf(qgame, url.searchParams.get('preset')) : '';
     if (preset === null) return send(res, 400, { error: 'unknown preset' });
-    return send(res, 200, { kind, month, preset: preset || undefined, runs: ladder(qgame, kind, month, preset) });   // preset before runs: the clients drop a table no longer picked
+    return send(res, 200, board('l|' + qgame + '|' + kind + '|' + month + '|' + preset, () => ({ kind, month, preset: preset || undefined, runs: ladder(qgame, kind, month, preset) })));   // preset before runs: the clients drop a table no longer picked
   }
   if (req.method === 'POST' && url.pathname === '/api/start') {
     if (limited('s', ip, START_PER_HOUR)) return send(res, 429, { error: 'slow down' });
@@ -397,9 +424,9 @@ const server = http.createServer((req, res) => {
         const sameTable = r => gameOfRun(r) === game && r.kind === kind && (r.preset || '') === preset && (kind === 'original' || periodOfRun(r) === month);
         const shown = db.runs.filter(r => !r.hold && sameTable(r));
         const best = Math.min(Infinity, ...shown.filter(r => r.install === install).map(r => r.timeMs));
-        // older Android builds send no seed over 9 digits: as before, such a run is judged on its timing rules only
+        // No seed (older Android builds sent none over 9 digits): the checker could only judge its timing, so it waits for admin.js.
         const noSeed = kind === 'original' && !seedOk(game, preset, b.seed);
-        const hold = verdict.suspect && !(noSeed && /no seed/.test(verdict.reason)) ? verdict.reason
+        const hold = noSeed ? 'no seed' : verdict.suspect ? verdict.reason
           : timeMs < best ? speedHold(shown.filter(r => r.install !== install).map(r => r.timeMs), timeMs) : null;
         if (hold) console.log('finish held', game, kind, preset, timeMs, hold);
         const mine = db.runs.findIndex(r => r.install === install && sameTable(r) && !r.hold === !hold);
@@ -416,6 +443,11 @@ const server = http.createServer((req, res) => {
   }
   send(res, 404, { error: 'not found' });
 }).listen(PORT, HOST, () => console.log('smz3 ladder on ' + HOST + ':' + PORT + (ALLOW.length ? ' for ' + ALLOW.join(' ') : '')));
+// Upgraded sockets (/api/coop/ws) leave these timers behind. Keep-alive outlasts Caddy's 2 min idle upstream pool, so Caddy
+// never reuses a connection Node is closing.
+server.headersTimeout = 15000;
+server.requestTimeout = 60000;
+server.keepAliveTimeout = 130000;
 // The co-op fast channel; same address checks as the requests above
 require('./coopws').attach(server, req => {
   if (ALLOW.length && !ALLOW.some(p => (req.socket.remoteAddress || '').replace(/^::ffff:/, '').startsWith(p))) return null;

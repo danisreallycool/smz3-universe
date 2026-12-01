@@ -10,6 +10,7 @@ const { net } = require('./limits');
 const KEYS = ['preset', 'skill', 'items', 'qol', 'objectives'];
 const NAME = /^[A-Za-z0-9 +.-]{1,40}$/;
 const PER_HOUR = 20;       // seeds one address block may have built in an hour
+const GETS_PER_HOUR = 60;  // cached patches one address block may download in an hour
 // Seeds built in an hour in all: at 15-30 s each, one of the VM's two cores busy a quarter to a half of the time at most.
 const ALL_PER_HOUR = 60;
 const MAX_QUEUE = 4;
@@ -83,7 +84,11 @@ module.exports = function ({ DIR, send, limited }) {
     const settings = crateSettings(s);
     fs.mkdirSync(CACHE, { recursive: true });
     const file = cacheName(settings, seed) + '.bps';
-    if (fs.existsSync(file)) { fs.utimes(file, new Date(), new Date(), () => {}); return reply(res, file), true; }
+    if (fs.existsSync(file)) {   // Cloudflare does not cache /api/, so every cached patch sent is egress
+      if (limited('mg', ip, GETS_PER_HOUR)) return send(res, 429, { error: 'slow down' }), true;
+      fs.utimes(file, new Date(), new Date(), () => {});
+      return reply(res, file), true;
+    }
     const done = err => err ? send(res, 422, { error: 'no seed' }) : reply(res, file);
     const waiting = jobs().find(j => j.file === file);
     if (waiting) {   // already being built: wait for it if that ends in time, else come back for the cached patch

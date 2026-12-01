@@ -6,6 +6,12 @@ import cloudflare-ips.caddy
 		client_ip_headers CF-Connecting-IP
 		# No HTTP/3: fail2ban and the firewall's flood limit only see TCP (UDP 443 is closed anyway).
 		protocols h1 h2
+		# Slow or stalled clients are cut; idle keeps Cloudflare's connections for reuse without piling them up.
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
 	}
 }
 
@@ -151,24 +157,8 @@ http://api.smz3.com {
 	import api
 }
 
-# Direct, public, Let's Encrypt: stays open until the clients move to smz3.com / api.smz3.com.
+# Closed 2026-12-01: everything goes through Cloudflare (smz3.com / api.smz3.com).
 http://smz3-universe.duckdns.org, https://smz3-universe.duckdns.org {
 	import access_log
-	header {
-		defer
-		-Server
-		X-Content-Type-Options nosniff
-	}
-	@https protocol https
-	header @https Strict-Transport-Security "max-age=31536000"   # https only: the plain-HTTP API stays for the 3DS
-	encode gzip
-	@play_http {
-		protocol http
-		path /play /play/*
-	}
-	redir @play_http https://{host}{uri}
-	import play
-	handle {
-		import app
-	}
+	abort
 }

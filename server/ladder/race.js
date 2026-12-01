@@ -40,6 +40,7 @@ const SM_RULES = { logic: 'tournament', placement: 'split', race: 'true' };
 const Z3_FORMATS = { full: { tournament: 'true' }, sprint: { goals: 'fast_ganon', tower_open: '2', ganon_open: '2', tournament: 'true' },
   half: { goals: 'fast_ganon', tower_open: '4', ganon_open: '4', tournament: 'true' } };
 const DRAFT_MS = 30 * 60 * 1000;    // a Draft ends here even if nobody reached the goal
+const FINISH_TRIES = 3;           // proof checks per player and race: a refused finish keeps timeMs null and could be sent again
 const DRAFT_MIN_MS = 60 * 1000;     // a Draft finish this soon can't be real, nor one under DRAFT_SHARE of its estimate
 const DRAFT_SHARE = 0.2;
 const DRAFT_POOL = 6;               // Drafts made and checked ahead, so closing a room doesn't wait for the generator
@@ -435,11 +436,14 @@ module.exports = function race(ctx) {
           if (!creator || room.state !== 'open') return fail(res, 409, 'not now');
           if (room.players.length < 2) return fail(res, 409, 'needs 2 players');
           if (room.format === 'draft') {
-            const d = await takeDraft(room.game || 'smz3');
-            if (!d) return fail(res, 503, 'no Draft ready, try again');
-            room.seed = String(d.seed);
-            room.settings = d.settings;
-            room.draft = { spot: d.spot, start: d.start, goal: d.goal.text, estimateMin: d.estimateMin };
+            // one Draft per room: closed again after a kick, it keeps the one it was given
+            if (!room.draft) {
+              const d = await takeDraft(room.game || 'smz3');
+              if (!d) return fail(res, 503, 'no Draft ready, try again');
+              room.seed = String(d.seed);
+              room.settings = d.settings;
+              room.draft = { spot: d.spot, start: d.start, goal: d.goal.text, estimateMin: d.estimateMin };
+            }
           } else {
             room.seed = String(crypto.randomInt(100000000, 1000000000));
             room.settings = room.game === 'sm' ? JSON.stringify({ game: 'sm', seed: room.seed, sm: SM_RULES, challenge: true })
@@ -503,6 +507,12 @@ module.exports = function race(ctx) {
           const at = Number(b.finishAt), down = (room.outages || []).some(([from, to]) => at >= from && at <= to);
           const timeMs = raceMs(room, Number.isFinite(at) && down && at <= now && at >= room.goAt ? at : now);
           if (timeMs < minMs(room)) return fail(res, 400, 'invalid time');
+          if (room.format !== 'draft') {
+            if ((me.finishTries || 0) >= FINISH_TRIES) return fail(res, 429, 'finish refused too many times');
+            // no "error" key: the client keeps the finish and sends it again shortly, as when the server is unreachable
+            if (limits.full()) { res.setHeader('Retry-After', '30'); return send(res, 503, { busy: true }); }
+            me.finishTries = (me.finishTries || 0) + 1;
+          }
           // a Draft's goal may open no check at all (enemies, rupees), so its finish is trusted: only the time is checked
           const verdict = room.format === 'draft' ? {} : await new Promise(done => verifyProof('race', room.settings, { proof: b.proof }, timeMs, (err, v) => done(err ? { err } : v)));
           if (verdict.err) { console.log('race finish refused', room.id, timeMs, verdict.err); return fail(res, 400, 'not accepted'); }   // the finish doesn't count

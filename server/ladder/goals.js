@@ -1,7 +1,7 @@
 // World goals: on the first of every month (UTC) the server picks a few goals out of goals-catalog.json that every player
 // works on together until the month ends. A goal's target grows with what was played the month before. Whoever reached a
 // goal's minimum counts in it; when the month ends, counting in n goals pays n(n+1)/2 gems, scaled by the share of those
-// goals met (a goal missed pays half). Each game has its own goals: SMZ3 draws from every group, ALttP from zelda and
+// goals met (a goal missed pays half). Gems and the top 10 go only to installs with a daily finished in time that month or the one before. Each game has its own goals: SMZ3 draws from every group, ALttP from zelda and
 // shared, Super Metroid from metroid and shared.
 //   GET  /api/goals?install=&game=                   -> {month, game, endsAt, onlineOnly, goals, counted, gemsIfMet, last?, prev?}
 // Each goal: {key, title, sprite, target, total, min, perRun, mine}; perRun is what one run can add (none: no cap).
@@ -61,11 +61,17 @@ module.exports = function goals(ctx) {
   function prune(now) {
     const keep = monthOf(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 1, 1));
     for (const k of Object.keys(db.runs)) if (ymOf(k) < keep && db.months[k] && db.months[k].settled) { delete db.runs[k]; dirty = true; }
+    for (const i of Object.keys(db.players)) if (!Object.values(db.runs).some(by => by[i])) { delete db.players[i]; dirty = true; }   // names of installs with no kept run
   }
   setInterval(() => { prune(clock()); flush(); }, 5000).unref();
   process.on('exit', flush);
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => process.exit(0));   // exit runs every module's flush
-  const readCatalog = () => JSON.parse(fs.readFileSync(CATALOG, 'utf8'));   // read every time: it can be edited live
+  let catalog = null, catalogAt = 0;
+  const readCatalog = () => {   // read again only when the file changes: it can be edited live
+    const t = fs.statSync(CATALOG).mtimeMs;
+    if (!catalog || t !== catalogAt) { catalog = JSON.parse(fs.readFileSync(CATALOG, 'utf8')); catalogAt = t; }
+    return catalog;
+  };
 
   const monthOf = t => new Date(t).toISOString().slice(0, 7);
   const monthEnd = k => Date.UTC(Number(ymOf(k).slice(0, 4)), Number(ymOf(k).slice(5, 7)), 1);
@@ -110,11 +116,21 @@ module.exports = function goals(ctx) {
   function contributors(m, cat, key) {
     const by = {};
     if (cat.goals.find(c => c.key === key && c.server)) Object.assign(by, daily.finishesIn(ymOf(m), gameOfKey(m)));
-    else for (const [inst, runs] of Object.entries(db.runs[m] || {}))
-      for (const r of Object.values(runs)) if ((!cat.onlineOnly || r.online) && r.counts[key]) by[inst] = (by[inst] || 0) + r.counts[key];
+    else {
+      const ok = verified(m);
+      for (const [inst, runs] of Object.entries(db.runs[m] || {})) if (ok.has(inst))
+        for (const r of Object.values(runs)) if ((!cat.onlineOnly || r.online) && r.counts[key]) by[inst] = (by[inst] || 0) + r.counts[key];
+    }
     return Object.entries(by).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
   }
   const who = inst => db.players[inst] || daily.nameOf(inst) || { player: 'Player', country: '' };
+  // Installs with a daily challenge finished in time (proof checked) in month m or the one before: only they get gems
+  // and a place in a top 10, since a report itself proves nothing.
+  function verified(m) {
+    const out = new Set();
+    for (const ym of [ymOf(m), ymOf(prevMonth(m))]) for (const g of GAMES) for (const i of Object.keys(daily.finishesIn(ym, g))) out.add(i);
+    return out;
+  }
 
   // The month before, as the World tab shows it once it is over.
   function previous(m, cat, install) {
@@ -146,8 +162,9 @@ module.exports = function goals(ctx) {
   function settle(now, cat) {
     for (const [m, mo] of Object.entries(db.months)) {
       if (mo.settled || now < monthEnd(m)) continue;
-      const t = totals(m, cat), installs = new Set([...Object.keys(db.runs[m] || {}), ...Object.keys(t.dailyBy)]);
+      const t = totals(m, cat), installs = new Set([...Object.keys(db.runs[m] || {}), ...Object.keys(t.dailyBy)]), ok = verified(m);
       for (const inst of installs) {
+        if (!ok.has(inst)) continue;
         const mine = totals(m, cat, inst).mine, p = payout(mo.goals, cat, mine, t.all);
         if (p.gems) { daily.grant(inst, 'goals-' + m, p.gems, 'world goals ' + m); mo.paid[inst] = p.gems; }
       }
@@ -178,7 +195,12 @@ module.exports = function goals(ctx) {
       readJson(req, res, b => {
         if (!onlyKeys(b, ['install', 'run', 'online', 'counts', 'player', 'country']) || !daily.validInstall(b.install) || !/^(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9_-]{1,64}$/.test(String(b.run || '')) ||
             !b.counts || typeof b.counts !== 'object' || Array.isArray(b.counts)) return send(res, 400, { error: 'invalid' });
-        const m = keyOf(gameOfRun(b.run), monthOf(now)), byInst = (db.runs[m] = db.runs[m] || {}), runs = (byInst[b.install] = byInst[b.install] || {});
+        const m = keyOf(gameOfRun(b.run), monthOf(now));
+        const known = db.players[b.install] || Object.values(db.runs).some(by => by[b.install]);
+        if (!known && limited('goals-new', ip, 5)) return send(res, 429, { error: 'slow down' });   // installs cost nothing to make
+        const byInst = (db.runs[m] = db.runs[m] || {}), runs = (byInst[b.install] = byInst[b.install] || {});
+        const first = runs[b.run] ? runs[b.run].first || runs[b.run].at : now;
+        const pace = Math.min(1, (now - first + 5 * 60000) / (90 * 60000));   // a run gets to perRun over 90 minutes at the earliest
         if (!runs[b.run] && Object.keys(runs).length >= (cat.runsPerInstallPerMonth || 60)) return send(res, 429, { error: 'too many runs this month' });
         const counts = {}, before = ((db.runs[prevMonth(m)] || {})[b.install] || {})[b.run];   // a run begun last month: only what came since
         for (const [k, v] of Object.entries(b.counts)) {
@@ -186,9 +208,9 @@ module.exports = function goals(ctx) {
           if (!c || c.server) continue;
           const n = Math.floor(Number(v)) - (before ? before.counts[k] || 0 : 0);
           if (!(n > 0)) continue;
-          counts[k] = Math.min(n, c.perRun || n);   // more than one run can do is cut to what one can
+          counts[k] = Math.min(n, c.perRun ? Math.ceil(c.perRun * pace) : n);   // no more than one run can do by now
         }
-        runs[b.run] = { counts, online: !!b.online, at: now };
+        runs[b.run] = { counts, online: !!b.online, at: now, first };
         const zero = (db.runs[m] || {})[ZERO_INSTALL];   // the run reported before under the shared Windows id moves here
         if (zero && zero[b.run]) delete zero[b.run];
         if (b.player !== undefined) db.players[b.install] = { player: clean(b.player, 24) || 'Player', country: /^[A-Z]{2}$/.test(b.country) ? b.country : '' };

@@ -4,6 +4,7 @@ const { execFile } = require('child_process');
 
 const RUNNING = 4;    // helpers at once: a 2 OCPU VM keeps the rest of the server answering
 const WAITING = 32;   // helpers queued behind them; past that run() refuses
+const MUST_WAITING = 64;   // the hard cap, must work included: past it must work gets done(BUSY) instead of a slot
 const BUSY = 'busy';
 
 // IPv4 as it is; IPv6 cut to its /64, the block one home or one VPS gets, so rotating addresses inside it counts once.
@@ -24,7 +25,7 @@ let running = 0;
 const queue = [];
 
 // execFile(bin, args, opts) in a free slot, input written to its stdin; done(err, out). Returns false, running nothing,
-// when the queue is full, unless must (work the server itself needs, already bounded by its caller).
+// when the queue is full, unless must: that waits up to MUST_WAITING, then gets done(BUSY) on the next tick.
 function run(bin, args, opts, input, done, must) {
   const go = () => {
     running++;
@@ -37,8 +38,12 @@ function run(bin, args, opts, input, done, must) {
   };
   if (running < RUNNING) go();
   else if (!must && queue.length >= WAITING) return false;
+  else if (queue.length >= MUST_WAITING) setImmediate(() => done(BUSY));
   else queue.push(go);
   return true;
 }
 
-module.exports = { net, run, BUSY };
+// true when must work sent now would get BUSY, so a caller can answer busy before handing it in.
+const full = () => running >= RUNNING && queue.length >= MUST_WAITING;
+
+module.exports = { net, run, full, BUSY };

@@ -17,10 +17,14 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { net } = require('./limits');
 
 const CODE_MS = 10 * 60 * 1000;
 // Wrong link (or recovery) codes the whole server takes in a clock hour; past it every redemption gets 429 until the hour ends.
 const FAILS_PER_HOUR = 200;
+const FAILS_PER_NET = 20;   // one address block trips this first, so the global cap stays a last resort
+const HASH_KEEP_MS = 90 * 24 * 3600 * 1000;
+const PROOFS_MAX = 20000;   // hashes carrying a proof across all players; past it the oldest go
 const HASHES_PER_RUN = 64;
 const RUNS_PER_PLAYER = 32;
 const HOLD_MS = 7 * 24 * 3600 * 1000;
@@ -66,7 +70,25 @@ module.exports = function players(ctx) {
       if (!Object.keys(holds).length) { delete db.holds[player]; dirty = true; }
     }
   }
+  function pruneHashes(now) {
+    const proofs = [];
+    for (const [player, runs] of Object.entries(db.hashes)) {
+      for (const [run, byHash] of Object.entries(runs)) {
+        for (const [hash, h] of Object.entries(byHash)) {
+          if (!(now - h.at <= HASH_KEEP_MS)) { delete byHash[hash]; dirty = true; } else if (h.proof) proofs.push([h.at, byHash, hash]);
+        }
+        if (!Object.keys(byHash).length) { delete runs[run]; dirty = true; }
+      }
+      if (!Object.keys(runs).length) { delete db.hashes[player]; dirty = true; }
+    }
+    if (proofs.length > PROOFS_MAX) {
+      proofs.sort((a, b) => a[0] - b[0]).slice(0, proofs.length - PROOFS_MAX).forEach(([, byHash, hash]) => delete byHash[hash]);
+      dirty = true;
+    }
+  }
+  pruneHashes(clock());
   setInterval(() => { prune(clock()); flush(); }, SAVE_MS).unref();
+  setInterval(() => pruneHashes(clock()), 3600000).unref();
   process.on('exit', flush);
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => process.exit(0));   // exit runs every module's flush
 
@@ -76,19 +98,22 @@ module.exports = function players(ctx) {
   const devicesOf = player => (Object.hasOwn(db.of, player) ? 0 : 1) + Object.values(db.of).filter(x => x === player).length;
 
   const fails = { link: { hour: 0, n: 0 }, recover: { hour: 0, n: 0 } };
-  function capped(kind, now) {
+  const failsBy = { hour: 0, n: new Map() };   // wrong codes per address block (link and recovery together), this clock hour
+  function capped(kind, now, ip) {
     const f = fails[kind], hour = Math.floor(now / 3600000);
     if (f.hour !== hour) { f.hour = hour; f.n = 0; }
-    return f.n >= FAILS_PER_HOUR;
+    if (failsBy.hour !== hour) { failsBy.hour = hour; failsBy.n.clear(); }
+    return (failsBy.n.get(net(ip)) || 0) >= FAILS_PER_NET || f.n >= FAILS_PER_HOUR;
+  }
+  function wrong(kind, ip) {
+    fails[kind].n++;
+    const k = net(ip);
+    failsBy.n.set(k, (failsBy.n.get(k) || 0) + 1);
   }
   function liveCode(code, now) {
     let found = null;
     for (const [c, v] of Object.entries(db.codes)) if (sameCode(c, code) && v.exp >= now) found = [c, v];
     return found;
-  }
-  // A wrong code can't be pinned on one code, so guessing is held back by the global cap, the per-block limit and the expiry.
-  function wrongLink() {
-    fails.link.n++;
   }
   // Every install in player goes to player; the player's own first install, when it leaves, starts a new player of its own.
   function join(install, player) {
@@ -118,11 +143,11 @@ module.exports = function players(ctx) {
       return true;
     }
     if (req.method === 'POST' && p === '/api/player/link') {
-      if (limited('link', ip, 10) || capped('link', now)) { send(res, 429, { error: 'slow down' }); return true; }
+      if (limited('link', ip, 10) || capped('link', now, ip)) { send(res, 429, { error: 'slow down' }); return true; }
       readJson(req, res, b => {
         if (!onlyKeys(b, ['install', 'code']) || !validInstall(b.install) || !/^\d{6}$/.test(String(b.code || ''))) return send(res, 400, { error: 'bad request' });
         const found = liveCode(String(b.code), now);
-        if (!found) { wrongLink(); return send(res, 404, { error: 'unknown or expired code' }); }
+        if (!found) { wrong('link', ip); return send(res, 404, { error: 'unknown or expired code' }); }
         const [code, c] = found;
         if (leads(b.install)) return send(res, 409, { error: 'this device already has other devices linked to it' });
         delete db.codes[code];
@@ -153,12 +178,12 @@ module.exports = function players(ctx) {
       return true;
     }
     if (req.method === 'POST' && p === '/api/player/recover') {
-      if (limited('recover', ip, 10) || capped('recover', now)) { send(res, 429, { error: 'slow down' }); return true; }
+      if (limited('recover', ip, 10) || capped('recover', now, ip)) { send(res, 429, { error: 'slow down' }); return true; }
       readJson(req, res, b => {
         if (!onlyKeys(b, ['install', 'code']) || !validInstall(b.install)) return send(res, 400, { error: 'bad request' });
         const code = readRecovery(b.code), player = code && own(db.recovered, code);
         if (!code) return send(res, 400, { error: 'a recovery code has 20 letters and digits' });
-        if (!player) { fails.recover.n++; return send(res, 404, { error: 'unknown recovery code' }); }
+        if (!player) { wrong('recover', ip); return send(res, 404, { error: 'unknown recovery code' }); }
         if (of(b.install) === player) return send(res, 200, { ok: true, player });
         if (leads(b.install)) return send(res, 409, { error: 'this device already has other devices linked to it' });
         join(b.install, player);
@@ -173,9 +198,9 @@ module.exports = function players(ctx) {
         const player = of(b.install), device = b.device === undefined ? b.install : b.device;
         if (of(device) !== player) return send(res, 404, { error: 'that device is not one of this player\'s' });
         if (device !== b.install && b.install !== player) {
-          if (capped('recover', now)) return send(res, 429, { error: 'slow down' });
+          if (capped('recover', now, ip)) return send(res, 429, { error: 'slow down' });
           const want = own(db.recovery, player), got = readRecovery(b.code);
-          if (!want || !got || !sameCode(got, want)) { fails.recover.n++; return send(res, 403, { error: 'removing another device takes the recovery code' }); }
+          if (!want || !got || !sameCode(got, want)) { wrong('recover', ip); return send(res, 403, { error: 'removing another device takes the recovery code' }); }
         }
         if (device !== player) join(device, device);
         else if (devicesOf(player) > 1) { db.of[device] = crypto.randomUUID(); save(); }   // the others keep the player and its data
