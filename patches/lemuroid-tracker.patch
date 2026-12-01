@@ -16795,7 +16795,7 @@ index 0000000..bd755f1
 +            addView(icon, LinearLayout.LayoutParams((32 * d).toInt(), (32 * d).toInt()).apply { setMargins(pad + pad / 2, pad / 2, 0, pad / 2) })
 +            addView(texts, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(pad + pad / 2, pad / 2, pad * 2, pad / 2) })
 +        }
-+        Smz3GameLayer.add(activity, box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(pad, pad, pad, pad) })
++        Smz3GameLayer.add(activity, box!!, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(pad, pad, pad, pad) })
 +        host = this
 +    }
 +
