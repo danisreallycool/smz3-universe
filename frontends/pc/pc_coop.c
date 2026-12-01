@@ -165,6 +165,34 @@ void coop_end(void)
     unlock();
 }
 
+void coop_ping(int x, int y)
+{
+    static Uint32 last;
+    Uint32 now = SDL_GetTicks();
+    if (last && now - last < 1000) return;
+    last = now;
+    lock();
+    if (co.on && smz3_z3_alone()) smz_coop_ping(&co, x, y);
+    unlock();
+}
+
+int coop_pings(int seat[4], int x[4], int y[4], int age[4])
+{
+    static int seen[4];
+    static Uint32 when[4];
+    Uint32 now = SDL_GetTicks();
+    int n = 0;
+    lock();
+    for (int s = 0; co.on && s < 4; s++) {
+        if (!co.ping_seq[s]) { seen[s] = 0; continue; }   /* a new run starts with none */
+        if (co.ping_seq[s] != seen[s]) { seen[s] = co.ping_seq[s]; when[s] = now; }
+        if (!seen[s] || now - when[s] >= COOP_PING_MS) continue;
+        seat[n] = s; x[n] = co.ping_x[s]; y[n] = co.ping_y[s]; age[n++] = (int)(now - when[s]);
+    }
+    unlock();
+    return n;
+}
+
 int coop_partners(int seat[3], char letter[3], int where[3][5])
 {
     int n = 0;

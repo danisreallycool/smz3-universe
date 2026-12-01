@@ -25,6 +25,11 @@ void map_draw(SDL_Renderer *r, MapView *v, SDL_Rect area, const SmzTracker *t, c
  * and the view follows him, map_draw shows the cave instead of the world. */
 void map_cave_tick(void);
 
+/* Co-op (ALttP): whether a mark can be sent, and the mark at the view's centre (the player while it follows him). Marks
+ * the room sent show on the map, pulsing in the seat's colour, for a while. */
+int map_can_ping(void);
+void map_ping(const MapView *v);
+
 /* The run's ROM, kept when it has the game's own pause map (Map Rando), which then replaces the tracker's map. */
 void map_game_rom(const uint8_t *rom, size_t len);
 int map_game_on(void);

@@ -263,6 +263,9 @@ void map_legend(SDL_Renderer *r, float x, float y, float h, int dungeon, int log
 static SmzCave cave;
 static int cave_ready;
 
+int map_can_ping(void) { return coop_on() && smz3_z3_alone() && !map_game_on(); }
+void map_ping(const MapView *v) { if (map_can_ping()) coop_ping((int)v->cx, (int)v->cy); }
+
 void map_cave_tick(void)
 {
     static unsigned frames;
@@ -450,6 +453,17 @@ void map_draw(SDL_Renderer *r, MapView *v, SDL_Rect area, const SmzTracker *t, c
         map_circle(r, px, py, pr * 1.25f, black, 0);
         map_circle(r, px, py, pr, SEAT[pseat[k] & 3], 0);
         gfx_text(px, py - pr * 0.8f, pr * 1.6f, white, 1, s);
+    }
+    int gseat[4], gx[4], gy[4], gage[4];
+    for (int k = 0, n = smz3_z3_alone() ? coop_pings(gseat, gx, gy, gage) : 0; k < n; k++) {   /* co-op marks: a pin that sends out rings */
+        static const SDL_Color SEAT[4] = {{0x4F, 0x9D, 0xE0, 255}, {0x5C, 0xC2, 0x6B, 255}, {0xB0, 0x7C, 0xE8, 255}, {0xE8, 0x6A, 0x5A, 255}};
+        float px = ox + gx[k] * z, py = oy + gy[k] * z, p = (ticks % 900) / 900.0f, pr = fminf(10, fmaxf(5, 4 + 2 * z));
+        SDL_Color c = SEAT[gseat[k] & 3], ring = c;
+        ring.a = (Uint8)(230 * (1 - p));
+        if (gage[k] > COOP_PING_MS - 2000) c.a = (Uint8)(255 * (COOP_PING_MS - gage[k]) / 2000);   /* fades out at the end */
+        map_circle(r, px, py, pr * (1.2f + 2.5f * p), ring, 1);
+        map_circle(r, px, py, pr * 1.3f, (SDL_Color){0, 0, 0, c.a}, 0);
+        map_circle(r, px, py, pr, c, 0);
     }
     SDL_RenderSetClipRect(r, NULL);
 }

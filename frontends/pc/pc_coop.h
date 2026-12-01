@@ -19,4 +19,9 @@ int coop_notice(char *out, size_t cap);
 /* The partners the last poll placed (in the room, not away): their seats, names' first letters and smz_coop_where's
  * numbers; returns how many. */
 int coop_partners(int seat[3], char letter[3], int where[3][5]);   /* 1 with the newest "Player N found X" not shown yet */
+/* Marks a spot of the tracker map (half-size map pixels) for the room; at most one a second. */
+void coop_ping(int x, int y);
+/* The marks shown now (each seat's last, for PING_MS after it came): seats, spots and age in ms; returns how many. */
+#define COOP_PING_MS 10000
+int coop_pings(int seat[4], int x[4], int y[4], int age[4]);
 #endif

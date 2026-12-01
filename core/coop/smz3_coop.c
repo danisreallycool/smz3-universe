@@ -362,6 +362,7 @@ int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count)
         else if (e->kind == SMZ_COOP_FLAG) sj_fmt(&b, "{\"t\":\"flag\",\"o\":%d,\"m\":%d}", e->a, e->b);
         else if (e->kind == SMZ_COOP_MFLAG) sj_fmt(&b, "{\"t\":\"mflag\",\"o\":%d,\"m\":%d}", e->a, e->b);
         else if (e->kind == SMZ_COOP_KEY) { sj_fmt(&b, "{\"t\":\"key\",\"i\":%d,\"d\":%d,\"c\":", e->a, e->b); sj_quote(&b, e->cause); sj_add(&b, "}", 1); }
+        else if (e->kind == SMZ_COOP_PING) sj_fmt(&b, "{\"t\":\"ping\",\"x\":%d,\"y\":%d}", e->a, e->b);
         else sj_fmt(&b, "{\"t\":\"rup\",\"d\":%d}", e->a);
     }
     sj_add(&b, "]", 1);
@@ -462,9 +463,26 @@ void smz_coop_take_json(SmzCoop *c, const char *answer)
             int i = (int)sj_int(sj_get(e, "i"), -1);
             if (i >= 0 && i < SMZ_COOP_KEYS) { c->key_room[i] = (int)sj_int(sj_get(e, "k"), 0); c->key_new[i] = 1; }
         } else if (!strcmp(kind, "rup") && !mine) c->rup_in += (int)sj_int(sj_get(e, "d"), 0);
+        else if (!strcmp(kind, "ping") && !mine && !state && seat >= 0 && seat < 4) {   /* a reconnect's log holds old pings: not shown */
+            c->ping_x[seat] = (int)sj_int(sj_get(e, "x"), 0);
+            c->ping_y[seat] = (int)sj_int(sj_get(e, "y"), 0);
+            c->ping_seq[seat]++;
+            if (c->names[seat][0]) snprintf(c->notice, sizeof c->notice, "%s marked the map", c->names[seat]);
+            else snprintf(c->notice, sizeof c->notice, "Player %d marked the map", seat + 1);
+            c->notice_seq++;
+        }
     }
     long long seq = sj_int(sj_get(answer, "seq"), -1);
     if (seq >= 0) c->since = seq;
+}
+
+void smz_coop_ping(SmzCoop *c, int x, int y)
+{
+    if (!c->on || c->seat < 0 || c->seat > 3) return;
+    push(c, SMZ_COOP_PING, x, y, NULL);
+    c->ping_x[c->seat] = x;
+    c->ping_y[c->seat] = y;
+    c->ping_seq[c->seat]++;
 }
 
 void smz_coop_where(const uint8_t *w, size_t len, int out[5])

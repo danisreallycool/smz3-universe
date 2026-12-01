@@ -1799,6 +1799,7 @@ JNIEXPORT jstring JNICALL NATIVE(routeRooms)(JNIEnv *env, jclass cls)
  * after every emulated frame, the room's poll (RaceClient) carries coopPollFields, and a thread keeps the fast channel. ---- */
 
 #include <unistd.h>
+#include <time.h>
 #include "smz3_coop.h"
 #include "smz3_coop_pose.h"
 #include "smz3_ws.h"
@@ -1977,6 +1978,43 @@ JNIEXPORT jstring JNICALL NATIVE(coopNotice)(JNIEnv *env, jclass cls)
     if (fresh) { g_co_shown = g_co.notice_seq; snprintf(t, sizeof t, "%s", g_co.notice); }
     pthread_mutex_unlock(&g_co_lock);
     return fresh ? (*env)->NewStringUTF(env, t) : NULL;
+}
+
+/* A co-op mark on the tracker map (half-size map pixels), at most one a second */
+JNIEXPORT void JNICALL NATIVE(coopPing)(JNIEnv *env, jclass cls, jint x, jint y)
+{
+    static long long last;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long long now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    if (last && now - last < 1000) return;
+    last = now;
+    pthread_mutex_lock(&g_co_lock);
+    if (g_co.on && smz3_z3_alone()) smz_coop_ping(&g_co, x, y);
+    pthread_mutex_unlock(&g_co_lock);
+}
+
+/* The marks shown now, each seat's last for 10 s after it came: seat, x, y and age in ms, four a mark */
+JNIEXPORT jintArray JNICALL NATIVE(coopPings)(JNIEnv *env, jclass cls)
+{
+    static int seen[4];
+    static long long when[4];
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long long now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    jint out[16];
+    int n = 0;
+    pthread_mutex_lock(&g_co_lock);
+    for (int s = 0; g_co.on && s < 4; s++) {
+        if (!g_co.ping_seq[s]) { seen[s] = 0; continue; }   /* a new run starts with none */
+        if (g_co.ping_seq[s] != seen[s]) { seen[s] = g_co.ping_seq[s]; when[s] = now; }
+        if (now - when[s] >= 10000) continue;
+        out[n++] = s; out[n++] = g_co.ping_x[s]; out[n++] = g_co.ping_y[s]; out[n++] = (jint)(now - when[s]);
+    }
+    pthread_mutex_unlock(&g_co_lock);
+    jintArray a = (*env)->NewIntArray(env, n);
+    if (a && n) (*env)->SetIntArrayRegion(env, a, 0, n, out);
+    return a;
 }
 
 /* The partners for the tracker map (ALttP alone): seat, the name's first letter, then the seat's smz_coop_where, seven a partner */

@@ -1643,6 +1643,7 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
     } else if (tab == TAB_MAP) {
         bar[nb++] = (HelpItem){"DPAD", "<", "Pan"}; bar[nb++] = (HelpItem){"RT", "+", "Zoom in"}; bar[nb++] = (HelpItem){"LT", "-", "Zoom out"};
         bar[nb++] = (HelpItem){"A", "F", mv->follow ? "Following" : "Follow"};
+        if (map_can_ping()) bar[nb++] = (HelpItem){"X", "M", "Mark for partners"};
         if (map_game_on()) bar[nb++] = (HelpItem){"Y", "D", "Next area"};
         else if (!smz3_sm_alone()) bar[nb++] = (HelpItem){"Y", "D", "Dungeons"};
     }
@@ -2641,6 +2642,7 @@ static void play(int slot, int game_save_only)
                     else if (k == SDLK_q || (k == SDLK_LEFT && tab != TAB_MAP)) tab = tab_step(tab, -1, ntabs);
                     else if (k == SDLK_p && !rg.on) pause_on_overlay = !pause_on_overlay;   /* a race never stops */
                     else if (k == SDLK_f && tab == TAB_MAP) mv.follow = !mv.follow;
+                    else if (k == SDLK_m && tab == TAB_MAP) map_ping(&mv);
                     else if (k == SDLK_DOWN && tab != TAB_MAP) scroll++;
                     else if (k == SDLK_UP && scroll > 0 && tab != TAB_MAP) scroll--;
                     else if (k == SDLK_PAGEDOWN && tab != TAB_MAP) scroll += checks_rows(wh_now);
@@ -2728,6 +2730,7 @@ static void play(int slot, int game_save_only)
                 }
                 else if (show && b == SDL_CONTROLLER_BUTTON_Y && tab == TAB_MAP) { if (map_game_on()) map_game_step(1); else dungeon_toggle(&dv, lp); }
                 else if (show && b == SDL_CONTROLLER_BUTTON_A && tab == TAB_MAP) { if (dungeon_showing(&dv, lp)) dungeon_here(&dv); else mv.follow = !mv.follow; }
+                else if (show && b == SDL_CONTROLLER_BUTTON_X && tab == TAB_MAP && !dungeon_showing(&dv, lp)) map_ping(&mv);
             }
         }
         {   /* the tracker's scroll: back to the top on a new tab, held Up / Down repeat, the triggers page, kept to the tab's content */

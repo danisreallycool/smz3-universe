@@ -5,6 +5,7 @@
 #include "pc_dungeon.h"
 #include "pc_gfx.h"
 #include "pc_map.h"
+#include "pc_coop.h"
 #include "pc_store.h"
 #include "smz3_dungeonmaps.h"
 #include "smz3_state.h"
@@ -65,6 +66,19 @@ static int place(const uint8_t *w, DungeonLive *out)
     for (int c = 0; c < 25; c++) if (meta.grid[d][idx][c] == room) { here = c; break; }
     *out = (DungeonLive){d, idx, here, here < 0 ? 0 : (u16(w, 0x22) & 0x1E0) >> 5, here < 0 ? 0 : (u16(w, 0x20) & 0x1E0) >> 5};
     return 1;
+}
+
+/* A co-op partner's place from smz_coop_where (g, w, a, x, y): the floor is the one whose grid holds the room. */
+static int place_where(const int w[5], DungeonLive *out)
+{
+    int d = (((w[1] >> 2) - 1) & 0xFF) / 2;
+    if (state <= 0 || w[0] != 1 || !(w[1] & 2) || d >= 14) return 0;
+    int room = w[2];
+    if (room == 137) room = 169; else if (room == 167) room = 119; else if (room == 79) room = 190;
+    for (int idx = 0; idx < floors_of(d); idx++)
+        for (int c = 0; c < 25; c++)
+            if (meta.grid[d][idx][c] == room) { *out = (DungeonLive){d, idx, c, (w[3] & 0x1E0) >> 5, (w[4] & 0x1E0) >> 5}; return 1; }
+    return 0;
 }
 
 /* While the game is in the middle of a room change the room number and Link's coordinates do not belong to the same room yet: keep the last settled place. */
@@ -248,6 +262,20 @@ static void picture(SDL_Renderer *r, int d, int idx, float left, float top, floa
         float x = left + ((live->cell % 5 - x0) * SMZ_DM_ROOM + live->lx + 0.5f) * scale, y = top + ((live->cell / 5 - y0) * SMZ_DM_ROOM + live->ly + 0.5f) * scale;
         map_circle(r, x, y, scale * 1.9f, (SDL_Color){0, 0, 0, 255}, 0);
         map_circle(r, x, y, scale * 1.3f, (SDL_Color){255, 255, 255, 255}, 0);
+    }
+
+    /* co-op partners on this floor, in their seat's colour with the name's letter */
+    int pseat[3], pwhere[3][5];
+    char pletter[3];
+    for (int k = 0, n = smz3_z3_alone() ? coop_partners(pseat, pletter, pwhere) : 0; k < n; k++) {
+        static const SDL_Color SEAT[4] = {{0x4F, 0x9D, 0xE0, 255}, {0x5C, 0xC2, 0x6B, 255}, {0xB0, 0x7C, 0xE8, 255}, {0xE8, 0x6A, 0x5A, 255}};
+        DungeonLive pl;
+        if (!place_where(pwhere[k], &pl) || pl.d != d || pl.idx != idx) continue;
+        float x = left + ((pl.cell % 5 - x0) * SMZ_DM_ROOM + pl.lx + 0.5f) * scale, y = top + ((pl.cell / 5 - y0) * SMZ_DM_ROOM + pl.ly + 0.5f) * scale, rad = scale * 1.6f;
+        char s[2] = {pletter[k], 0};
+        map_circle(r, x, y, rad * 1.25f, (SDL_Color){0, 0, 0, 255}, 0);
+        map_circle(r, x, y, rad, SEAT[pseat[k] & 3], 0);
+        gfx_text(x, y - rad * 0.8f, rad * 1.6f, (SDL_Color){255, 255, 255, 255}, 1, s);
     }
 }
 

@@ -17,7 +17,7 @@
 #define SMZ_COOP_GIVE 64
 #define SMZ_COOP_OUT 256
 
-enum { SMZ_COOP_LOC = 1, SMZ_COOP_FLAG, SMZ_COOP_KEY, SMZ_COOP_RUP, SMZ_COOP_MFLAG };
+enum { SMZ_COOP_LOC = 1, SMZ_COOP_FLAG, SMZ_COOP_KEY, SMZ_COOP_RUP, SMZ_COOP_MFLAG, SMZ_COOP_PING };
 
 typedef struct { int kind, a, b; char cause[24]; } SmzCoopEvent;
 
@@ -50,6 +50,7 @@ typedef struct {
     int notice_seq;
     int noticed_where, noticed_bits;         /* the room a "partner opened something here" line was for, and its bits */
     uint8_t ow_snap[0x2000];                 /* the map16 tilemap before an area event's overlay was drawn live */
+    int ping_x[4], ping_y[4], ping_seq[4];   /* each seat's last mark on the tracker map (half-size map pixels); seq goes up with each */
 } SmzCoop;
 
 void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);
@@ -63,6 +64,8 @@ int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count);
 void smz_coop_sent(SmzCoop *c, int count);
 /* Takes a poll answer: the others' events, or the room's state after a reconnect, its seq for the next esince, and the seat. */
 void smz_coop_take_json(SmzCoop *c, const char *answer);
+/* Marks a spot of the tracker map (half-size map pixels) for the room; it shows as this seat's ping here too. */
+void smz_coop_ping(SmzCoop *c, int x, int y);
 /* Where the player is, for the others' coarse marker: game 1 ALttP (bit 0 dark world, bit 1 indoors, bits 2+ dungeon + 1 from $040C; area or room) or 2 Super Metroid
  * (area, room), x, y. In SMZ3 the game is the one the last smz_coop_frame saw running. */
 void smz_coop_where(const uint8_t *wram, size_t wram_len, int out[5]);

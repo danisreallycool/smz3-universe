@@ -28,7 +28,7 @@ enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_ROUTE, TAB_HELP, TAB_CONFIG,
 static const char *const TAB_NAMES[TAB_COUNT] = {"RUN", "ITEMS", "CHECKS", "MAP", "ROUTE", "HELP", "CONFIG", "CHAT"};
 
 enum { HIT_TAB, HIT_ZOOM, HIT_SLOT, HIT_SHORTCUT, HIT_PICK, HIT_PICK_CLEAR, HIT_PICK_CLOSE, HIT_REGION, HIT_HINT, HIT_REVEAL, HIT_REVEAL_REGION, HIT_CENTER, HIT_FOLLOW, HIT_DUNGEONS, HIT_AREA,
-       HIT_CHIP, HIT_MINI_CHIP, HIT_CONFIG, HIT_HOTKEY, HIT_RESET, HIT_LEAVE, HIT_FIN_MENU,
+       HIT_CHIP, HIT_MINI_CHIP, HIT_PING, HIT_CONFIG, HIT_HOTKEY, HIT_RESET, HIT_LEAVE, HIT_FIN_MENU,
        HIT_PHRASE, HIT_CHAT_OFF, HIT_MUTE, HIT_ROUTE_SHOW, HIT_ROUTE_ROOMS, HIT_ASK_PAUSE };
 enum { DRAG_NONE, DRAG_SCROLL, DRAG_PAN };
 
@@ -617,6 +617,7 @@ static void page_map(float top)
     float right = W - 10 * u, by = H - 44 * u;
     map_button(&right, by, "[CENTER]", HIT_CENTER);
     map_button(&right, by, mv.follow ? "[FOLLOW: ON]" : "[FOLLOW]", HIT_FOLLOW);
+    if (map_can_ping()) map_button(&right, by, "[MARK]", HIT_PING);
 }
 
 static void map_center(void)
@@ -1049,6 +1050,7 @@ static void do_hit(const Hit *h)
         break;
     case HIT_CENTER: map_center(); break;
     case HIT_FOLLOW: mv.follow = !mv.follow; break;
+    case HIT_PING: map_ping(&mv); break;
     case HIT_DUNGEONS: dungeon_toggle(&dv, live); break;
     case HIT_AREA: map_game_step(1); break;
     case HIT_CHIP: dungeon_chip_tap(&dv, live, h->arg & 15, h->arg >> 4); break;

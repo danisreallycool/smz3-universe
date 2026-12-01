@@ -16,8 +16,11 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
   Rock, Misery Mire, the pyramid, the weathervane). A heart piece or an item on the floor that a partner takes
   vanishes in front of you. Shutters and room events (water, moving walls, torches) show "Opened by a partner:
   re-enter if you don't see it" instead.
-- Your partners walk around your game as Link, with sword, shield and shadow, and show on the tracker map in their
-  seat's colour (PC, 3DS and Android).
+- Your partners walk around your game as Link, with sword, shield and shadow, and show on the tracker map and on the
+  dungeon maps in their seat's colour (PC, 3DS and Android).
+- In co-op you can mark a spot on the tracker map for your partners: X (M on the keyboard) marks the map's centre on PC,
+  [MARK] on the Thor's screen, a long press on Android and holding the map on the 3DS. The mark pulses in your colour on
+  everyone's map for ten seconds, and their game notes "Name marked the map".
 - 3DS: the 3D slider no longer turns on fast forward.
 - A Link to the Past: the tracker map shows the cave or house you are in, drawn from the game as you see it (the parts
   of a room you have had on screen, and the rooms of a cave you walk through), with you and your co-op partners on it.

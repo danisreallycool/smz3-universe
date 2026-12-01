@@ -5247,7 +5247,7 @@ new file mode 100644
 index 0000000..d5c4d50
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3DungeonMaps.kt
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,188 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -5344,6 +5344,23 @@ index 0000000..d5c4d50
 +        return now
 +    }
 +
++    /**
++     * A co-op partner's place from Smz3Native.coopPartners' where at [at] in [p] (smz_coop_where: g, w, a, x, y): its floor
++     * is the one whose grid holds the room. Null when the partner is not in a dungeon.
++     */
++    fun placeWhere(p: IntArray, at: Int): DungeonLive? {
++        if (!available || p[at] != 1 || (p[at + 1] and 2) == 0) return null
++        val d = (((p[at + 1] shr 2) - 1) and 0xFF) / 2
++        val dungeon = dungeons.getOrNull(d) ?: return null
++        var room = p[at + 2]
++        for ((from, to) in ROOM_ALIASES) if (room == from) room = to
++        for (idx in dungeon.floors.indices) {
++            val here = dungeon.floors[idx].indexOf(room)
++            if (here >= 0) return DungeonLive(d, idx, here, (p[at + 3] and 0x1E0) shr 5, (p[at + 4] and 0x1E0) shr 5)
++        }
++        return null
++    }
++
 +    private fun place(w: ByteArray): DungeonLive? {
 +        if (!available) return null
 +        val d = (w[0x040C].toInt() and 0xFF) / 2
@@ -5424,7 +5441,7 @@ new file mode 100644
 index 0000000..66012d4
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3DungeonPanel.kt
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,287 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.graphics.Canvas
@@ -5662,7 +5679,25 @@ index 0000000..66012d4
 +            canvas.drawCircle(x, y, scale * 1.9f, meRing)
 +            canvas.drawCircle(x, y, scale * 1.3f, me)
 +        }
++
++        // co-op partners on this floor, in their seat's colour with the name's letter
++        val p = if (Smz3Tracker.z3Alone) Smz3Native.coopPartners() else IntArray(0)
++        for (k in 0 until p.size / 7) {
++            val pl = maps.placeWhere(p, k * 7 + 2) ?: continue
++            if (pl.d != dn || pl.idx != idx) continue
++            val x = left + ((pl.cell % 5 - b[0]) * Smz3DungeonMaps.ROOM + pl.lx + 0.5f) * scale
++            val y = top + ((pl.cell / 5 - b[1]) * Smz3DungeonMaps.ROOM + pl.ly + 0.5f) * scale
++            val r = scale * 1.6f
++            partnerFill.color = PARTNER_COLOURS[p[k * 7] and 3]
++            canvas.drawCircle(x, y, r * 1.25f, meRing)
++            canvas.drawCircle(x, y, r, partnerFill)
++            text.textSize = r * 1.4f
++            canvas.drawText(Char(p[k * 7 + 1]).toString(), x, y + text.textSize * 0.35f, text)
++        }
 +    }
++
++    private val partnerFill = Paint(Paint.ANTI_ALIAS_FLAG)
++    private val PARTNER_COLOURS = intArrayOf(0xFF4F9DE0.toInt(), 0xFF5CC26B.toInt(), 0xFFB07CE8.toInt(), 0xFFE86A5A.toInt())
 +
 +    /** A key standing up, its bow at the top: gold, a big key larger and paler. */
 +    private fun keyMark(canvas: Canvas, x: Float, y: Float, size: Float, big: Boolean) {
@@ -7251,7 +7286,7 @@ new file mode 100644
 index 0000000..45c74d7
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
-@@ -0,0 +1,672 @@
+@@ -0,0 +1,705 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -7416,6 +7451,19 @@ index 0000000..45c74d7
 +            return true
 +        }
 +
++        // a long press marks the spot for the co-op partners (ALttP alone)
++        override fun onLongPress(e: MotionEvent) {
++            if (!Smz3Tracker.z3Alone || gameShown() || panel.showsDungeon() || ((follow || following) && cave != null)) return
++            val inv = Matrix()
++            if (!matrix.invert(inv)) return
++            val p = floatArrayOf(e.x, e.y)
++            inv.mapPoints(p)
++            if (p[0] < 0 || p[1] < 0 || p[0] >= MAP_W || p[1] >= MAP_H) return
++            Smz3Native.coopPing(p[0].toInt(), p[1].toInt())
++            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
++            invalidate()
++        }
++
 +        override fun onDoubleTap(e: MotionEvent): Boolean {
 +            if (following) return true
 +            if (gameShown()) { gameFitted = false; invalidate(); return true }
@@ -7533,6 +7581,7 @@ index 0000000..45c74d7
 +    private val partnerFill = Paint(Paint.ANTI_ALIAS_FLAG)
 +    private val partnerRim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
 +    private val partnerText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
++    private val pingRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f }
 +
 +    fun setPartners(list: List<PartnerMark>) {
 +        if (list.isEmpty() && partners.isEmpty()) return
@@ -7905,6 +7954,25 @@ index 0000000..45c74d7
 +            canvas.drawCircle(pts[0], pts[1], pr, partnerFill)
 +            canvas.drawText(p.letter.toString(), pts[0], pts[1] + pr * 0.5f, partnerText)
 +        }
++        val pings = if (Smz3Tracker.z3Alone) Smz3Native.coopPings() else IntArray(0)
++        for (k in 0 until pings.size / 4) {   // co-op marks: a pin in the seat's colour that sends out rings, fading at the end
++            pts[0] = pings[k * 4 + 1].toFloat(); pts[1] = pings[k * 4 + 2].toFloat()
++            matrix.mapPoints(pts)
++            val age = pings[k * 4 + 3]
++            val alpha = if (age > 8000) 255 * (10000 - age) / 2000 else 255
++            val t = (android.os.SystemClock.uptimeMillis() % 900) / 900f
++            val pr = (4f + 2f * zoom).coerceIn(5f, 10f) * resources.displayMetrics.density / 2f
++            pingRing.color = SEAT_COLOURS[pings[k * 4] and 3]
++            pingRing.alpha = (230 * (1 - t)).toInt() * alpha / 255
++            canvas.drawCircle(pts[0], pts[1], pr * (1.2f + 2.5f * t), pingRing)
++            partnerRim.alpha = alpha
++            canvas.drawCircle(pts[0], pts[1], pr * 1.3f, partnerRim)
++            partnerFill.color = SEAT_COLOURS[pings[k * 4] and 3]
++            partnerFill.alpha = alpha
++            canvas.drawCircle(pts[0], pts[1], pr, partnerFill)
++            partnerRim.alpha = 255
++        }
++        if (pings.isNotEmpty()) postInvalidateDelayed(50)
 +        panel.drawWorldChip(canvas, height)
 +        if (follow) drawZoom(canvas)
 +    }
@@ -8000,7 +8068,7 @@ new file mode 100644
 index 0000000..449acda
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,330 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8234,6 +8302,9 @@ index 0000000..449acda
 +    @JvmStatic external fun coopNotice(): String?
 +    /** The co-op partners in the game (ALttP alone): seat, name's letter, then smz_coop_where's five, for each. */
 +    @JvmStatic external fun coopPartners(): IntArray
++    /** Co-op marks on the tracker map: send one (half-size map pixels), and the ones to show (seat, x, y, age ms each). */
++    @JvmStatic external fun coopPing(x: Int, y: Int)
++    @JvmStatic external fun coopPings(): IntArray
 +    /** ALttP caves on the map (core/ui/smz3_cave.h): the room Link is in, drawn from the work and video RAM, then his cave. */
 +    @JvmStatic external fun caveCapture(wram: ByteArray, vram: ByteArray)
 +    @JvmStatic external fun caveGroup(wram: ByteArray): IntArray
