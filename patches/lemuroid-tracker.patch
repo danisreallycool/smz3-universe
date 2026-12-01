@@ -142,11 +142,12 @@ index e81c42c..adcaef3 100644
                  modifier = Modifier.fillMaxSize(),
                  constraintSet =
                      GameScreenLayout.buildConstraintSet(
-@@ -204,6 +218,12 @@ fun MobileGameScreen(viewModel: BaseGameScreenViewModel) {
+@@ -204,6 +218,13 @@ fun MobileGameScreen(viewModel: BaseGameScreenViewModel) {
                      }
                  }
              }
 +
++            androidx.compose.runtime.SideEffect { com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3GameLayer.bounds(viewPos) }
 +            Smz3RewindOverlay(
 +                gameRect = viewPos,
 +                touch = touchControllerSettings != null && currentControllerConfig != null &&
@@ -4093,7 +4094,7 @@ index 6d06420..807609f 100644
                      is GameViewModelSideEffects.UiEffect.SuccessfulFinish -> performSuccessfulActivityFinish()
                      is GameViewModelSideEffects.UiEffect.FailureFinish -> performErrorFinish(it.message)
                      is GameViewModelSideEffects.UiEffect.SaveQuickSave -> performSaveQuickSave()
-@@ -262,11 +310,57 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -262,11 +310,58 @@ abstract class BaseGameActivity : ImmersiveActivity() {
          baseGameScreenViewModel.loadQuickSave()
      }
  
@@ -4126,7 +4127,8 @@ index 6d06420..807609f 100644
 +                alpha = 0f
 +                val pad = (8 * resources.displayMetrics.density).toInt()
 +                setPadding(pad, pad, pad, pad)
-+                addContentView(
++                com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3GameLayer.add(
++                    this@BaseGameActivity,
 +                    this,
 +                    android.widget.FrameLayout.LayoutParams(
 +                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -4574,7 +4576,7 @@ index 0000000..1a5680e
 +/** A boss or dungeon reward shown on the map; [icon] is a file in assets/smz3/rewards. */
 +class BossMark(val x: Float, val y: Float, val icon: String, val done: Boolean)
 +
-+/** A co-op partner on the map: [seat] picks the colour, [letter] is the first of the player's name. */
++/** A co-op partner on the map: [seat] picks the colour, [letter] is the seat's number, as over the partner in the game. */
 +class PartnerMark(val x: Float, val y: Float, val seat: Int, val letter: Char)
 +
 +/**
@@ -4856,17 +4858,17 @@ index 0000000..fa5752f
 +        box = TextView(activity).apply {
 +            typeface = Smz3Box.face(activity); setTextColor(Color.WHITE); textSize = 13f; setPadding(pad, pad / 2, pad, pad / 2)
 +            setBackgroundColor(Color.argb(190, 8, 11, 17))
-+            activity.addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(pad, pad, pad, pad) })
++            Smz3GameLayer.add(activity, this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(pad, pad, pad, pad) })
 +        }
 +        note = TextView(activity).apply {
 +            typeface = Smz3Box.face(activity); setTextColor(Color.rgb(0xF2, 0xA3, 0x3A)); textSize = 15f; setPadding(pad * 2, pad, pad * 2, pad); visibility = android.view.View.GONE
 +            setBackgroundColor(Color.argb(215, 8, 11, 17))
-+            activity.addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(pad, pad, pad, pad * 3) })
++            Smz3GameLayer.add(activity, this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(pad, pad, pad, pad * 3) })
 +        }
 +        fun label(gravity: Int, bottom: Int) = TextView(activity).apply {
 +            typeface = Smz3Box.face(activity); setTextColor(Color.rgb(0xE8, 0xEC, 0xF2)); textSize = 14f; setPadding(pad * 2, pad, pad * 2, pad); visibility = android.view.View.GONE
 +            setBackgroundColor(Color.argb(215, 8, 11, 17))
-+            activity.addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, gravity).apply { setMargins(pad, pad, pad, bottom) })
++            Smz3GameLayer.add(activity, this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, gravity).apply { setMargins(pad, pad, pad, bottom) })
 +        }
 +        news = label(Gravity.TOP or Gravity.START, pad)
 +        say = label(Gravity.BOTTOM or Gravity.END, pad * 12)
@@ -5722,7 +5724,7 @@ index 0000000..66012d4
 +            canvas.drawCircle(x, y, scale * 1.3f, me)
 +        }
 +
-+        // co-op partners on this floor, in their seat's colour with the name's letter
++        // co-op partners on this floor, in their seat's colour with its number
 +        val p = if (Smz3Tracker.z3Alone) Smz3Native.coopPartners() else IntArray(0)
 +        for (k in 0 until p.size / 7) {
 +            val pl = maps.placeWhere(p, k * 7 + 2) ?: continue
@@ -8000,7 +8002,7 @@ index 0000000..45c74d7
 +                canvas.drawCircle(pts[0], pts[1], pr * 0.45f, me)
 +            }
 +        }
-+        for (p in partners) {   // co-op partners: a disc in the seat's colour with the name's letter, as on PC
++        for (p in partners) {   // co-op partners: a disc in the seat's colour with its number, as on PC
 +            pts[0] = p.x; pts[1] = p.y
 +            matrix.mapPoints(pts)
 +            val pr = (5f + 2f * zoom).coerceIn(6f, 12f)
@@ -8360,7 +8362,7 @@ index 0000000..449acda
 +    @JvmStatic external fun coopNotice(): String?
 +    /** A co-op run's players for the RUN tab ("Ana (you), Bob"), null when no co-op run is on in this process. */
 +    @JvmStatic external fun coopPlayers(): String?
-+    /** The co-op partners in the game (ALttP alone): seat, name's letter, then smz_coop_where's five, for each. */
++    /** The co-op partners in the game (ALttP alone): seat, its number's character, then smz_coop_where's five, for each. */
 +    @JvmStatic external fun coopPartners(): IntArray
 +    /** Co-op marks on the tracker map: send one (half-size map pixels), and the ones to show (seat, x, y, age ms each). */
 +    @JvmStatic external fun coopPing(x: Int, y: Int)
@@ -14583,7 +14585,7 @@ index 0000000..a602b92
 +        fun label(gravity: Int, color: Int, bottom: Int) = TextView(activity).apply {
 +            setTextColor(color); textSize = 14f; typeface = face; setPadding(pad * 2, pad, pad * 2, pad); visibility = View.GONE
 +            setBackgroundColor(Color.argb(215, 8, 11, 17))
-+            activity.addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, gravity).apply { setMargins(pad, pad, pad, bottom) })
++            Smz3GameLayer.add(activity, this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, gravity).apply { setMargins(pad, pad, pad, bottom) })
 +        }
 +        news = label(Gravity.TOP or Gravity.END, Color.rgb(0xE8, 0xEC, 0xF2), pad)
 +        say = label(Gravity.BOTTOM or Gravity.END, Color.rgb(0xE8, 0xEC, 0xF2), pad * 12)
@@ -16793,7 +16795,7 @@ index 0000000..bd755f1
 +            addView(icon, LinearLayout.LayoutParams((32 * d).toInt(), (32 * d).toInt()).apply { setMargins(pad + pad / 2, pad / 2, 0, pad / 2) })
 +            addView(texts, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(pad + pad / 2, pad / 2, pad * 2, pad / 2) })
 +        }
-+        activity.addContentView(box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(pad, pad, pad, pad) })
++        Smz3GameLayer.add(activity, box, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(pad, pad, pad, pad) })
 +        host = this
 +    }
 +
@@ -16826,7 +16828,7 @@ new file mode 100644
 index 0000000..7e89e37
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,125 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -16883,7 +16885,7 @@ index 0000000..7e89e37
 +            setTextColor(Color.rgb(0xE8, 0xEC, 0xF2)); textSize = 14f; typeface = Smz3Box.face(activity); gravity = Gravity.CENTER_VERTICAL
 +            setPadding(pad * 2, pad, pad * 2, pad); visibility = View.GONE
 +            setBackgroundColor(Color.argb(215, 8, 11, 17))
-+            activity.addContentView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(pad, pad, pad, pad) })
++            Smz3GameLayer.add(activity, this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(pad, pad, pad, pad) })
 +        }
 +        main.post(tick)
 +    }
@@ -16914,5 +16916,41 @@ index 0000000..7e89e37
 +        LibretroDroid.setFrameHook(0L)
 +        Smz3Native.coopEnd()
 +        Thread { RaceClient.drain(1500); RaceClient.now("forget"); RaceClient.coop = false }.apply { start(); join(3000) }
++    }
++}
++
++/**
++ * The views over the game (notices, clocks, the corner note) go in this layer, kept to the game's box on screen: in the
++ * single-screen layout the side panels stay clear, and with no box known it is the whole window as before.
++ */
++object Smz3GameLayer {
++    private var box: android.graphics.Rect? = null
++    private val layers = java.util.WeakHashMap<Activity, FrameLayout>()
++
++    fun add(activity: Activity, view: View, params: FrameLayout.LayoutParams) {
++        val layer = layers.getOrPut(activity) {
++            FrameLayout(activity).also {
++                activity.addContentView(it, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
++                it.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> fit(v as FrameLayout) }
++            }
++        }
++        layer.addView(view, params)
++        fit(layer)
++    }
++
++    /** The game's box in the window, as the game screen lays it out (null: the whole window). */
++    fun bounds(r: androidx.compose.ui.geometry.Rect?) {
++        val b = r?.let { android.graphics.Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt()) }
++        if (b == box) return
++        box = b
++        layers.values.forEach { fit(it) }
++    }
++
++    private fun fit(layer: FrameLayout) {
++        val b = box
++        val pad = if (b == null || layer.width == 0) intArrayOf(0, 0, 0, 0)
++            else intArrayOf(b.left.coerceAtLeast(0), b.top.coerceAtLeast(0), (layer.width - b.right).coerceAtLeast(0), (layer.height - b.bottom).coerceAtLeast(0))
++        if (pad[0] != layer.paddingLeft || pad[1] != layer.paddingTop || pad[2] != layer.paddingRight || pad[3] != layer.paddingBottom)
++            layer.setPadding(pad[0], pad[1], pad[2], pad[3])
 +    }
 +}

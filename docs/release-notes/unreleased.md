@@ -29,6 +29,11 @@ Changes on main since v0.16.0, for the next release's notes. Not built or tested
   box is open (it went back to the world map).
 - Online co-op: a partner who is still on the title or file select screen is not shown on the map (they showed in the
   Lost Woods, the map's corner, until their game started).
+- Online co-op: a partner on the tracker maps shows the seat's number, the same one over the partner in the game and the
+  same for every player (it showed the name's first letter, and two names could share it). On 3DS the partner's dot
+  gets the number too.
+- Android single screen: the co-op notices, the daily's clock, the race notices, the world goal notice and the corner note
+  stay on the game picture; they covered the side panels.
 - Co-op runs have no fast forward, rewind or save states, as in Championship. Saving in the game works as always, and
   a game opened from an older save gets back from the room everything found since.
 - In co-op the game's own world map (X) shows your partners as Link's head in their seat's colour, where they are, or

@@ -200,7 +200,7 @@ int coop_partners(int seat[3], char letter[3], int where[3][5])
     for (int s = 0; co.on && s < 4 && n < 3; s++) {
         if (s == co.seat || !co.where_on[s]) continue;
         seat[n] = s;
-        letter[n] = co.names[s][0] >= 'a' && co.names[s][0] <= 'z' ? (char)(co.names[s][0] - 32) : co.names[s][0] ? co.names[s][0] : (char)('1' + s);
+        letter[n] = (char)('1' + s);   /* the seat's number, as over the partner in the game */
         memcpy(where[n++], co.where[s], sizeof co.where[s]);
     }
     unlock();

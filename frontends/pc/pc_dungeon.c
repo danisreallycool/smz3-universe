@@ -264,7 +264,7 @@ static void picture(SDL_Renderer *r, int d, int idx, float left, float top, floa
         map_circle(r, x, y, scale * 1.3f, (SDL_Color){255, 255, 255, 255}, 0);
     }
 
-    /* co-op partners on this floor, in their seat's colour with the name's letter */
+    /* co-op partners on this floor, in their seat's colour with its number */
     int pseat[3], pwhere[3][5];
     char pletter[3];
     for (int k = 0, n = smz3_z3_alone() ? coop_partners(pseat, pletter, pwhere) : 0; k < n; k++) {

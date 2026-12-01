@@ -2080,7 +2080,8 @@ JNIEXPORT jintArray JNICALL NATIVE(coopPings)(JNIEnv *env, jclass cls)
     return a;
 }
 
-/* The partners for the tracker map (ALttP alone): seat, the name's first letter, then the seat's smz_coop_where, seven a partner */
+/* The partners for the tracker map (ALttP alone): seat, its number's character (as over the partner in the game), then the
+ * seat's smz_coop_where, seven a partner */
 JNIEXPORT jintArray JNICALL NATIVE(coopPartners)(JNIEnv *env, jclass cls)
 {
     jint out[21];
@@ -2088,9 +2089,8 @@ JNIEXPORT jintArray JNICALL NATIVE(coopPartners)(JNIEnv *env, jclass cls)
     pthread_mutex_lock(&g_co_lock);
     for (int s = 0; g_co.on && smz3_z3_alone() && s < 4 && n < 21; s++) {
         if (s == g_co.seat || !g_co.where_on[s]) continue;
-        char c = g_co.names[s][0];
         out[n++] = s;
-        out[n++] = c >= 'a' && c <= 'z' ? c - 32 : c ? c : '1' + s;
+        out[n++] = '1' + s;
         for (int i = 0; i < 5; i++) out[n++] = g_co.where[s][i];
     }
     pthread_mutex_unlock(&g_co_lock);

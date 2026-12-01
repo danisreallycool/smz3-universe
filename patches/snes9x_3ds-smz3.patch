@@ -3900,7 +3900,7 @@ new file mode 100644
 index 0000000..254cbf9
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7283 @@
+@@ -0,0 +1,7285 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -5909,6 +5909,16 @@ index 0000000..254cbf9
 +    text(x, y, rgb, s);
 +}
 +
++// A co-op partner on a map: a disc in the seat's colour with the seat's number, as over the partner in the game.
++static void seatDot(float x, float y, int seat)
++{
++    static const int SEAT[4] = {0x4F9DE0, 0x5CC26B, 0xB07CE8, 0xE86A5A};
++    char n[2] = {(char)('1' + (seat & 3)), 0};
++    dot(x, y, 8.5f, 0x000000);
++    dot(x, y, 7, SEAT[seat & 3]);
++    text((int)x - 8, (int)y - 7, 0xFFFFFF, n, HALIGN_CENTER, (int)x + 8);
++}
++
 +// Text cut with an ellipsis to fit in w pixels.
 +static void textFit(int x, int y, int w, int rgb, const char *s)
 +{
@@ -6587,13 +6597,10 @@ index 0000000..254cbf9
 +    }
 +    int pseat[3], pwhere[3][5];
 +    for (int k = 0, np = smz3_z3_alone() ? smzCoopPartners(pseat, pwhere) : 0; k < np; k++) {
-+        static const int SEAT[4] = {0x4F9DE0, 0x5CC26B, 0xB07CE8, 0xE86A5A};
 +        int px, py, pr = smz_cave_where(pwhere[k], &px, &py), in = 0;
 +        for (int j = 0; j < n; j++) in |= cave->r[slot[j]].room == pr;
 +        if (pr < 0 || !in) continue;
-+        float qx = ox + ((pr & 15) * SMZ_CAVE_PX + px) * s, qy = oy + ((pr >> 4) * SMZ_CAVE_PX + py) * s, rad = mini ? 3.5f : 4.5f;
-+        dot(qx, qy, rad * 1.4f, 0x000000);
-+        dot(qx, qy, rad, SEAT[pseat[k] & 3]);
++        seatDot(ox + ((pr & 15) * SMZ_CAVE_PX + px) * s, oy + ((pr >> 4) * SMZ_CAVE_PX + py) * s, pseat[k]);
 +    }
 +    float px = ox + ((room & 15) * SMZ_CAVE_PX + lx) * s, py = oy + ((room >> 4) * SMZ_CAVE_PX + ly) * s, pr = mini ? 4 : 5;
 +    dot(px, py, pr * 1.6f, 0x000000);
@@ -6697,12 +6704,9 @@ index 0000000..254cbf9
 +    }
 +    int pseat[3], pwhere[3][5];
 +    for (int k = 0, n = z3 ? smzCoopPartners(pseat, pwhere) : 0; k < n; k++) {   // co-op partners, one colour a seat
-+        static const int SEAT[4] = {0x4F9DE0, 0x5CC26B, 0xB07CE8, 0xE86A5A};
 +        float x, y;
 +        if (!smz_disc_place(&disc, pwhere[k], &x, &y)) continue;
-+        float px = ox + x * v.zoom, py = oy + y * v.zoom, pr = mini ? 3.5f : 3 + 2 * v.zoom;
-+        dot(px, py, pr * 1.4f, 0x000000);
-+        dot(px, py, pr, SEAT[pseat[k] & 3]);
++        seatDot(ox + x * v.zoom, oy + y * v.zoom, pseat[k]);
 +    }
 +    int gseat[4], gx[4], gy[4], gage[4];
 +    for (int k = 0, n = z3 ? smzCoopPings(gseat, gx, gy, gage) : 0; k < n; k++) {   // co-op marks: a pin with a ring
@@ -7708,12 +7712,10 @@ index 0000000..254cbf9
 +    }
 +    int pseat[3], pwhere[3][5];
 +    for (int k = 0, n = smz3_z3_alone() ? smzCoopPartners(pseat, pwhere) : 0; k < n; k++) {   // co-op partners on this floor
-+        static const int SEAT[4] = {0x4F9DE0, 0x5CC26B, 0xB07CE8, 0xE86A5A};
 +        DungeonLive pl;
 +        if (!dungeonPlaceWhere(pwhere[k], &pl) || pl.d != d || pl.idx != idx) continue;
 +        float x = left + ((pl.cell % 5 - x0) * SMZ_DM_ROOM + pl.lx + 0.5f) * scale, y = top + ((pl.cell / 5 - y0) * SMZ_DM_ROOM + pl.ly + 0.5f) * scale;
-+        dot(x, y, fmaxf(3.0f, scale * 2.0f), 0x000000);
-+        dot(x, y, fmaxf(2.2f, scale * 1.6f), SEAT[pseat[k] & 3]);
++        seatDot(x, y, pseat[k]);
 +    }
 +
 +    if (!mini) {   // the name with what is left, and the floor list (top floor first)
