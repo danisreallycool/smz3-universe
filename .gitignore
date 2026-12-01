@@ -12,3 +12,5 @@ data/*.bin
 server/ladder/data/
 server/ladder/smz3check
 server/ladder/smz3daily
+__pycache__/
+*.pyc

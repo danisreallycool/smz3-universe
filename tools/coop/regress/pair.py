@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -25,9 +26,9 @@ SAVE = 0xF000          # $7EF000: the ALttP save block in work RAM
 class Sim:
     """One coopsim process; every command returns the lines it printed before OK."""
 
-    def __init__(self, exe, lab, name):
+    def __init__(self, exe, lab, name, rom=None):
         env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy')
-        self.p = subprocess.Popen([exe, os.path.join(lab, 'base.sfc')], cwd=lab, env=env, text=True,
+        self.p = subprocess.Popen([exe, rom or os.path.join(lab, 'base.sfc')], cwd=lab, env=env, text=True,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.name, self.notices = name, []
         self.p.stdout.readline()   # READY
@@ -93,6 +94,7 @@ class Room:
 
     def __init__(self, server, sims):
         self.server, self.sims, self.tokens, self.since = server, sims, [], []
+        self.installs = [str(uuid.uuid4()) for _ in range(4)]   # one device a seat: joining again gives the seat back
 
     def post(self, what, body):
         req = urllib.request.Request(self.server + '/api/coop/' + what, data=json.dumps(body).encode(),
@@ -106,7 +108,7 @@ class Room:
             raise
 
     def player(self, i):
-        return {'install': str(uuid.uuid4()), 'player': 'Reg' + 'ABCD'[i], 'country': '', 'version': '', 'game': 'z3'}
+        return {'install': self.installs[i], 'player': 'Reg' + 'ABCD'[i], 'country': '', 'version': '', 'game': 'z3'}
 
     def open(self, join=None, **options):
         a = self.post('create', dict(self.player(0), public=False))
@@ -118,9 +120,28 @@ class Room:
 
     def join(self, i):
         b = self.post('join', dict(self.player(i), code=self.code))
-        self.tokens.append(b['token'])
-        self.since.append(0)
+        if i < len(self.tokens):
+            self.tokens[i], self.since[i] = b['token'], 0
+        else:
+            self.tokens.append(b['token'])
+            self.since.append(0)
         self.sims[i].cmd('seat %d' % i)
+
+    def restart(self, i, state, exe, lab):
+        """Seat i's game is closed and started again from state, and comes back into the room as the same device."""
+        self.sims[i].close()
+        self.sims[i] = Sim(exe, lab, self.sims[i].name)
+        self.sims[i].state(state)
+        self.join(i)
+        return self.sims[i]
+
+    def sync_some(self, seats, rounds=2, frames=40):
+        """As sync, for some seats only: the others are away (no polls, their games stopped)."""
+        for _ in range(rounds):
+            for i in seats:
+                self.poll(i)
+            for i in seats:
+                self.sims[i].run(frames)
 
     def poll(self, i):
         fields = None
@@ -611,20 +632,24 @@ def put_link(sim, x, y):
     sim.run(10)
 
 
-def walkable(a):
-    return a == 0 or 0x80 <= a <= 0x8F   # floor, and the passages between a room's quarters
-
-
 def path(sim, goal):
-    """Tiles from Link's to goal (his top left, 8 px a tile) where his feet, two tiles wide, find floor; None if none."""
+    """Spots 4 px apart from Link's to goal (his top left, in the room's pixels) where his body, 16 x 16 from 8 px down,
+    meets no wall, and the middle of his feet is over no hole (he may lean over one, as he does in the game)."""
     at = sim.peek(ATTRS, 0x1000)
-    free = lambda x, y: 0 <= x < 63 and 0 <= y < 62 and all(walkable(at[(y + j) * 64 + x + i]) for i in (0, 1) for j in (1, 2))
+    tile = lambda px, py: at[(py >> 3) * 64 + (px >> 3)] if 0 <= px < 512 and 0 <= py < 512 else 1
+    def free(x, y):
+        for px in (x, x + 7, x + 15):
+            for py in (y + 8, y + 15, y + 23):
+                a = tile(px, py)
+                if not (a in (0x00, 0x20) or 0x80 <= a <= 0x8F):   # floor, a hole, a passage between quarters
+                    return False
+        return tile(x + 8, y + 18) != 0x20
     x, y = link_at(sim)
-    start = (x // 8, y // 8)
+    start, goal = (x & ~3, y & ~3), (goal[0] & ~3, goal[1] & ~3)
     prev, q = {start: None}, deque([start])
     while q and goal not in prev:
         c = q.popleft()
-        for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        for d in ((4, 0), (-4, 0), (0, 4), (0, -4)):
             n = (c[0] + d[0], c[1] + d[1])
             if n not in prev and free(*n):
                 prev[n] = c
@@ -652,7 +677,7 @@ def settle(sim, limit=400):
 
 
 def walk(sim, goal, tries=6):
-    """Walks Link to tile goal with the pad. A scroll between a room's quarters moves him on its own: it is waited out
+    """Walks Link to goal (pixels in the room) with the pad. A scroll between a room's quarters moves him on its own: it is waited out
     and the path made again from where he is. Returns '' or what went wrong."""
     for _ in range(tries):
         settle(sim)
@@ -661,12 +686,12 @@ def walk(sim, goal, tries=6):
             return 'no path from %s to %s' % (link_at(sim), goal)
         done = True
         for tx, ty in p[1:]:
-            for _ in range(40):
+            for _ in range(30):
                 if not playing(sim):
                     done = False
                     break
                 x, y = link_at(sim)
-                dx, dy = tx * 8 - x, ty * 8 - y
+                dx, dy = tx - x, ty - y
                 if abs(dx) < 2 and abs(dy) < 2:
                     break
                 sim.cmd('pad %d' % ((PAD_R if dx > 1 else PAD_L if dx < -1 else 0) | (PAD_D if dy > 1 else PAD_U if dy < -1 else 0)))
@@ -711,8 +736,8 @@ def gives_waiting(sim):
     return int(sim.coop().split(' ngive ')[1].split()[0])
 
 
-HOUSE_CHEST = (56, 55)   # Link's house (room 0x104): below its chest (index 0, $0402 bit 0x0100, loc 235)
-SW_DOOR_STAND = (47, 55)   # Skull Woods 0x58: above door 2, a small key door in the bottom wall ($0400 bit 0x2000)
+HOUSE_CHEST = (448, 440)   # Link's house (room 0x104): below its chest (index 0, $0402 bit 0x0100, loc 235)
+SW_DOOR_STAND = (376, 440)   # Skull Woods 0x58: above door 2, a small key door in the bottom wall ($0400 bit 0x2000)
 
 
 def sc_play_chest(room, a, b, check, out):
@@ -730,6 +755,24 @@ def sc_play_chest(room, a, b, check, out):
     check('play_chest', 'it opens in front of B', b.peek16(0x402) & 0x100, '$0402=%04X' % b.peek16(0x402))
     check('play_chest', 'B is told what A found', any('found' in t for t in b.notices[n:]), '; '.join(b.notices[n:]))
     check('play_chest', 'nothing waits', gives_waiting(b) == 0 and not b.peek(0x17741)[0])
+
+
+def sc_play_dungeon_chest(room, a, b, check, out):
+    """A slips between the holes of Skull Woods 0x58 to the Map Chest and opens it; B stands in the room."""
+    a.state('sw58.state'); b.state('sw58.state')
+    room.sync()
+    n = len(b.notices)
+    err = walk(a, (448, 332))
+    check('play_dungeon_chest', 'A walks between the holes to the chest', not err and a.peek16(0xA0) == 0x58, err)
+    open_chest(a)
+    check('play_dungeon_chest', "A's game opens it and saves it", a.peek16(0x402) & 0x200 and room_word(a, 0x58) & 0x20,
+          '$0402=%04X word %04X' % (a.peek16(0x402), room_word(a, 0x58)))
+    room.sync(rounds=3, frames=60)
+    b.run(60)
+    b.shot(out + '/play_dungeon_chest_b.bmp')
+    check('play_dungeon_chest', 'it opens in front of B', b.peek16(0x402) & 0x200, '$0402=%04X' % b.peek16(0x402))
+    check('play_dungeon_chest', 'B is told what A found', any('found' in t for t in b.notices[n:]), '; '.join(b.notices[n:]))
+    check('play_dungeon_chest', 'nothing waits', gives_waiting(b) == 0 and not b.peek(0x17741)[0])
 
 
 def sc_play_chest_both(room, a, b, check, out):
@@ -819,7 +862,7 @@ def sc_play_floor_key(room, a, b, check, out):
     a.state('r87b.state'); b.state('r87b.state')
     room.sync()
     put_link(a, 104, 400)
-    err = walk(a, (16, 51))
+    err = walk(a, (128, 408))
     a.run(30)
     check('play_floor_key', "A's game picks it up", not err and a.peek16(0x402) & 0x4000 and a.peek(SAVE + 0x36F)[0] == 1,
           err or '$0402=%04X keys %d' % (a.peek16(0x402), a.peek(SAVE + 0x36F)[0]))
@@ -829,6 +872,98 @@ def sc_play_floor_key(room, a, b, check, out):
     check('play_floor_key', "it is gone from B's room", floor_sprites(b, 0xEB) == 0, str(floor_sprites(b, 0xEB)))
     check('play_floor_key', 'B has the key too', b.peek(SAVE + 0x36F)[0] == 1, str(b.peek(SAVE + 0x36F)[0]))
     check('play_floor_key', 'nothing waits', gives_waiting(b) == 0 and not b.peek(0x17741)[0])
+
+
+def where_on(sim, seat):
+    w = sim.coop().split(' where ')[1].split(' pings')[0].split()[seat]
+    return w.split(':')[0] == '1'
+
+
+def sc_restart(room, a, b, check, out):
+    """B's game is closed and opened again from an older save while A plays on: back in the room, B gets what A found
+    meanwhile, once, and nothing B had is lost."""
+    a.state('sw58.state'); b.state('house2.state')
+    room.sync()
+    a.poke16(SAVE + 0x57 * 2, room_word(a, 0x57) | 0x0030)   # two chests of Skull Woods 0x57, found while B is away
+    a.run(40)
+    room.sync_some([0], rounds=2)
+    b = room.restart(1, 'house2.state', room.exe, room.lab)
+    room.sync(rounds=4, frames=80)
+    check('restart', "B has A's two chests after coming back", room_word(b, 0x57) & 0x30 == 0x30, '%04X' % room_word(b, 0x57))
+    n = len([t for t in b.notices if 'found' in t])
+    room.sync(rounds=2, frames=60)
+    m = len([t for t in b.notices if 'found' in t])
+    check('restart', 'nothing given again on the next polls', m == n and gives_waiting(b) == 0, '%d then %d' % (n, m))
+    check('restart', 'A sees B again', where_on(room.sims[0], 1))
+
+
+def sc_away(room, a, b, check, out):
+    """A stops polling (no network): after 15 s B no longer shows A on the map; A back, A shows again and gets what B
+    found meanwhile."""
+    a.state('sw58.state'); b.state('house2.state')
+    room.sync(rounds=3)
+    check('away', 'B shows A while A plays', where_on(b, 0))
+    b.poke16(SAVE + 0x59 * 2, room_word(b, 0x59) | 0x0010)   # Skull Woods 0x59, Bridge Room
+    b.run(40)
+    room.sync_some([1], rounds=1)
+    time.sleep(17)
+    room.sync_some([1], rounds=2)
+    check('away', 'B stops showing A', not where_on(b, 0), b.coop())
+    room.sync(rounds=3, frames=60)
+    check('away', 'A back: B shows A again', where_on(b, 0))
+    check('away', "A has B's chest", room_word(a, 0x59) & 0x10, '%04X' % room_word(a, 0x59))
+
+
+def sc_leave(room, a, b, check, out):
+    """A leaves the room for good; B plays on; a new player C takes the free seat and starts with everything."""
+    a.state('sw58.state'); b.state('house2.state')
+    room.sync()
+    a.poke16(SAVE + 0x58 * 2, room_word(a, 0x58) | 0x0020)
+    a.run(40)
+    room.sync(rounds=2)
+    room.post('leave', {'token': room.tokens[0]})
+    room.sync_some([1], rounds=2)
+    check('leave', 'B no longer shows A', not where_on(b, 0))
+    b.poke16(SAVE + 0x59 * 2, room_word(b, 0x59) | 0x0010)
+    b.run(40)
+    room.sync_some([1], rounds=2)
+    c = room.sims[2]
+    c.state('house2.state')
+    got = room.post('join', dict(room.player(2), code=room.code))   # another device: the server gives it the free seat, 0
+    room.sims[0], room.sims[2] = c, a
+    room.tokens[0], room.since[0] = got['token'], 0
+    c.cmd('seat 0')
+    room.sync(rounds=4, frames=80)
+    check('leave', "the new player has A's chest and B's", room_word(c, 0x58) & 0x20 and room_word(c, 0x59) & 0x10,
+          '58 %04X 59 %04X, %d waiting, asked %d, %s' % (room_word(c, 0x58), room_word(c, 0x59), gives_waiting(c),
+                                                     c.peek(0x17741)[0], '; '.join(c.notices)))
+
+
+def rom_with_item(lab, out, loc, item):
+    """A copy of the lab's ROM with another item at an ALttP location (its address from core/coop/smz3_coop_z3map.c)."""
+    import re
+    src = open(os.path.join(ROOT, 'core', 'coop', 'smz3_coop_z3map.c')).read()
+    body = re.sub(r'/\*.*?\*/', '', re.search(r'smz_coop_z3_item_addr\[\] = \{(.*?)\};', src, re.S).group(1), flags=re.S)
+    at = [int(x, 0) for x in body.split(',') if x.strip()][loc]
+    rom = bytearray(open(os.path.join(lab, 'base.sfc'), 'rb').read())
+    rom[at] = item
+    path = os.path.join(out, 'loc%d_item%02X.sfc' % (loc, item))
+    open(path, 'wb').write(rom)
+    return path
+
+
+def sc_play_key_chest_both(room, a, b, check, out):
+    """A small key in Skull Woods' Map Chest (a ROM changed for it): both open the chest before a poll, one key counts."""
+    a.state('sw58.state'); b.state('sw58.state')
+    room.sync(rounds=3)
+    for s in (a, b):
+        err = walk(s, (448, 332))
+        check('play_key_chest_both', '%s walks to the chest' % s.name, not err, err)
+        open_chest(s)
+        check('play_key_chest_both', "%s's game gives the key" % s.name, s.peek(SAVE + 0x36F)[0] == 1, str(s.peek(SAVE + 0x36F)[0]))
+    room.sync(rounds=4, frames=60)
+    check('play_key_chest_both', 'one key for both', [s.peek(SAVE + 0x36F)[0] for s in (a, b)] == [1, 1],
+          'A %d B %d' % (a.peek(SAVE + 0x36F)[0], b.peek(SAVE + 0x36F)[0]))
 
 
 SCENARIOS = [
@@ -862,13 +997,19 @@ SCENARIOS = [
     ('floor_item', sc_floor_item, None),
     ('play_chest', sc_play_chest, None),
     ('play_chest_both', sc_play_chest_both, None),
+    ('play_dungeon_chest', sc_play_dungeon_chest, None),
     ('play_key_door', sc_play_key_door, None),
     ('play_partner_door', sc_play_partner_door, None),
     ('play_key_door_both', sc_play_key_door_both, None),
     ('play_floor_key', sc_play_floor_key, None),
+    ('play_key_chest_both', sc_play_key_chest_both, None),
+    ('restart', sc_restart, None),
+    ('away', sc_away, None),
+    ('leave', sc_leave, 2),
 ]
-SEATS = {'three_seats': 3}
+SEATS = {'three_seats': 3, 'leave': 3}
 OPTIONS = {'rupees_own': {'rupees': 'own'}}
+ROMS = {'play_key_chest_both': (275, 0x24)}   # scenario: (location, item) changed in the lab's ROM
 
 
 def main():
@@ -887,15 +1028,18 @@ def main():
         if o.only and name not in o.only:
             continue
         print(name)
-        sims = [Sim(o.exe, os.path.abspath(o.lab), 'ABCD'[i]) for i in range(SEATS.get(name, 2))]
+        rom = rom_with_item(os.path.abspath(o.lab), os.path.abspath(o.out), *ROMS[name]) if name in ROMS else None
+        sims = [Sim(o.exe, os.path.abspath(o.lab), 'ABCD'[i], rom) for i in range(SEATS.get(name, 2))]
+        room = None
         try:
             room = Room(o.server, sims)
+            room.exe, room.lab = o.exe, os.path.abspath(o.lab)
             room.open(join=join, **OPTIONS.get(name, {}))
             fn(room, sims[0], sims[1], check, os.path.abspath(o.out))
         except Exception as e:
             check(name, 'ran', False, repr(e))
         finally:
-            for s in sims:
+            for s in set(sims) | set(room.sims if room else []):
                 s.close()
     bad = [r for r in check.results if not r[2]]
     print('\n%d checks, %d failed' % (len(check.results), len(bad)))

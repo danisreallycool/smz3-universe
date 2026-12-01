@@ -24,7 +24,7 @@ They come from a real game and never go into the repository. Screenshots and map
 `build/coop-regress/out`.
 
 Point it at a staging server, not production. The server makes at most 30 rooms an hour for one address, and refused
-tries count too. A full run uses about 34 rooms: run it in two halves (name the scenarios) with a restart in between.
+tries count too. A full run uses about 38 rooms: run it in two halves (name the scenarios) with a restart in between.
 
 ## Two kinds of case
 
@@ -32,7 +32,8 @@ Most cases set the bits the game would set (a chest's bit in `$0402`, a door's i
 makes of them. The `play_*` cases play instead: Link walks a path over the room's collision map (`$7F2000`) with the
 pad and presses A, so the ROM opens the chest, spends the key or picks the item up itself, and the checks see what it
 really did. They found what the others could not: the game takes a key frames before it marks the door, and the key
-then went out with no cause, so two players opening one door spent two keys.
+then went out with no cause, so two players opening one door spent two keys. And `leave` found one in the server: a
+new player in a seat someone left got the log's events of that seat, took them for its own and skipped them.
 
 ## What is covered
 
@@ -58,7 +59,15 @@ then went out with no cause, so two players opening one door spent two keys.
 | play_key_door, play_key_door_both | Link walks into a key door with the room's key: it opens for the partner and the key is spent once, also when both open it |
 | play_partner_door | the partner, with no key, walks through the door the other opened |
 | play_floor_key | Link picks up a key lying on the floor: it goes away for the partner, who has the key too |
+| play_dungeon_chest | Link slips between the holes of Skull Woods 0x58 to the Map Chest and opens it: it opens for the partner |
+| play_key_chest_both | a small key in a chest (a copy of the ROM changed for it, made in the out folder): both open it, one key counts |
+| restart | a player's game is closed and opened again from an older save: back in the room, it gets what was found meanwhile, once |
+| away | a player stops polling: after 15 s the others no longer show them; back, they show again and get what was found |
+| leave | a player leaves for good and a new one takes the seat: the new one starts with everything, the leaver's finds too |
 
-Not covered yet: curtains (the lab has no state where Link stands free in a room with one; its only one is Agahnim's
+The game itself was checked frame by frame for the other keys: a key from a chest or from the floor comes in the
+frame its bit is set, so it goes out with its cause.
+
+Not covered yet: key blocks and keys in pots (no state with one), curtains (the lab has no state where Link stands free in a room with one; its only one is Agahnim's
 cutscene, where co-op waits on purpose). Super Metroid has no co-op to test: co-op is offered in A Link to the Past
 Randomizer only.

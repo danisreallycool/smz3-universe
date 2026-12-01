@@ -240,7 +240,8 @@ module.exports = function coop(ctx) {
           const out = { now, room: view(room), you: me.pid, seat: me.seat, seq: room.seq };
           out.log = room.log.filter(e => e.seq > since && e.kind === 'system');
           const oldest = room.log.length ? room.log[0].seq : room.seq + 1;
-          if (esince < oldest - 1 && room.state === 'running') out.state = snapshot(room);   // too far behind (or new): start from the whole state
+          // new (a seat taken again: the log's events of that seat were the one who left) or too far behind: the whole state
+          if ((esince === 0 || esince < oldest - 1) && room.state === 'running') out.state = snapshot(room);
           else out.events = room.log.filter(e => e.seq > esince && e.kind !== 'system');
           return out;
         }
