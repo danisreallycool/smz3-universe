@@ -1,5 +1,6 @@
-// The co-op fast channel (docs/PLAN_COOP.md, spike S1): a WebSocket at /api/coop/ws that passes each player's small
-// puppet messages to the others in the same room, written on Node's http upgrade with no packages. Nothing is stored.
+// The co-op fast channel (docs/PLAN_COOP.md, docs/PLAN_COOP_OVERLAY.md): a WebSocket at /api/coop/ws that passes each
+// player's pose, object, cell, torch and sound messages to the others in the same room, written on Node's http upgrade
+// with no packages. Nothing is stored. MAX_MSG keeps seat + message within frame()'s one-byte length (125).
 //   GET /api/coop/ws?token=<co-op token>[&echo=1]   echo=1 also sends every message back to its sender (latency checks)
 // The token (coop.js) names the room and the player; the player must still be in it, and gets the seat they sit in. A message is binary, at most MAX_MSG bytes;
 // the others receive it with the sender's seat in front.
@@ -8,7 +9,7 @@ const crypto = require('crypto');
 const { net } = require('./limits');
 
 const PATH = '/api/coop/ws';
-const SEATS = 4, MAX_MSG = 64, PER_SEC = 40, PER_IP = 8, IDLE_MS = 60000, PING_MS = 25000;
+const SEATS = 4, MAX_MSG = 124, PER_SEC = 80, PER_IP = 8, IDLE_MS = 60000, PING_MS = 25000;
 const SOCKETS = 500, HIGH_WATER = 64 * 1024, CHECK_MS = 5000;
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const rooms = new Map();   // room code -> Map(seat -> socket)

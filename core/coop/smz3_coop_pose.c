@@ -4,84 +4,122 @@
 static int rd16(const uint8_t *w, int a) { return w[a] | w[a + 1] << 8; }
 static void wr16(uint8_t *w, int a, int v) { w[a] = (uint8_t)v; w[a + 1] = (uint8_t)(v >> 8); }
 
+/* dma_source_addr_0-15 in work RAM (zelda3 variables.h) */
+static const uint16_t SRC_AT[16] = {0xACE, 0xAD2, 0xAD6, 0xACC, 0xAD0, 0xAD4, 0xAC0, 0xAC4,
+                                    0xAC8, 0xAE0, 0xAD8, 0xAC2, 0xAC6, 0xACA, 0xAE2, 0xADA};
+
 static int is_gear(int ch) { return (ch >= 0x05 && ch <= 0x08) || (ch >= 0x15 && ch <= 0x18); }
 /* the shadow's chars in the misc sheet, which every room keeps (the lifted shadow's $28/$38 are follower cells) */
 static int is_shadow(int ch) { return ch == 0x6C || ch == 0x6E || ch == 0x7E; }
 
 void smz_pose_reset(SmzPoses *p) { memset(p, 0, sizeof *p); }
 
+static int shown_now(const uint8_t *w)
+{
+    int module = w[0x10];
+    return (module == 0x07 || module == 0x09 || module == 0x0B) && w[0x11] == 0;
+}
+
+static int where_now(const uint8_t *w) { return w[0x1B] ? rd16(w, 0xA0) : w[0x8A]; }
+
 int smz_pose_mine(const uint8_t *w, size_t len, uint8_t m[SMZ_POSE_MAX])
 {
     if (len < 0x18000) return 0;
-    int module = w[0x10], shown = (module == 0x07 || module == 0x09 || module == 0x0B) && w[0x11] == 0;
-    int indoors = w[0x1B] != 0, where = indoors ? rd16(w, 0xA0) : w[0x8A], dark = (w[0xF3CA] & 0x40) != 0;
-    wr16(m, 0, rd16(w, 0x22)); wr16(m, 2, rd16(w, 0x20)); m[4] = w[0xEE];
-    wr16(m, 5, rd16(w, 0x100) >> 1); m[7] = (uint8_t)indoors; wr16(m, 8, where); m[10] = (uint8_t)dark; m[11] = (uint8_t)shown;
-    memcpy(m + SMZ_POSE_LEN, w + 0xAC0, 8);   /* dma_source_addr_6/11 (sword), 7/12 (shield) */
+    m[SMZ_POSE_KIND] = SMZ_FAST_POSE;
+    wr16(m, SMZ_POSE_X, rd16(w, 0x22)); wr16(m, SMZ_POSE_Y, rd16(w, 0x20)); m[SMZ_POSE_LAYER] = w[0xEE];
+    m[SMZ_POSE_INDOORS] = (uint8_t)(w[0x1B] != 0); wr16(m, SMZ_POSE_WHERE, where_now(w));
+    m[SMZ_POSE_DARK] = (uint8_t)((w[0xF3CA] & 0x40) != 0); m[SMZ_POSE_SHOWN] = (uint8_t)shown_now(w);
+    m[SMZ_POSE_MAIL] = w[0xF35B]; m[SMZ_POSE_GLOVES] = w[0xF354]; m[SMZ_POSE_SWORD] = w[0xF359]; m[SMZ_POSE_SHIELD] = w[0xF35A];
+    m[SMZ_POSE_BUNNY] = w[0x2E0]; wr16(m, SMZ_POSE_FRAME, rd16(w, 0x100) >> 1);
+    for (int i = 0; i < 16; i++) wr16(m, SMZ_POSE_SRC + 2 * i, rd16(w, SRC_AT[i]));
     int n = 0, first = rd16(w, 0x352) >> 2;   /* Link's run in the OAM buffer */
     int lx = (uint8_t)(rd16(w, 0x22) - rd16(w, 0xE2)), ly = (uint8_t)(rd16(w, 0x20) - rd16(w, 0xE8));
-    int body = 0;   /* a body entry came first: what follows is drawn behind the body */
-    for (int k = 0; k < 12 && n < SMZ_POSE_GEAR && first + k < 128; k++) {
+    for (int k = 0; k < SMZ_POSE_N && first + k < 128; k++) {
         const uint8_t *e = w + 0x800 + (first + k) * 4;
-        int ch = e[2], ext = w[0xA20 + first + k], gear = is_gear(ch), shadow = is_shadow(ch);
-        if (!gear && !shadow && e[1] < 0xE0 && !(e[3] & 1) && ch < 0x20) body = 1;
-        if ((!gear && !shadow) || (e[3] & 1) || e[1] >= 0xE0 || (ext & 1)) continue;
-        uint8_t *g = m + SMZ_POSE_LEN + 9 + 5 * n++;
-        g[0] = (uint8_t)(e[0] - lx); g[1] = (uint8_t)(e[1] - ly); g[2] = (uint8_t)ch; g[3] = e[3];
-        g[4] = (uint8_t)((ext & 2) | (body ? 0x80 : 0));
+        int ext = w[0xA20 + first + k];
+        if (e[1] >= 0xE0 || (ext & 1)) continue;   /* hidden, or off the screen's left */
+        uint8_t *g = m + SMZ_POSE_ENTRIES + 5 * n++;
+        g[0] = (uint8_t)(e[0] - lx); g[1] = (uint8_t)(e[1] - ly); g[2] = e[2]; g[3] = e[3]; g[4] = (uint8_t)(ext & 2);
     }
-    m[SMZ_POSE_LEN + 8] = (uint8_t)n;
-    return SMZ_POSE_LEN + 9 + 5 * n;
+    m[SMZ_POSE_COUNT] = (uint8_t)n;
+    return SMZ_POSE_ENTRIES + 5 * n;
 }
 
-void smz_pose_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
+int smz_fast_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
 {
-    if (n < SMZ_POSE_LEN + 1 || n > SMZ_POSE_MAX + 1 || in[0] >= 4) return;
-    int s = in[0];
-    const uint8_t *was = p->of[s], *m = in + 1;
-    int x = rd16(m, 0), y = rd16(m, 2), dx = x - rd16(was, 0), dy = y - rd16(was, 2);
-    int glide = p->at[s] && was[7] == m[7] && rd16(was, 8) == rd16(m, 8) && dx > -48 && dx < 48 && dy > -48 && dy < 48;
-    p->px[s] = glide ? rd16(was, 0) : x; p->py[s] = glide ? rd16(was, 2) : y;   /* a new room or a jump: no glide */
+    if (n < 2 || n > SMZ_FAST_MAX + 1 || in[0] >= 4) return 0;
+    int s = in[0], kind = in[1];
+    const uint8_t *m = in + 1;
+    if (kind != SMZ_FAST_POSE) {
+        if (kind < SMZ_FAST_OBJECTS || kind > SMZ_FAST_SOUND) return 0;
+        if (kind == SMZ_FAST_OBJECTS) { memcpy(p->objs[s], m, (size_t)n - 1); p->objs_len[s] = n - 1; p->objs_at[s] = now ? now : 1; }
+        return kind;
+    }
+    if (n - 1 < SMZ_POSE_ENTRIES || n - 1 > SMZ_POSE_MAX || m[SMZ_POSE_COUNT] > SMZ_POSE_N || n - 1 < SMZ_POSE_ENTRIES + 5 * m[SMZ_POSE_COUNT]) return 0;
+    const uint8_t *was = p->of[s];
+    int x = rd16(m, SMZ_POSE_X), y = rd16(m, SMZ_POSE_Y), dx = x - rd16(was, SMZ_POSE_X), dy = y - rd16(was, SMZ_POSE_Y);
+    int glide = p->at[s] && was[SMZ_POSE_INDOORS] == m[SMZ_POSE_INDOORS] && rd16(was, SMZ_POSE_WHERE) == rd16(m, SMZ_POSE_WHERE)
+                && dx > -48 && dx < 48 && dy > -48 && dy < 48;
+    p->px[s] = glide ? rd16(was, SMZ_POSE_X) : x; p->py[s] = glide ? rd16(was, SMZ_POSE_Y) : y;   /* a new room or a jump: no glide */
     p->pat[s] = p->at[s];
     memcpy(p->of[s], m, (size_t)n - 1);
     p->len[s] = n - 1;
     p->at[s] = now ? now : 1;
+    return kind;
+}
+
+int smz_pose_near(const SmzPoses *ps, int s, const uint8_t *w, uint32_t now)
+{
+    const uint8_t *p = ps->of[s];
+    if (!ps->at[s] || now - ps->at[s] > SMZ_POSE_STALE_MS || !p[SMZ_POSE_SHOWN] || !shown_now(w)) return 0;
+    int indoors = w[0x1B] != 0, dark = (w[0xF3CA] & 0x40) != 0;
+    return p[SMZ_POSE_INDOORS] == indoors && rd16(p, SMZ_POSE_WHERE) == where_now(w) && (indoors || p[SMZ_POSE_DARK] == dark);
+}
+
+/* The messages come every SMZ_POSE_MS or so: the partner goes from the one before to the latest over that time, one
+ * message behind, instead of jumping at each. */
+void smz_pose_at(const SmzPoses *ps, int s, uint32_t now, int *x, int *y)
+{
+    const uint8_t *p = ps->of[s];
+    int span = (int)(ps->at[s] - ps->pat[s]), t = (int)(now - ps->at[s]);
+    *x = rd16(p, SMZ_POSE_X); *y = rd16(p, SMZ_POSE_Y);
+    if (span < 16) span = 16;
+    if (span > 200) span = 200;
+    if (t < span) { *x = ps->px[s] + (*x - ps->px[s]) * t / span; *y = ps->py[s] + (*y - ps->py[s]) * t / span; }
 }
 
 void smz_pose_apply(SmzPoses *ps, uint8_t *w, size_t len, int my_seat, uint32_t now)
 {
     if (len < 0x18000) return;
-    int module = w[0x10], shown = (module == 0x07 || module == 0x09 || module == 0x0B) && w[0x11] == 0;
-    int indoors = w[0x1B] != 0, where = indoors ? rd16(w, 0xA0) : w[0x8A], dark = (w[0xF3CA] & 0x40) != 0;
     int pick = -1;
     for (int i = 1; i <= 4 && pick < 0; i++) {   /* the next seat after last frame's that shares the room */
         int s = (ps->turn + i) & 3;
-        const uint8_t *p = ps->of[s];
-        if (s == my_seat || !ps->at[s] || now - ps->at[s] > SMZ_POSE_STALE_MS || !p[11] || !shown) continue;
-        if (p[7] == indoors && rd16(p, 8) == where && (indoors || p[10] == dark)) pick = s;
+        if (s != my_seat && smz_pose_near(ps, s, w, now)) pick = s;
     }
     if (pick < 0) { w[0x17700] = 0; return; }
     ps->turn = pick;
     const uint8_t *p = ps->of[pick];
-    /* the messages come every SMZ_POSE_MS or so: the puppet goes from the one before to the latest over that time, one
-     * message behind, instead of jumping at each */
-    int span = (int)(ps->at[pick] - ps->pat[pick]), t = (int)(now - ps->at[pick]), x = rd16(p, 0), y = rd16(p, 2);
-    if (span < 16) span = 16;
-    if (span > 200) span = 200;
-    if (t < span) { x = ps->px[pick] + (x - ps->px[pick]) * t / span; y = ps->py[pick] + (y - ps->py[pick]) * t / span; }
-    wr16(w, 0x17710, x); wr16(w, 0x17712, y); w[0x17714] = p[4];
-    wr16(w, 0x17716, rd16(p, 5)); w[0x17718] = (uint8_t)pick;
-    /* the sword's tiles go to the follower's chars $24-$25/$34-$35, the shield's to the pushed block's $0C-$0D/$1C-$1D;
-     * the shadow keeps its chars */
-    int ng = ps->len[pick] >= SMZ_POSE_LEN + 9 ? p[SMZ_POSE_LEN + 8] : 0, flags = 0;
-    if (ng > SMZ_POSE_GEAR || ps->len[pick] < SMZ_POSE_LEN + 9 + 5 * ng) ng = 0;
-    memcpy(w + 0x17730, p + SMZ_POSE_LEN, 8);
-    int order[SMZ_POSE_GEAR], nf, o = 0;   /* the entries in front of the body first */
-    for (int k = 0; k < ng; k++) if (!(p[SMZ_POSE_LEN + 9 + 5 * k + 4] & 0x80)) order[o++] = k;
+    int x, y;
+    smz_pose_at(ps, pick, now, &x, &y);
+    wr16(w, 0x17710, x); wr16(w, 0x17712, y); w[0x17714] = p[SMZ_POSE_LAYER];
+    wr16(w, 0x17716, rd16(p, SMZ_POSE_FRAME)); w[0x17718] = (uint8_t)pick;
+    /* the puppet's block: the sword's and shield's rows (dma_source_addr_6, 11, 7, 12), then the gear and shadow
+     * entries, those in front of the body first. The sword's tiles go to the follower's chars $24-$25/$34-$35, the
+     * shield's to the pushed block's $0C-$0D/$1C-$1D; the shadow keeps its chars. */
+    static const int ROWS[4] = {6, 11, 7, 12};
+    for (int i = 0; i < 4; i++) wr16(w, 0x17730 + 2 * i, rd16(p, SMZ_POSE_SRC + 2 * ROWS[i]));
+    int ng = 0, flags = 0, order[SMZ_POSE_N], behind[SMZ_POSE_N], body = 0, nf = 0;
+    for (int k = 0; k < p[SMZ_POSE_COUNT]; k++) {
+        int ch = p[SMZ_POSE_ENTRIES + 5 * k + 2], attr = p[SMZ_POSE_ENTRIES + 5 * k + 3];
+        if (!is_gear(ch) && !is_shadow(ch)) { if (ch < 0x20 && !(attr & 1)) body = 1; continue; }
+        if (ng < 8) { behind[ng] = body; order[ng++] = k; }
+    }
+    int o = 0, sorted[8];
+    for (int k = 0; k < ng; k++) if (!behind[k]) sorted[o++] = order[k];
     nf = o;
-    for (int k = 0; k < ng; k++) if (p[SMZ_POSE_LEN + 9 + 5 * k + 4] & 0x80) order[o++] = k;
+    for (int k = 0; k < ng; k++) if (behind[k]) sorted[o++] = order[k];
     for (int k = 0; k < ng; k++) {
-        const uint8_t *g = p + SMZ_POSE_LEN + 9 + 5 * order[k];
+        const uint8_t *g = p + SMZ_POSE_ENTRIES + 5 * sorted[k];
         int ch = g[2];
         uint8_t *d = w + 0x17750 + 5 * k;
         d[0] = g[0]; d[1] = g[1]; d[2] = (uint8_t)ch; d[3] = g[3]; d[4] = g[4];

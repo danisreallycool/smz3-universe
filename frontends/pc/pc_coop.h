@@ -26,4 +26,11 @@ void coop_ping(int x, int y);
 /* The marks shown now (each seat's last, for PING_MS after it came): seats, spots and age in ms; returns how many. */
 #define COOP_PING_MS 10000
 int coop_pings(int seat[4], int x[4], int y[4], int age[4]);
+/* This player's tunic colour (0 for the sprite's own, else 0x8000 | BGR555), whether their name shows over them, and
+ * whether the partners' names show here. */
+void coop_set_look(int tunic, int label, int names);
+/* On the poll's thread after each poll: sends and fetches the Link blocks (POST and GET /api/coop/sprite). Blocks. */
+void coop_sprites(void);
+/* Draws the partners into the picture (w x h XRGB8888) the last frame made, before it is shown. */
+void coop_draw(uint32_t *pic, int w, int h);
 #endif

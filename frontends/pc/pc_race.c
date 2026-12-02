@@ -99,7 +99,7 @@ static int request(const char *what, const char *fields, int with_token, int fin
         return 0;
     }
     if (find) { answer(RACE_ANS_ROOMS, buf); return 0; }
-    if (coop_api && !strcmp(what, "poll")) coop_poll_done(coop_sent, buf);
+    if (coop_api && !strcmp(what, "poll")) { coop_poll_done(coop_sent, buf); coop_sprites(); }
     const char *t = strstr(buf, "\"token\":\"");
     if (t && (!strcmp(what, "create") || !strcmp(what, "join"))) {
         t += 9;

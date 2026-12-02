@@ -1367,7 +1367,7 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
 new file mode 100644
-index 0000000..4bf6172
+index 0000000..623b76c
 --- /dev/null
 +++ b/source/smz3coop.cpp
 @@ -0,0 +1,213 @@
@@ -1444,7 +1444,7 @@ index 0000000..4bf6172
 +        }
 +        if (ws) {
 +            int n;
-+            while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0) { lock(); smz_pose_in(&poses, in, n, now); unlock(); }
++            while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0) { lock(); smz_fast_in(&poses, in, n, now); unlock(); }
 +            bool due = now - sent >= SMZ_POSE_MS && mlen > 0;
 +            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
 +            else if (due) sent = now;

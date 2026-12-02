@@ -27,6 +27,11 @@ const int16_t *emu_take_audio(size_t *frames);
 const uint8_t *emu_wram(size_t *len);
 /* The video RAM (64 KB): the cave pictures (core/ui/smz3_cave.h) read the room's tiles from it. */
 const uint8_t *emu_vram(size_t *len);
+/* The last picture, to draw on before it is shown (the co-op partners). */
+uint32_t *emu_picture_rw(int *w, int *h);
+/* The PPU's 256 colours (BGR555) and the main screen's depth per pixel of the last frame (pitch: pixels a line). */
+const uint16_t *emu_cgram(void);
+const uint8_t *emu_depth(unsigned *pitch);
 uint8_t *emu_sram(size_t *len);
 
 size_t emu_state_size(void);

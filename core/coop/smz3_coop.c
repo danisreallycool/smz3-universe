@@ -69,6 +69,7 @@ void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom,
     c->rom = rom;
     c->rom_len = rom_len;
     c->noticed_where = -1;
+    c->my_label = 1;
 }
 
 void smz_coop_set_sram(SmzCoop *c, uint8_t *sram, size_t len) { c->sram = sram; c->sram_len = len; }   /* hosts may call it every frame */
@@ -522,18 +523,29 @@ static void partner_loc(SmzCoop *c, int j, int seat)
     c->notice_seq++;
 }
 
+int smz_coop_me_json(const SmzCoop *c, char *out, size_t cap)
+{
+    return snprintf(out, cap, ",\"me\":{\"tunic\":%d,\"label\":%s}", c->my_tunic & 0xFFFF, c->my_label ? "true" : "false");
+}
+
 void smz_coop_take_json(SmzCoop *c, const char *answer)
 {
     mode_of_run(c);   /* an answer can come before the first frame */
     const char *state = sj_get(answer, "state"), *log = sj_get(answer, "events");
     long long seat_now = sj_int(sj_get(answer, "seat"), -1);
     if (seat_now >= 0) c->seat = (int)seat_now;
+    const char *share = sj_get(sj_get(sj_get(answer, "room"), "options"), "share");
+    if (share) c->share_none = !strncmp(share, "\"none\"", 6);
     const char *players = sj_get(sj_get(answer, "room"), "players");
     if (players) { memset(c->where_on, 0, sizeof c->where_on); memset(c->in_room, 0, sizeof c->in_room); }
     for (const char *p = sj_first(players); p; p = sj_next(p)) {
         int s = (int)sj_int(sj_get(p, "seat"), -1);
         if (s < 0 || s >= 4) continue;
         sj_str(sj_get(p, "name"), c->names[s], sizeof c->names[s]);
+        c->tunic[s] = (int)sj_int(sj_get(p, "tunic"), 0);
+        const char *lb = sj_get(p, "label");
+        c->label[s] = !lb || strncmp(lb, "false", 5);
+        if (!sj_str(sj_get(p, "sprite"), c->sprite[s], sizeof c->sprite[s])) c->sprite[s][0] = 0;
         const char *w = sj_get(p, "where"), *away = sj_get(p, "away");
         c->in_room[s] = 1;
         c->away[s] = away && !strncmp(away, "true", 4);

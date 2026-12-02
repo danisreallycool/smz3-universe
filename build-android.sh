@@ -18,6 +18,8 @@ s9x="$root/vendor/snes9x_libretro"
 s9x_commit=fae2fea08f74180759ef540ee94259213f503480   # keep in step with build-pc.sh
 [ -d "$s9x/.git" ] || git clone -q https://github.com/libretro/snes9x.git "$s9x"
 git -C "$s9x" checkout -q "$s9x_commit"
+# the co-op overlay reads the PPU's colours and depths through smz3_s9x_extra (patches/snes9x-libretro-smz3.patch)
+grep -q smz3_s9x_extra "$s9x/libretro/libretro.cpp" || git -C "$s9x" apply "$root/patches/snes9x-libretro-smz3.patch"
 ndk="${ANDROID_NDK_HOME:-$(ls -d "$sdk"/ndk/* | sort -V | tail -1)}"
 s9x_out="$root/build/android-snes9x"
 "$ndk/ndk-build" -s -C "$s9x/libretro/jni" APP_ABI=arm64-v8a NDK_OUT="$s9x_out/obj" NDK_LIBS_OUT="$s9x_out/libs" -j"$(getconf _NPROCESSORS_ONLN)"

@@ -1911,7 +1911,7 @@ static void *fast_loop(void *arg)
         snprintf(tok, sizeof tok, "%s", g_co_token);
         int port = g_co_port;
         uint8_t mine[SMZ_POSE_MAX];
-        int mlen = g_pose_len ? g_pose_len : SMZ_POSE_LEN;
+        int mlen = g_pose_len;
         memcpy(mine, g_pose_mine, (size_t)mlen);
         pthread_mutex_unlock(&g_co_lock);
         uint32_t now = smz3_ws_ms();
@@ -1928,11 +1928,12 @@ static void *fast_loop(void *arg)
             int n;
             while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0) {
                 pthread_mutex_lock(&g_co_lock);
-                smz_pose_in(&g_poses, in, n, now);
+                smz_fast_in(&g_poses, in, n, now);
                 pthread_mutex_unlock(&g_co_lock);
             }
-            if (n < 0 || (now - sent >= SMZ_POSE_MS && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
-            else if (now - sent >= SMZ_POSE_MS) sent = now;
+            int due = mlen > 0 && now - sent >= SMZ_POSE_MS;
+            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
+            else if (due) sent = now;
         }
         usleep(on ? 10000 : 100000);
     }

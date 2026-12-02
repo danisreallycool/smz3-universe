@@ -1,0 +1,17 @@
+diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
+index b7aaace..5479b42 100644
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -2663,3 +2663,12 @@ void S9xAutoSaveSRAM()
+ {
+     return;
+ }
++
++// SMZ3 co-op (docs/PLAN_COOP_OVERLAY.md 2.2): the frontend draws the partners into the picture with the PPU's colours
++// and the main screen's depths (GFX.ZBuffer, one byte a pixel, PPL a line), which stay as they are until the next frame.
++extern "C" RETRO_API void smz3_s9x_extra(const uint16_t **cgram, const uint8_t **zbuf, unsigned *zpitch)
++{
++    *cgram = PPU.CGDATA;
++    *zbuf = GFX.ZBuffer;
++    *zpitch = GFX.PPL;
++}

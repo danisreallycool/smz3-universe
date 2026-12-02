@@ -104,6 +104,25 @@ void emu_run_frame(void) { if (g_open) retro_run(); }
 void emu_reset(void) { if (g_open) retro_reset(); }
 
 const uint32_t *emu_picture(int *w, int *h, int *pitch_px) { *w = g_w; *h = g_h; *pitch_px = g_pitch; return g_pic; }
+uint32_t *emu_picture_rw(int *w, int *h) { *w = g_w; *h = g_h; return g_pic; }
+
+void smz3_s9x_extra(const uint16_t **cgram, const uint8_t **zbuf, unsigned *zpitch);   /* patches/snes9x-libretro-smz3.patch */
+
+const uint16_t *emu_cgram(void)
+{
+    const uint16_t *c; const uint8_t *z; unsigned p;
+    if (!g_open) return NULL;
+    smz3_s9x_extra(&c, &z, &p);
+    return c;
+}
+
+const uint8_t *emu_depth(unsigned *pitch)
+{
+    const uint16_t *c; const uint8_t *z;
+    if (!g_open) return NULL;
+    smz3_s9x_extra(&c, &z, pitch);
+    return z;
+}
 
 const int16_t *emu_take_audio(size_t *frames) { *frames = g_audio_frames; g_audio_frames = 0; return g_audio; }
 

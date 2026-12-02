@@ -12,6 +12,8 @@ if [ ! -d "$S9X/.git" ]; then
     git clone https://github.com/libretro/snes9x.git "$S9X"
 fi
 git -C "$S9X" checkout -q "$S9X_COMMIT"
+# the co-op overlay reads the PPU's colours and depths through smz3_s9x_extra (patches/snes9x-libretro-smz3.patch)
+grep -q smz3_s9x_extra "$S9X/libretro/libretro.cpp" || git -C "$S9X" apply "$ROOT/patches/snes9x-libretro-smz3.patch"
 [ -d "$ROOT/vendor/Lemuroid/lemuroid-app/src/main/assets/smz3/ips" ] || { echo "the IPS patches are expected in vendor/Lemuroid (see build-android.sh)" >&2; exit 1; }
 if [ "${1:-}" = windows ]; then
     W="$ROOT/build/win"
@@ -23,7 +25,8 @@ if [ "${1:-}" = windows ]; then
         mkdir -p "$W/SDL2" && cp -r "$T"/SDL2-2.30.9/* "$W/SDL2/"
         rm -rf "$T"
     fi
-    if [ ! -d "$W/s9x" ]; then
+    if [ ! -d "$W/s9x" ] || ! grep -q smz3_s9x_extra "$W/s9x/libretro/libretro.cpp"; then
+        rm -rf "$W/s9x"
         cp -r "$S9X" "$W/s9x"
         find "$W/s9x" -name '*.o' -delete
     fi

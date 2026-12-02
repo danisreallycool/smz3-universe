@@ -3,12 +3,17 @@
 //   GET  /api/coop/open?game=z3   -> {rooms: [{code, format, size, players, creator}]}: public rooms with a free seat and
 //                                     someone in them lately, started ones too (a player can join a run at any time)
 //   POST /api/coop/join   {install, player, country, version, code, game}      -> {token, id, code}
-//   POST /api/coop/start  {token, rupees?, ammo?}   creator: makes the seed; rupees 'shared' (default) or 'own',
-//                                                   ammo (bombs, arrows) 'own' (default) or 'shared'
-//   POST /api/coop/poll   {token, since, esince, events, where}   -> {now, room, you, seat, seq, log, events} or, when esince
+//   POST /api/coop/start  {token, rupees?, ammo?, share?}   creator: makes the seed; rupees 'shared' (default) or 'own',
+//                                                   ammo (bombs, arrows) 'own' (default) or 'shared', share 'all' (default)
+//                                                   or 'none' (race mode: the players see each other, nothing is shared)
+//   POST /api/coop/poll   {token, since, esince, events, where, me?}   -> {now, room, you, seat, seq, log, events} or, when esince
 //                                                   is too old, {.., state} instead of events; at most EVENTS_OUT events,
 //                                                   seq then the last one's so the next poll goes on from it
 //   POST /api/coop/leave  {token}
+//   POST /api/coop/sprite?token=   body: the player's Link block (SPRITE_LEN bytes) in base64, the one its run was built with
+//   GET  /api/coop/sprite?token=&seat=   -> that seat's block in base64 (text), 404 when it sent none
+// me: {tunic, label}: tunic 0 for the sprite's own colours, else 0x8000 | a BGR555 colour; label whether the name shows
+// over the player's head. A player's sprite is the hash of the block it sent (empty before it sends one); view() carries all three.
 // Events a client sends (at most EVENTS_PER_POLL a poll):
 //   {t:'loc', l}            one of its locations became cleared; a location already in the room's set goes no further
 //   {t:'flag', o, m}        bits m (1-255) set at offset o of the ALttP save block (0-0x4FF): OR into the room's flags
@@ -37,6 +42,9 @@ const AWAY_MS = 15 * 1000;
 const LISTED_MS = 2 * 60 * 1000;   // a public room nobody polled for this long leaves the list
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const GAMES = { z3: true };   // ALttP alone for now; sm and smz3 rooms work too but are not offered
+const SPRITE_LEN = 0x7000 + 120 + 4;   // Link's sheet, 4 palettes and the gloves (core/gen/smz3_sprite.c)
+const SPRITE_B64 = Math.ceil(SPRITE_LEN / 3) * 4;
+const SHARED = new Set(['loc', 'flag', 'mflag', 'key', 'rup']);   // the events a race-mode room ('share': 'none') refuses
 
 module.exports = function coop(ctx) {
   const { hmac, send, readJson, onlyKeys, limited, clean } = ctx;
@@ -86,13 +94,13 @@ module.exports = function coop(ctx) {
   }
   function newPlayer(b, seat) {
     return { pid: crypto.randomBytes(4).toString('hex'), seat, install: b.install, name: clean(b.player, 24) || 'Player',
-      country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', joinedAt: clock(), lastSeen: clock(), where: null };
+      country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', joinedAt: clock(), lastSeen: clock(), where: null, tunic: 0, label: true, sprite: '' };
   }
 
   function view(room) {
     const v = { code: room.code, game: room.game, format: 'coop', size: SEATS, state: room.state, creator: room.creator, options: room.options,
       players: room.players.filter(p => !p.left).map(p => ({ pid: p.pid, seat: p.seat, name: p.name, country: p.country,
-        away: clock() - p.lastSeen > AWAY_MS, where: p.where })) };
+        away: clock() - p.lastSeen > AWAY_MS, where: p.where, tunic: p.tunic || 0, label: p.label !== false, sprite: p.sprite || '' })) };
     if (room.state === 'running') { v.seed = room.seed; v.settings = room.settings; v.startAt = room.startAt; }
     return v;
   }
@@ -102,7 +110,7 @@ module.exports = function coop(ctx) {
   function take(room, me, events) {
     let noise = 0, rup = 0;
     for (const e of events.slice(0, EVENTS_PER_POLL)) {
-      if (!e || typeof e !== 'object') continue;
+      if (!e || typeof e !== 'object' || (room.options.share === 'none' && SHARED.has(e.t))) continue;
       if (e.t === 'loc' && Number.isInteger(e.l) && e.l >= 0 && e.l < LOCS) {
         if (room.locs.includes(e.l)) continue;
         room.locs.push(e.l);
@@ -174,6 +182,43 @@ module.exports = function coop(ctx) {
     }).catch(e => { console.error('coop', e.message); fail(res, 503, 'co-op server unavailable'); });
   }
 
+  // A player's Link block: POST stores it (base64 of SPRITE_LEN bytes) for the room's life, GET hands a seat's out.
+  function sprite(req, res, url, ip) {
+    const t = readToken(url.searchParams.get('token'));
+    if (!t) return fail(res, 400, 'invalid');
+    if (req.method === 'GET') {
+      if (limited('cs', ip, 600)) return fail(res, 429, 'slow down');
+      const seat = Number(url.searchParams.get('seat'));
+      return load(t.id).then(async room => {
+        if (!room || !room.players.some(q => q.pid === t.pid && !q.left)) return fail(res, 403, 'not in this room');
+        const who = room.players.find(q => q.seat === seat && !q.left);
+        const data = who && who.sprite ? await r.cmd('GET', K('sprite:' + t.id + ':' + who.pid)) : null;
+        if (!data) return fail(res, 404, 'none');
+        send(res, 200, data, 'text/plain');
+      }).catch(() => fail(res, 503, 'co-op server unavailable'));
+    }
+    if (req.method !== 'POST') return fail(res, 405, 'method');
+    if (limited('c', ip, 3600)) return fail(res, 429, 'slow down');
+    const chunks = [];
+    let size = 0, over = Number(req.headers['content-length']) > SPRITE_B64 + 2;
+    req.on('data', c => { size += c.length; if (size > SPRITE_B64 + 2) over = true; else if (!over) chunks.push(c); });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('latin1').trim();
+      const raw = /^[A-Za-z0-9+/]*={0,2}$/.test(text) ? Buffer.from(text, 'base64') : Buffer.alloc(0);
+      if (over || raw.length !== SPRITE_LEN) return fail(res, 400, 'invalid');
+      locked(t.id, async () => {
+        const room = await load(t.id);
+        if (!room) return fail(res, 404, 'no such room');
+        const me = room.players.find(q => q.pid === t.pid && !q.left);
+        if (!me) return fail(res, 403, 'not in this room');
+        await r.cmd('SET', K('sprite:' + t.id + ':' + me.pid), raw.toString('base64'), 'EX', String(ROOM_S));
+        me.sprite = crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16);
+        await store(room);
+        send(res, 200, { sprite: me.sprite });
+      }).catch(() => fail(res, 503, 'co-op server unavailable'));
+    });
+  }
+
   return function routes(req, res, url, ip) {
     const p = url.pathname;
     if (req.method === 'GET' && p === '/api/coop/open') {
@@ -194,6 +239,7 @@ module.exports = function coop(ctx) {
       }).catch(() => fail(res, 503, 'co-op server unavailable'));
       return true;
     }
+    if (p === '/api/coop/sprite') { sprite(req, res, url, ip); return true; }
     if (req.method !== 'POST' || !p.startsWith('/api/coop/') || p === '/api/coop/ws') return false;
     const what = p.slice('/api/coop/'.length);
     if (what === 'poll' ? limited('cp', ip, 4 * 3600) : limited('c', ip, 3600)) { fail(res, 429, 'slow down'); return true; }
@@ -206,7 +252,7 @@ module.exports = function coop(ctx) {
         return roomsFull().then(full => full ? fail(res, 503, 'busy') : newCode().then(code => {
           const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b, 0);
           const room = { id, code, game, public: b.public === true, version: String(b.version || ''), creator: me.pid, state: 'open', createdAt: clock(),
-            options: { rupees: 'shared', ammo: 'own' }, players: [me], seq: 0, log: [], locs: [], flags: {}, mflags: {},
+            options: { rupees: 'shared', ammo: 'own', share: 'all' }, players: [me], seq: 0, log: [], locs: [], flags: {}, mflags: {},
             keys: Array.from({ length: KEY_DUNGEONS }, () => ({ count: 0, got: [], spent: [] })) };
           note(room, 'system', 0, { text: me.name + ' made the room' });
           return r.cmd('SET', K('code:' + code), id, 'EX', String(OPEN_S)).then(() => store(room))
@@ -238,7 +284,7 @@ module.exports = function coop(ctx) {
           });
         }).catch(() => fail(res, 503, 'co-op server unavailable'));
       }
-      if (!onlyKeys(b, ['token', 'since', 'esince', 'events', 'where', 'rupees', 'ammo'])) return fail(res, 400, 'invalid');
+      if (!onlyKeys(b, ['token', 'since', 'esince', 'events', 'where', 'me', 'rupees', 'ammo', 'share'])) return fail(res, 400, 'invalid');
       onRoom(res, b.token, async (room, me) => {
         const now = clock();
         switch (what) {
@@ -246,6 +292,7 @@ module.exports = function coop(ctx) {
           if (me.pid !== room.creator || room.state !== 'open') return fail(res, 409, 'not now');
           if (b.rupees === 'own' || b.rupees === 'shared') room.options.rupees = b.rupees;
           if (b.ammo === 'own' || b.ammo === 'shared') room.options.ammo = b.ammo;
+          if (b.share === 'all' || b.share === 'none') room.options.share = b.share;
           room.seed = String(crypto.randomInt(100000000, 1000000000));
           room.settings = JSON.stringify({ game: room.game, seed: room.seed, z3: {}, coop: true });
           room.state = 'running';
@@ -261,6 +308,10 @@ module.exports = function coop(ctx) {
           if (b.where && typeof b.where === 'object') {
             const w = b.where, n = v => Number.isInteger(v) ? v : 0;
             me.where = { g: n(w.g), w: n(w.w), a: n(w.a), x: n(w.x), y: n(w.y) };
+          }
+          if (b.me && typeof b.me === 'object') {
+            if (Number.isInteger(b.me.tunic) && (b.me.tunic === 0 || (b.me.tunic >= 0x8000 && b.me.tunic <= 0xFFFF))) me.tunic = b.me.tunic;
+            if (typeof b.me.label === 'boolean') me.label = b.me.label;
           }
           if (Array.isArray(b.events) && room.state === 'running') take(room, me, b.events);
           const since = Number.isInteger(b.since) ? b.since : 0, esince = Number.isInteger(b.esince) ? b.esince : 0;

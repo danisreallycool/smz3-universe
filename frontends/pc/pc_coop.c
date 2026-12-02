@@ -8,6 +8,8 @@
 #include "../../core/net/smz3_ws.h"
 #include "../../core/coop/smz3_coop.h"
 #include "../../core/coop/smz3_coop_pose.h"
+#include "../../core/coop/smz3_coop_draw.h"
+#include "pc_emu.h"
 #include "../../core/smz3_state.h"
 #include "pc_coop.h"
 #include "pc_race.h"
@@ -128,6 +130,11 @@ static int fast_on;                                   /* a run is on: the channe
 static uint8_t pose_mine[SMZ_POSE_MAX];
 static int mine_len;
 static SmzPoses poses_of;
+/* The partners drawn over the picture (core/coop/smz3_coop_draw.h) */
+static SmzDraw draw_of;
+static SmzPiece draw_pieces[SMZ_PIECES];
+static size_t co_len;
+static int show_names = 1, look_tunic, look_label = 1;
 #ifndef __EMSCRIPTEN__
 static SDL_Thread *fast_thread;
 #endif
@@ -143,6 +150,7 @@ void coop_begin(const uint8_t *rom, size_t len, const char *room)
     lock();
     snprintf(fast_room, sizeof fast_room, "%s", room ? room : "");
     smz_pose_reset(&poses_of);
+    smz_draw_reset(&draw_of);
     fast_on = 1;
 #ifndef __EMSCRIPTEN__
     if (!fast_thread) fast_thread = SDL_CreateThread(fast_loop, "coop-fast", NULL);
@@ -150,7 +158,9 @@ void coop_begin(const uint8_t *rom, size_t len, const char *room)
     free(co_rom);
     co_rom = malloc(len);
     if (co_rom) memcpy(co_rom, rom, len);
+    co_len = co_rom ? len : 0;
     smz_coop_reset(&co, -1, 1, co_rom, co_rom ? len : 0);   /* the seat and the room's rupee rule come with the first poll */
+    co.my_tunic = look_tunic; co.my_label = look_label;
     co.on = co_rom != NULL;
     co_shown = 0;
     memset(co_where, 0, sizeof co_where);
@@ -164,6 +174,7 @@ void coop_end(void)
     fast_on = 0;
     free(co_rom);
     co_rom = NULL;
+    co_len = 0;
     co.rom = NULL;
     unlock();
 }
@@ -220,10 +231,11 @@ void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
     if (co.on && wram) {
         smz_coop_frame(&co, wram, len, t);
         smz_coop_where(wram, len, co_where);
-        if (smz3_z3_alone()) {   /* Link's puppet, in ALttP alone only: SMZ3's ROM has no puppet code, and $7F is SM's while it runs */
+        if (smz3_z3_alone()) {   /* ALttP alone only: SMZ3's ROM has no co-op code, and $7F is SM's while it runs */
             int n = smz_pose_mine(wram, len, pose_mine);
             if (n) mine_len = n;
-            smz_pose_apply(&poses_of, wram, len, co.seat, smz3_ws_ms());
+            if (len > 0x17700) wram[0x17700] = 0;   /* coop_draw draws the partners: the ROM's puppet stays off */
+            smz_draw_frame_end(&draw_of, wram, len);
         }
     }
     unlock();
@@ -246,7 +258,7 @@ static void fast_step(void)
         char key[128];
         snprintf(key, sizeof key, "%s/%d", tok, co.seat);
         uint8_t mine[SMZ_POSE_MAX];
-        int mlen = mine_len ? mine_len : SMZ_POSE_LEN;
+        int mlen = mine_len;
         memcpy(mine, pose_mine, (size_t)mlen);
         unlock();
         uint32_t now = smz3_ws_ms();
@@ -264,9 +276,10 @@ static void fast_step(void)
             uint8_t in[SMZ3_WS_MAX];
             int n;
             while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0)
-                { lock(); smz_pose_in(&poses_of, in, n, now); unlock(); }
-            if (n < 0 || (now - sent >= SMZ_POSE_MS && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
-            else if (now - sent >= SMZ_POSE_MS) sent = now;
+                { lock(); smz_fast_in(&poses_of, in, n, now); unlock(); }
+            int due = mlen > 0 && now - sent >= SMZ_POSE_MS;
+            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
+            else if (due) sent = now;
         }
     }
 }
@@ -285,7 +298,10 @@ void coop_poll_fields(char *out, size_t cap, int *count)
     int k = snprintf(out, cap, "\"esince\":%lld,\"events\":", co.on ? co.since : 0LL);
     if (!co.on || smz_coop_events_json(&co, out + k, cap - k, count) < 0) { k += snprintf(out + k, cap - k, "[]"); *count = 0; }
     else k += (int)strlen(out + k);
-    if (co.on) snprintf(out + k, cap - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", co_where[0], co_where[1], co_where[2], co_where[3], co_where[4]);
+    if (co.on) {
+        k += snprintf(out + k, cap - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", co_where[0], co_where[1], co_where[2], co_where[3], co_where[4]);
+        if (k < (int)cap) smz_coop_me_json(&co, out + k, cap - k);
+    }
     unlock();
 }
 
@@ -316,4 +332,81 @@ int coop_notice(char *out, size_t cap, const char **icon)
     if (fresh) { co_shown = co.notice_seq; snprintf(out, cap, "%s", co.notice); *icon = co.notice_icon; }
     unlock();
     return fresh;
+}
+
+void coop_set_look(int tunic, int label, int names)
+{
+    lock();
+    co.my_tunic = look_tunic = tunic; co.my_label = look_label = label; show_names = names;
+    unlock();
+}
+
+/* Sends this player's Link block once the room has none for them, and fetches the partners' blocks that are missing. */
+void coop_sprites(void)
+{
+    static char *b64;
+    static Uint32 up_at, get_at[4];
+    enum { CAP = SMZ_LINK_B64 + 64 };
+    if (!b64 && !(b64 = malloc(CAP))) return;
+    char tok[100], path[200], hash[4][20], ans[96];
+    race_token(tok, sizeof tok);
+    Uint32 now = SDL_GetTicks();
+    lock();
+    int on = co.on && co.seat >= 0 && tok[0] && co_rom && smz3_z3_alone();
+    int up = on && !co.sprite[co.seat][0] && (!up_at || now - up_at > 10000);
+    int want = on ? smz_draw_wanted(&draw_of, &co) : 0;
+    memcpy(hash, co.sprite, sizeof hash);
+    if (up && !smz_draw_my_block_b64(co_rom, co_len, b64, CAP)) up = 0;
+    unlock();
+    if (up) {
+        up_at = now;
+        snprintf(path, sizeof path, "/api/coop/sprite?token=%s", tok);
+        online_http("POST", path, b64, ans, sizeof ans);
+    }
+    for (int s = 0; s < 4; s++) {
+        if (!(want >> s & 1) || (get_at[s] && now - get_at[s] < 5000)) continue;
+        get_at[s] = now;
+        snprintf(path, sizeof path, "/api/coop/sprite?token=%s&seat=%d", tok, s);
+        if (online_http("GET", path, NULL, b64, CAP) != 200) continue;
+        lock();
+        smz_draw_take_block(&draw_of, s, hash[s], b64);
+        unlock();
+    }
+}
+
+/* Draws the partners into the picture before it is shown: the pieces go behind what the game drew in front of their
+ * OBJ priority (the main screen's depth, snes9x: OBJ priority p is 36 + 4p, larger in front), names over everything. */
+void coop_draw(uint32_t *pic, int w, int h)
+{
+    size_t wl = 0, vl = 0;
+    const uint8_t *wram = emu_wram(&wl), *vram = emu_vram(&vl);
+    if (!pic || !wram || w < 256 || h < 224) return;
+    unsigned zpitch = 0;
+    const uint8_t *z = emu_depth(&zpitch);
+    lock();
+    int n = co.on && co_rom && smz3_z3_alone()
+            ? smz_draw_partners(&draw_of, &co, &poses_of, wram, wl, vl >= 0x10000 ? vram : NULL, emu_cgram(), co_rom, co_len, 1,
+                                show_names, smz3_ws_ms(), draw_pieces, SMZ_PIECES)
+            : 0;
+    unlock();
+    int xs = w >= 512 ? 2 : 1, ys = h >= 448 ? 2 : 1, lines = h / ys;
+    for (int i = 0; i < n; i++) {
+        const SmzPiece *pc = draw_pieces + i;
+        int front = 36 + 4 * pc->prio;
+        for (int py = 0; py < pc->h; py++) {
+            int y = pc->y + py;
+            if (y < 0 || y >= lines) continue;
+            for (int px = 0; px < pc->w; px++) {
+                int x = pc->x + px;
+                uint32_t c = pc->px[py * 16 + px];
+                if (x < 0 || x >= 256 || !(c >> 24)) continue;
+                if (z && !(pc->flags & SMZ_PIECE_LABEL)) {
+                    int d = z[(size_t)y * ys * zpitch + (size_t)x * xs];
+                    if (d > front || (d == front && (pc->flags & SMZ_PIECE_UNDER_LINK))) continue;
+                }
+                for (int dy = 0; dy < ys; dy++)
+                    for (int dx = 0; dx < xs; dx++) pic[(size_t)(y * ys + dy) * w + x * xs + dx] = c;
+            }
+        }
+    }
 }

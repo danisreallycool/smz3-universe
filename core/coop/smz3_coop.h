@@ -56,6 +56,10 @@ typedef struct {
     int key_room_at, key_got_bits, key_spent_bits, key_prev402, key_prev400;   /* what the room marked since the last scan: a key's cause */
     int dead;                /* Link is in the game over module ($10 = 12): a death goes out once as it starts */
     int ping_x[4], ping_y[4], ping_seq[4];   /* each seat's last mark on the tracker map (half-size map pixels); seq goes up with each */
+    int tunic[4], label[4];                  /* each seat's tunic (0: the sprite's own, else 0x8000 | BGR555) and name label */
+    char sprite[4][20];                      /* each seat's Link block hash ("" for original Link): GET /api/coop/sprite when it changes */
+    int share_none;                          /* the room shares nothing (race mode): players only see each other */
+    int my_tunic, my_label;                  /* this player's, sent with every poll (smz_coop_me_json) */
 } SmzCoop;
 
 void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);
@@ -74,6 +78,8 @@ int smz_coop_events_json(const SmzCoop *c, char *out, size_t cap, int *count);
 void smz_coop_sent(SmzCoop *c, int count);
 /* Takes a poll answer: the others' events, or the room's state after a reconnect, its seq for the next esince, and the seat. */
 void smz_coop_take_json(SmzCoop *c, const char *answer);
+/* The poll's "me" field for this player's tunic and label, with a comma in front; returns its length. */
+int smz_coop_me_json(const SmzCoop *c, char *out, size_t cap);
 /* Marks a spot of the tracker map (half-size map pixels) for the room; it shows as this seat's ping here too. */
 void smz_coop_ping(SmzCoop *c, int x, int y);
 /* Where the player is, for the others' coarse marker: game 1 ALttP (bit 0 dark world, bit 1 indoors, bits 2+ dungeon + 1 from $040C; area or room) or 2 Super Metroid

@@ -893,6 +893,7 @@ static void *say_thread(void *arg) { (void)arg; g_say_code = online_daily_say(&g
 /* the newest release (asked at start and every half hour), and its download: 0 idle, 1 working, 2 done, 3 failed */
 static char g_version_ans[512], g_update_err[64];
 static volatile int g_version_ready, g_update_state, g_restart;
+static int coop_fresh;   /* a co-op frame ran since the picture was last shown */
 static void *version_thread(void *arg) { (void)arg; char a[512]; if (online_http("GET", "/api/version", NULL, a, sizeof a) == 200) { memcpy(g_version_ans, a, sizeof a); g_version_ready = 1; } return NULL; }
 static void *update_thread(void *arg) { (void)arg; g_update_state = update_install(g_version_ans, g_update_err, sizeof g_update_err) ? 3 : 2; return NULL; }
 static void *token_thread(void *arg) { online_ensure_token((int)(intptr_t)arg); return NULL; }
@@ -2892,6 +2893,7 @@ static void play(int slot, int game_save_only)
                     size_t cl, csl;
                     coop_set_sram(emu_sram(&csl), csl);
                     coop_frame((uint8_t *)emu_wram(&cl), cl, &trk);
+                    coop_fresh = 1;
                 }
                 size_t n;
                 const int16_t *a = emu_take_audio(&n);
@@ -3065,6 +3067,11 @@ static void play(int slot, int game_save_only)
             gw = (float)(pw * sc); gh = (float)(ph * sc);
         } else if (gw > ww) { gw = (float)ww; gh = gw / asp; }
         float gx = (ww - gw) / 2, gy = (wh - gh) / 2;
+        if (pic && pw > 0 && coop_fresh) {   /* the partners, once on each new picture */
+            int cw, ch;
+            coop_draw(emu_picture_rw(&cw, &ch), cw, ch);
+            coop_fresh = 0;
+        }
         if (pic && pw > 0) {
             if (!tex || tw != pw || th != ph || tex_mode != (vf == 1)) {
                 if (tex) SDL_DestroyTexture(tex);
