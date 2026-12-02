@@ -157,9 +157,3 @@ https://api.smz3.com {
 http://api.smz3.com {
 	import api
 }
-
-# Closed 2026-12-01: everything goes through Cloudflare (smz3.com / api.smz3.com).
-http://smz3-universe.duckdns.org, https://smz3-universe.duckdns.org {
-	import access_log
-	abort
-}

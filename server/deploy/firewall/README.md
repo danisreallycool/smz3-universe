@@ -4,8 +4,9 @@
 REJECT. The Oracle security list matches. It stays like this while `smz3-universe.duckdns.org` is served directly.
 
 **Phase B (applied 2026-12-01):** 80 and 443 only from Cloudflare, 22 unchanged. It cut the duckdns site off, including
-its Let's Encrypt renewals; clients older than the move to `smz3.com` / `api.smz3.com` lost the online modes. Remove the duckdns
-block from the Caddyfile (and the `caddy-4xx` fail2ban jail, which then sees nothing) in the same change.
+its Let's Encrypt renewals; clients older than the move to `smz3.com` / `api.smz3.com` lost the online modes. On 2026-12-02
+the duckdns block left the Caddyfile, the `caddy-4xx` and `caddy-flood` jails left fail2ban (behind Cloudflare they saw
+nothing), and the clients stopped falling back to duckdns.
 
 ## Flood limit (phase A, applied)
 

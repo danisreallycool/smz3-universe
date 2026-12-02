@@ -115,9 +115,7 @@ static int http_at(const char *base, const char *method, const char *path, const
 
 static int http(const char *method, const char *path, const char *body, char *out, size_t cap)
 {
-    int code = http_at(online_server(), method, path, body, out, cap);
-    if (!strcmp(online_server(), SMZ_SERVER) && smz_server_unreached(code)) code = http_at(SMZ_SERVER_OLD, method, path, body, out, cap);
-    return code;
+    return http_at(online_server(), method, path, body, out, cap);
 }
 
 /* The game of the runs this thread reaches (store_get_mode): SMZ3 sends no game, so its requests stay as they always were.

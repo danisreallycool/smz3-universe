@@ -170,11 +170,10 @@ After step 8, so `/var/log/caddy/access.log` exists.
 ```sh
 sudo apt-get install -y fail2ban python3-systemd
 sudo install -m 0644 $D/fail2ban/jail.local /etc/fail2ban/jail.local
-sudo install -m 0644 $D/fail2ban/filter.d/caddy-4xx.conf /etc/fail2ban/filter.d/
 sudo fail2ban-client -t && sudo systemctl restart fail2ban
 ```
-Check: `sudo fail2ban-client status sshd`, `sudo fail2ban-client status caddy-4xx`,
-`sudo fail2ban-regex /var/log/caddy/access.log /etc/fail2ban/filter.d/caddy-4xx.conf` (matches only duckdns 4xx lines).
+Check: `sudo fail2ban-client status sshd`. Only SSH has a jail: 80 and 443 take Cloudflare's addresses alone (step 11),
+which a ban must never hit.
 Unban: `sudo fail2ban-client set <jail> unbanip <ip>`. Rollback: `sudo systemctl disable --now fail2ban`.
 
 ## 11. Firewall phase B

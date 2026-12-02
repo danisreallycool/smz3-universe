@@ -1797,7 +1797,7 @@ new file mode 100644
 index 0000000..4b4c6ab
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1936 @@
+@@ -0,0 +1,1933 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
@@ -1835,7 +1835,6 @@ index 0000000..4b4c6ab
 +// plain HTTP: the console's SSL module never got through to the server (no request reached it), and the ladder holds
 +// no secrets, a name, a country and times
 +#define BASE_URL "http://api.smz3.com"
-+#define OLD_BASE_URL "http://smz3-universe.duckdns.org"
 +
 +int smzRunMode;
 +// A thread spawned here keeps the game it was started for (-1: the menu's smzRunMode), so its files and requests stay that game's
@@ -1977,9 +1976,7 @@ index 0000000..4b4c6ab
 +
 +static int httpRequest(const char *method, const char *path, const char *body, char *out, size_t cap, int64_t *t1 = nullptr)
 +{
-+    int status = httpAt(baseUrl(), method, path, body, out, cap, t1);
-+    if (!smzOnlineStaging() && smz_server_unreached(status)) status = httpAt(OLD_BASE_URL, method, path, body, out, cap, t1);
-+    return status;
++    return httpAt(baseUrl(), method, path, body, out, cap, t1);
 +}
 +
 +static bool jsonStr(const char *json, const char *key, char *out, size_t cap)

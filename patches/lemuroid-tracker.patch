@@ -2817,7 +2817,7 @@ new file mode 100644
 index 0000000..15da9c3
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/OnlineLadder.kt
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,299 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.content.Context
@@ -2834,8 +2834,6 @@ index 0000000..15da9c3
 + */
 +object OnlineLadder {
 +    const val BASE = "https://api.smz3.com"
-+    /** The server's address before [BASE]: [open] sends a request here once more when [BASE] could not be reached. */
-+    const val OLD_BASE = "https://smz3-universe.duckdns.org"
 +
 +    /** The app's own folder on the shared storage (Android/data/<package>/files): it can always read a file put there. */
 +    @Volatile var ownDir: File? = null
@@ -2847,22 +2845,14 @@ index 0000000..15da9c3
 +
 +    fun staging(): Boolean = server() != BASE
 +
-+    /** [path] on [server] with [setup] (method, headers, body) applied and its status in. No answer or a Cloudflare error for
-+     * an unreachable origin (502, 520-526) from [BASE] sends the same request once to [OLD_BASE]; a staging server never does. */
-+    fun open(path: String, connectMs: Int = 8000, readMs: Int = 8000, setup: (HttpURLConnection) -> Unit = {}): HttpURLConnection {
-+        fun at(base: String) = (URL(base + path).openConnection() as HttpURLConnection).also {
++    /** [path] on [server] with [setup] (method, headers, body) applied and its status in. */
++    fun open(path: String, connectMs: Int = 8000, readMs: Int = 8000, setup: (HttpURLConnection) -> Unit = {}): HttpURLConnection =
++        (URL(server() + path).openConnection() as HttpURLConnection).also {
 +            it.connectTimeout = connectMs
 +            it.readTimeout = readMs
 +            setup(it)
 +            it.responseCode
 +        }
-+        val base = server()
-+        if (base != BASE) return at(base)
-+        val c = runCatching { at(base) }.getOrNull()
-+        if (c != null && c.responseCode > 0 && c.responseCode != 502 && c.responseCode !in 520..526) return c
-+        c?.disconnect()
-+        return at(OLD_BASE)
-+    }
 +
 +    private fun dir(context: Context) = File(context.filesDir, "runs").apply { mkdirs() }
 +    private fun tokenFile(context: Context, slot: Int, game: String = RunStore.mode) = File(RunStore.runsDir(context, game), "slot$slot.token")
@@ -4153,7 +4143,7 @@ index 6d06420..807609f 100644
          val handled = baseGameScreenViewModel.sendMotionEvent(event)
          if (handled) {
              return true
-@@ -331,6 +425,8 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -331,6 +426,8 @@ abstract class BaseGameActivity : ImmersiveActivity() {
  
      private fun finishAndExitProcess() {
          onFinishTriggered()
@@ -4162,7 +4152,7 @@ index 6d06420..807609f 100644
          GlobalScope.launch {
              delay(animationDuration().toLong())
              GameService.requestTermination()
-@@ -343,7 +439,13 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -343,7 +440,13 @@ abstract class BaseGameActivity : ImmersiveActivity() {
          finishTriggered = true
      }
  
@@ -4176,7 +4166,7 @@ index 6d06420..807609f 100644
          if (!finishTriggered && !isFinishing && !isChangingConfigurations) {
              baseGameScreenViewModel.requestBackgroundSave()
          }
-@@ -351,6 +453,23 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -351,6 +454,23 @@ abstract class BaseGameActivity : ImmersiveActivity() {
      }
  
      override fun onDestroy() {
@@ -4200,7 +4190,7 @@ index 6d06420..807609f 100644
          if (!isChangingConfigurations) {
              GameService.requestTermination()
          }
-@@ -381,7 +500,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -381,7 +501,7 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
              if (data?.getBooleanExtra(GameMenuContract.RESULT_QUIT, false) == true) {
@@ -4209,7 +4199,7 @@ index 6d06420..807609f 100644
              }
              if (data?.hasExtra(GameMenuContract.RESULT_CHANGE_DISK) == true) {
                  val index = data.getIntExtra(GameMenuContract.RESULT_CHANGE_DISK, 0)
-@@ -397,16 +516,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
+@@ -397,16 +517,9 @@ abstract class BaseGameActivity : ImmersiveActivity() {
                  }
              }
              if (data?.hasExtra(GameMenuContract.RESULT_ENABLE_FAST_FORWARD) == true) {
