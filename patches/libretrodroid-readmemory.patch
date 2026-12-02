@@ -32,8 +32,33 @@ index 5a845df..40597ce 100644
          log.h
          core.h
          core.cpp
+diff --git a/libretrodroid/src/main/cpp/core.cpp b/libretrodroid/src/main/cpp/core.cpp
+index f72d78d..ac56b8a 100644
+--- a/libretrodroid/src/main/cpp/core.cpp
++++ b/libretrodroid/src/main/cpp/core.cpp
+@@ -58,6 +58,7 @@ void Core::open(const std::string& soCorePath) {
+     retro_get_memory_data = (void* (*)(unsigned)) get_symbol(libHandle, "retro_get_memory_data");
+     retro_load_game = (bool (*)(const struct retro_game_info*)) get_symbol(libHandle, "retro_load_game");
+     retro_unload_game = (void (*)()) get_symbol(libHandle, "retro_unload_game");
++    smz3_s9x_extra = (void (*)(const uint16_t**, const uint8_t**, unsigned*)) dlsym(libHandle, "smz3_s9x_extra");
+     retro_set_video_refresh = (void (*)(retro_video_refresh_t)) get_symbol(libHandle, "retro_set_video_refresh");
+     retro_set_environment = (void (*)(retro_environment_t)) get_symbol(libHandle, "retro_set_environment");
+     retro_set_audio_sample = (void (*)(retro_audio_sample_t)) get_symbol(libHandle, "retro_set_audio_sample");
+diff --git a/libretrodroid/src/main/cpp/core.h b/libretrodroid/src/main/cpp/core.h
+index 2957566..264097f 100644
+--- a/libretrodroid/src/main/cpp/core.h
++++ b/libretrodroid/src/main/cpp/core.h
+@@ -49,6 +49,8 @@ public:
+     void (*retro_set_audio_sample_batch)(retro_audio_sample_batch_t);
+     void (*retro_set_input_poll)(retro_input_poll_t);
+     void (*retro_set_input_state)(retro_input_state_t);
++    /* SMZ3's snes9x only (patches/snes9x-libretro-smz3.patch), nullptr for other cores */
++    void (*smz3_s9x_extra)(const uint16_t** cgram, const uint8_t** depth, unsigned* depthPitch) = nullptr;
+ 
+     Core(const std::string& soCorePath);
+     ~Core();
 diff --git a/libretrodroid/src/main/cpp/libretrodroid.cpp b/libretrodroid/src/main/cpp/libretrodroid.cpp
-index 60640c4..603da51 100644
+index 60640c4..cf3ddb8 100644
 --- a/libretrodroid/src/main/cpp/libretrodroid.cpp
 +++ b/libretrodroid/src/main/cpp/libretrodroid.cpp
 @@ -173,6 +173,7 @@ JNIEXPORT jboolean JNICALL LibretroDroid::unserializeSRAM(int8_t* data, size_t s
@@ -126,13 +151,14 @@ index 60640c4..603da51 100644
      float gameAspectRatio = Environment::getInstance().retrieveGameSpecificAspectRatio();
      return gameAspectRatio > 0 ? gameAspectRatio : defaultAspectRatio;
  }
-@@ -512,6 +563,88 @@ void LibretroDroid::setFrameSpeed(unsigned int speed) {
+@@ -512,6 +563,89 @@ void LibretroDroid::setFrameSpeed(unsigned int speed) {
      updateAudioSampleRateMultiplier();
  }
  
 +void LibretroDroid::setRewindEnabled(bool enabled) { rewindWanted = enabled; }
 +void LibretroDroid::setHeld(bool value) { held = value; }
 +void LibretroDroid::setFrameHook(FrameHook hook) { frameHook = hook; }
++void LibretroDroid::setVideoHook(VideoHook hook) { videoHook = hook; }
 +
 +void LibretroDroid::runFrameHook() {
 +    FrameHook hook = frameHook.load();
@@ -215,7 +241,26 @@ index 60640c4..603da51 100644
  void LibretroDroid::setAudioEnabled(bool enabled) {
      audioEnabled = enabled;
  }
-@@ -572,6 +705,7 @@ void LibretroDroid::reset() {
+@@ -529,6 +663,18 @@ void LibretroDroid::handleVideoRefresh(
+     unsigned int height,
+     size_t pitch
+ ) {
++    VideoHook hook = videoHook.load();
++    if (hook && data && core) {
++        const uint16_t* cgram = nullptr;
++        const uint8_t* depth = nullptr;
++        unsigned depthPitch = 0;
++        if (core->smz3_s9x_extra) core->smz3_s9x_extra(&cgram, &depth, &depthPitch);
++        auto* wram = (const uint8_t*) core->retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM);
++        auto* vram = (const uint8_t*) core->retro_get_memory_data(RETRO_MEMORY_VIDEO_RAM);
++        data = hook(data, width, height, pitch, Environment::getInstance().getPixelFormat(),
++                    wram, wram ? core->retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM) : 0,
++                    vram, vram ? core->retro_get_memory_size(RETRO_MEMORY_VIDEO_RAM) : 0, cgram, depth, depthPitch);
++    }
+     if (video) {
+         video->onNewFrame(data, width, height, pitch);
+ 
+@@ -572,6 +718,7 @@ void LibretroDroid::reset() {
  
  std::pair<int8_t*, size_t> LibretroDroid::serializeState() {
      std::lock_guard<std::mutex> lock(coreLock);
@@ -223,7 +268,7 @@ index 60640c4..603da51 100644
  
      size_t size = core->retro_serialize_size();
      auto data = new int8_t[size];
-@@ -643,6 +777,13 @@ void LibretroDroid::setViewport(Rect viewportRect) {
+@@ -643,6 +790,13 @@ void LibretroDroid::setViewport(Rect viewportRect) {
      }
  }
  
@@ -238,7 +283,7 @@ index 60640c4..603da51 100644
      this-> viewportAlignment = viewportAlignment;
  
 diff --git a/libretrodroid/src/main/cpp/libretrodroid.h b/libretrodroid/src/main/cpp/libretrodroid.h
-index b507aee..124d9ca 100644
+index b507aee..808bc2b 100644
 --- a/libretrodroid/src/main/cpp/libretrodroid.h
 +++ b/libretrodroid/src/main/cpp/libretrodroid.h
 @@ -45,6 +45,8 @@
@@ -259,7 +304,7 @@ index b507aee..124d9ca 100644
      jboolean unserializeSRAM(int8_t *data, size_t size);
  
      void onSurfaceCreated();
-@@ -130,10 +134,27 @@ public:
+@@ -130,10 +134,33 @@ public:
  
      void setAudioEnabled(bool enabled);
  
@@ -276,6 +321,12 @@ index b507aee..124d9ca 100644
 +    /* SMZ3 co-op: called after every core frame, on the emulation thread under the core lock, with the work and save RAM. */
 +    typedef void (*FrameHook)(uint8_t* wram, size_t wramSize, uint8_t* sram, size_t sramSize);
 +    void setFrameHook(FrameHook hook);
++    /* SMZ3 co-op: called with every picture the core sends, inside the core's frame, with the work RAM, the video RAM,
++     * and the PPU's colours and depths when the core exports them (smz3_s9x_extra); returns the picture to show. */
++    typedef const void* (*VideoHook)(const void* data, unsigned width, unsigned height, size_t pitch, int pixelFormat,
++                                     const uint8_t* wram, size_t wramSize, const uint8_t* vram, size_t vramSize,
++                                     const uint16_t* cgram, const uint8_t* depth, unsigned depthPitch);
++    void setVideoHook(VideoHook hook);
 +
      void setShaderConfig(ShaderManager::Config shaderConfig);
  
@@ -287,7 +338,7 @@ index b507aee..124d9ca 100644
      void resetGlobalVariables();
  
      // Handle callbacks
-@@ -156,6 +177,22 @@ protected:
+@@ -156,6 +183,23 @@ protected:
      static void callback_retro_set_input_poll();
  
  private:
@@ -300,6 +351,7 @@ index b507aee..124d9ca 100644
 +    std::vector<uint8_t> rewindBuffer;
 +    std::atomic<bool> rewindWanted {false};
 +    std::atomic<FrameHook> frameHook {nullptr};
++    std::atomic<VideoHook> videoHook {nullptr};
 +    std::atomic<bool> held {false};   // the game stands still on its frame (an online race waiting or paused)
 +    std::atomic<int> rewindRequest {0};   // 1 open, 2 play from the cursor, 3 back to the present
 +    std::atomic<int> rewindDirection {0};
@@ -310,7 +362,7 @@ index b507aee..124d9ca 100644
      unsigned int frameSpeed = 1;
      bool audioEnabled = true;
      bool preferLowLatencyAudio = false;
-@@ -167,6 +204,7 @@ private:
+@@ -167,6 +211,7 @@ private:
  
      Rect viewportRect = Rect(0.0F, 0.0F, 1.0F, 1.0F);
      unsigned int viewportAlignment = V_ALIGN_CENTER;
@@ -319,10 +371,10 @@ index b507aee..124d9ca 100644
      int openglESVersion = 2;
      bool skipDuplicateFrames = false;
 diff --git a/libretrodroid/src/main/cpp/libretrodroidjni.cpp b/libretrodroid/src/main/cpp/libretrodroidjni.cpp
-index 2ec15cf..0670e51 100644
+index 2ec15cf..adac403 100644
 --- a/libretrodroid/src/main/cpp/libretrodroidjni.cpp
 +++ b/libretrodroid/src/main/cpp/libretrodroidjni.cpp
-@@ -282,6 +282,82 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
+@@ -282,6 +282,86 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
      return nullptr;
  }
  
@@ -358,6 +410,10 @@ index 2ec15cf..0670e51 100644
 +
 +JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setFrameHook(JNIEnv* env, jclass obj, jlong hook) {
 +    LibretroDroid::getInstance().setFrameHook((LibretroDroid::FrameHook) (intptr_t) hook);
++}
++
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setVideoHook(JNIEnv* env, jclass obj, jlong hook) {
++    LibretroDroid::getInstance().setVideoHook((LibretroDroid::VideoHook) (intptr_t) hook);
 +}
 +
 +JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_rewindOpen(JNIEnv* env, jclass obj) {
@@ -405,7 +461,7 @@ index 2ec15cf..0670e51 100644
  JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_reset(
      JNIEnv* env,
      jclass obj
-@@ -591,6 +667,14 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setViewpor
+@@ -591,6 +671,14 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setViewpor
      LibretroDroid::getInstance().setViewport(Rect(x, y, width, height));
  }
  
@@ -421,7 +477,7 @@ index 2ec15cf..0670e51 100644
          JNIEnv* env,
          jclass obj,
 diff --git a/libretrodroid/src/main/cpp/libretrodroidjni.h b/libretrodroid/src/main/cpp/libretrodroidjni.h
-index 02ab0fc..73af3b3 100644
+index 02ab0fc..af4624d 100644
 --- a/libretrodroid/src/main/cpp/libretrodroidjni.h
 +++ b/libretrodroid/src/main/cpp/libretrodroidjni.h
 @@ -27,6 +27,8 @@ JNIEXPORT jbyteArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_seri
@@ -433,7 +489,7 @@ index 02ab0fc..73af3b3 100644
  JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_onSurfaceCreated(JNIEnv* env, jclass obj);
  JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_onSurfaceChanged(JNIEnv* env, jclass obj, jint width, jint height);
  JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_pause(JNIEnv* env, jclass obj);
-@@ -50,6 +52,13 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_changeDisk
+@@ -50,6 +52,14 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_changeDisk
  JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setRumbleEnabled(JNIEnv* env, jclass obj, jboolean enabled);
  JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setFrameSpeed(JNIEnv* env, jclass obj, jint speed);
  JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setAudioEnabled(JNIEnv* env, jclass obj, jboolean enabled);
@@ -441,6 +497,7 @@ index 02ab0fc..73af3b3 100644
 +JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_rewindOpen(JNIEnv* env, jclass obj);
 +JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setHeld(JNIEnv* env, jclass obj, jboolean held);
 +JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setFrameHook(JNIEnv* env, jclass obj, jlong hook);
++JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setVideoHook(JNIEnv* env, jclass obj, jlong hook);
 +JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_rewindHold(JNIEnv* env, jclass obj, jint direction);
 +JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_rewindClose(JNIEnv* env, jclass obj, jboolean playFromCursor);
 +JNIEXPORT jintArray JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_rewindPosition(JNIEnv* env, jclass obj);
@@ -560,7 +617,7 @@ index 7eb8602..1f50c8d 100644
  
          const val MOTION_SOURCE_DPAD = LibretroDroid.MOTION_SOURCE_DPAD
 diff --git a/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java b/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
-index 50eafa1..aba954e 100644
+index 50eafa1..0c68ed0 100644
 --- a/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
 +++ b/libretrodroid/src/main/java/com/swordfish/libretrodroid/LibretroDroid.java
 @@ -116,6 +116,8 @@ public class LibretroDroid {
@@ -572,7 +629,7 @@ index 50eafa1..aba954e 100644
      public static native byte[] serializeState();
      public static native boolean unserializeState(byte[] state);
  
-@@ -124,6 +126,18 @@ public class LibretroDroid {
+@@ -124,6 +126,20 @@ public class LibretroDroid {
  
      public static native byte[] serializeSRAM();
      public static native boolean unserializeSRAM(byte[] sram);
@@ -583,6 +640,8 @@ index 50eafa1..aba954e 100644
 +    public static native void setHeld(boolean held);
 +    /** A native function (LibretroDroid::FrameHook) run after every core frame with the work and save RAM; 0 for none. */
 +    public static native void setFrameHook(long hook);
++    /** A native function (LibretroDroid::VideoHook) that gets every picture before it is shown; 0 for none. */
++    public static native void setVideoHook(long hook);
 +    public static native void rewindHold(int direction);
 +    public static native void rewindClose(boolean playFromCursor);
 +    public static native int[] rewindPosition();

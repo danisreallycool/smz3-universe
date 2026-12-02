@@ -1851,6 +1851,7 @@ JNIEXPORT jstring JNICALL NATIVE(routeRooms)(JNIEnv *env, jclass cls)
 #include <time.h>
 #include "smz3_coop.h"
 #include "smz3_coop_pose.h"
+#include "smz3_coop_draw.h"
 #include "smz3_ws.h"
 #include "sm_patch.h"
 
@@ -1865,6 +1866,10 @@ static int g_co_port = 80;
 static uint8_t g_pose_mine[SMZ_POSE_MAX];
 static int g_pose_len;
 static SmzPoses g_poses;
+static SmzDraw g_draw;                      /* the partners drawn over the picture (smz3_coop_draw.h) */
+static SmzPiece g_pieces[SMZ_PIECES];
+static size_t g_co_rom_len;
+static int g_show_names = 1, g_look_tunic, g_look_label = 1;
 static int g_fast_started;
 #define CO_TRACK_FRAMES 6
 
@@ -1886,10 +1891,11 @@ static void coop_hook(uint8_t *wram, size_t wl, uint8_t *sram, size_t sl)
         if (sram && g_co_frames++ % CO_TRACK_FRAMES == 0) co_track(wram, wl, sram, sl);
         smz_coop_frame(&g_co, wram, wl, &g_co_trk);
         smz_coop_where(wram, wl, g_co_where);
-        if (smz3_z3_alone()) {   /* Link's puppet, in ALttP alone only: SMZ3's ROM has no puppet code, and $7F is SM's while it runs */
+        if (smz3_z3_alone()) {   /* ALttP alone only: SMZ3's ROM has no co-op code, and $7F is SM's while it runs */
             int n = smz_pose_mine(wram, wl, g_pose_mine);
             if (n) g_pose_len = n;
-            smz_pose_apply(&g_poses, wram, wl, g_co.seat, smz3_ws_ms());
+            if (wl > 0x17700) wram[0x17700] = 0;   /* coop_video draws the partners: the ROM's puppet stays off */
+            smz_draw_frame_end(&g_draw, wram, wl);
         }
     }
     pthread_mutex_unlock(&g_co_lock);
@@ -1958,9 +1964,12 @@ JNIEXPORT jboolean JNICALL NATIVE(coopBegin)(JNIEnv *env, jclass cls, jbyteArray
     g_co_rom = malloc((size_t)n);
     if (g_co_rom) (*env)->GetByteArrayRegion(env, rom, 0, n, (jbyte *)g_co_rom);
     smz_coop_reset(&g_co, -1, 1, g_co_rom, g_co_rom ? (size_t)n : 0);   /* the seat and the room's rupee rule come with the first poll */
+    g_co_rom_len = g_co_rom ? (size_t)n : 0;
+    g_co.my_tunic = g_look_tunic; g_co.my_label = g_look_label;
     g_co.on = g_co_rom != NULL;
     memset(&g_co_trk, 0, sizeof g_co_trk);
     smz_pose_reset(&g_poses);
+    smz_draw_reset(&g_draw);
     g_pose_len = 0;
     g_co_shown = 0;
     memset(g_co_where, 0, sizeof g_co_where);
@@ -1983,11 +1992,113 @@ JNIEXPORT void JNICALL NATIVE(coopEnd)(JNIEnv *env, jclass cls)
     g_co_token[0] = 0;
     free(g_co_rom);
     g_co_rom = NULL;
+    g_co_rom_len = 0;
     pthread_mutex_unlock(&g_co_lock);
 }
 
 /* coop_hook's address, for LibretroDroid.setFrameHook */
 JNIEXPORT jlong JNICALL NATIVE(coopHook)(JNIEnv *env, jclass cls) { return (jlong)(intptr_t)coop_hook; }
+
+/* LibretroDroid::VideoHook, inside the core's frame: the partners drawn into a copy of the picture, behind what the
+ * game drew in front of their OBJ priority (snes9x's depth: OBJ priority p is 36 + 4p, larger in front). The frame hook
+ * of the frame before kept the camera this picture shows. */
+static const void *coop_video(const void *data, unsigned w, unsigned h, size_t pitch, int fmt, const uint8_t *wram, size_t wl,
+                              const uint8_t *vram, size_t vl, const uint16_t *cgram, const uint8_t *z, unsigned zpitch)
+{
+    static uint8_t *copy;
+    static size_t copy_cap;
+    if (!data || !wram || w < 256 || h < 224 || (fmt != 1 && fmt != 2)) return data;   /* RETRO_PIXEL_FORMAT_XRGB8888, RGB565 */
+    pthread_mutex_lock(&g_co_lock);
+    int n = g_co.on && g_co_rom && smz3_z3_alone()
+            ? smz_draw_partners(&g_draw, &g_co, &g_poses, wram, wl, vl >= 0x10000 ? vram : NULL, cgram, g_co_rom, g_co_rom_len, 0,
+                                g_show_names, smz3_ws_ms(), g_pieces, SMZ_PIECES)
+            : 0;
+    pthread_mutex_unlock(&g_co_lock);
+    if (!n) return data;
+    size_t need = pitch * h;
+    if (need > copy_cap) { free(copy); copy = malloc(need); copy_cap = copy ? need : 0; }
+    if (!copy) return data;
+    memcpy(copy, data, need);
+    int xs = w >= 512 ? 2 : 1, ys = h >= 448 ? 2 : 1, lines = (int)h / ys;
+    for (int i = 0; i < n; i++) {
+        const SmzPiece *pc = g_pieces + i;
+        int front = 36 + 4 * pc->prio;
+        for (int py = 0; py < pc->h; py++) {
+            int y = pc->y + py;
+            if (y < 0 || y >= lines) continue;
+            for (int px = 0; px < pc->w; px++) {
+                int x = pc->x + px;
+                uint32_t c = pc->px[py * 16 + px];
+                if (x < 0 || x >= 256 || !(c >> 24)) continue;
+                if (z && !(pc->flags & SMZ_PIECE_LABEL)) {
+                    int d = z[(size_t)y * ys * zpitch + (size_t)x * xs];
+                    if (d > front || (d == front && (pc->flags & SMZ_PIECE_UNDER_LINK))) continue;
+                }
+                uint16_t c16 = (uint16_t)((c >> 8 & 0xF800) | (c >> 5 & 0x07E0) | (c >> 3 & 0x001F));
+                for (int dy = 0; dy < ys; dy++) {
+                    uint8_t *row = copy + (size_t)(y * ys + dy) * pitch;
+                    for (int dx = 0; dx < xs; dx++) {
+                        if (fmt == 2) ((uint16_t *)row)[x * xs + dx] = c16;
+                        else ((uint32_t *)row)[x * xs + dx] = c;
+                    }
+                }
+            }
+        }
+    }
+    return copy;
+}
+
+/* coop_video's address, for LibretroDroid.setVideoHook */
+JNIEXPORT jlong JNICALL NATIVE(coopVideoHook)(JNIEnv *env, jclass cls) { return (jlong)(intptr_t)coop_video; }
+
+/* This player's tunic colour (0 for the sprite's own, else 0x8000 | BGR555), whether their name shows over them, and
+ * whether the partners' names show here. */
+JNIEXPORT void JNICALL NATIVE(coopSetLook)(JNIEnv *env, jclass cls, jint tunic, jboolean label, jboolean names)
+{
+    pthread_mutex_lock(&g_co_lock);
+    g_co.my_tunic = g_look_tunic = tunic; g_co.my_label = g_look_label = label != JNI_FALSE; g_show_names = names != JNI_FALSE;
+    pthread_mutex_unlock(&g_co_lock);
+}
+
+/* This player's Link block in base64 when the room has none for them (at most every 10 s), else null. */
+JNIEXPORT jstring JNICALL NATIVE(coopSpriteMine)(JNIEnv *env, jclass cls)
+{
+    static char *b64;
+    static uint32_t at;
+    if (!b64 && !(b64 = malloc(SMZ_LINK_B64 + 1))) return NULL;
+    uint32_t now = smz3_ws_ms();
+    pthread_mutex_lock(&g_co_lock);
+    int up = g_co.on && g_co.seat >= 0 && g_co_rom && smz3_z3_alone() && !g_co.sprite[g_co.seat][0] && (!at || now - at > 10000)
+             && smz_draw_my_block_b64(g_co_rom, g_co_rom_len, b64, SMZ_LINK_B64 + 1);
+    pthread_mutex_unlock(&g_co_lock);
+    if (!up) return NULL;
+    at = now;
+    return (*env)->NewStringUTF(env, b64);
+}
+
+/* The seats whose Link block to fetch now (a bit per seat), each at most every 5 s. */
+JNIEXPORT jint JNICALL NATIVE(coopSpritesWanted)(JNIEnv *env, jclass cls)
+{
+    static uint32_t at[4];
+    uint32_t now = smz3_ws_ms();
+    pthread_mutex_lock(&g_co_lock);
+    int want = g_co.on && smz3_z3_alone() ? smz_draw_wanted(&g_draw, &g_co) : 0;
+    pthread_mutex_unlock(&g_co_lock);
+    for (int s = 0; s < 4; s++)
+        if (want >> s & 1) { if (at[s] && now - at[s] < 5000) want &= ~(1 << s); else at[s] = now; }
+    return want;
+}
+
+/* A partner's Link block came (GET /api/coop/sprite, base64). */
+JNIEXPORT void JNICALL NATIVE(coopSpriteTake)(JNIEnv *env, jclass cls, jint seat, jstring b64)
+{
+    const char *t = (*env)->GetStringUTFChars(env, b64, NULL);
+    if (!t) return;
+    pthread_mutex_lock(&g_co_lock);
+    if (seat >= 0 && seat < 4 && g_co.on) smz_draw_take_block(&g_draw, seat, g_co.sprite[seat], t);
+    pthread_mutex_unlock(&g_co_lock);
+    (*env)->ReleaseStringUTFChars(env, b64, t);
+}
 
 /* The poll's co-op fields without braces (esince, events, where); coopPollDone drops the events once answered. */
 JNIEXPORT jstring JNICALL NATIVE(coopPollFields)(JNIEnv *env, jclass cls, jstring token)
@@ -2001,7 +2112,10 @@ JNIEXPORT jstring JNICALL NATIVE(coopPollFields)(JNIEnv *env, jclass cls, jstrin
     int k = snprintf(out, sizeof out, "\"esince\":%lld,\"events\":", g_co.on ? g_co.since : 0LL);
     if (!g_co.on || smz_coop_events_json(&g_co, out + k, sizeof out - k, &g_co_sent) < 0) { k += snprintf(out + k, sizeof out - k, "[]"); g_co_sent = 0; }
     else k += (int)strlen(out + k);
-    if (g_co.on) snprintf(out + k, sizeof out - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", g_co_where[0], g_co_where[1], g_co_where[2], g_co_where[3], g_co_where[4]);
+    if (g_co.on) {
+        k += snprintf(out + k, sizeof out - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", g_co_where[0], g_co_where[1], g_co_where[2], g_co_where[3], g_co_where[4]);
+        if (k < (int)sizeof out) smz_coop_me_json(&g_co, out + k, sizeof out - k);
+    }
     jstring r = (*env)->NewStringUTF(env, out);
     pthread_mutex_unlock(&g_co_lock);
     return r;
