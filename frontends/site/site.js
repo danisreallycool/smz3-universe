@@ -264,6 +264,39 @@
     }).catch(() => { if (asked === todayGame) daily = null; }).then(() => { if (asked === todayGame) renderDaily(); });
   }
 
+  // the home's top 3 of each game's Original ladder, under the daily
+  function loadTops() {
+    gamesReady.then(() => Promise.all(GAMES.filter(g => served.games.includes(g.id)).map(g =>
+      getJson(gq(g.id, '/api/ladder?kind=original')).then(d => [g, d && Array.isArray(d.runs) ? d.runs.slice(0, 3) : []], () => [g, null])
+    ))).then(rows => $('tops').replaceChildren(...rows.map(([g, runs]) => {
+      const card = el('section', 'card card-top');
+      const head = el('div', 'card-head');
+      const name = el('span', 'top-game');
+      const img = el('img', 'icon');
+      img.src = g.img;
+      img.alt = '';
+      name.append(img, document.createTextNode(g.name));
+      const more = el('a', 'top-more', 'Ladder');
+      more.href = pathOf({ panel: 'ladder', game: g.id });
+      head.append(name, more);
+      card.append(head);
+      if (!runs) { card.append(el('p', 'quiet', 'The ladder is not reachable now.')); return card; }
+      if (!runs.length) { card.append(el('p', 'quiet', 'No finished runs yet.')); return card; }
+      const list = el('ol', 'top-list');
+      runs.forEach((r, i) => {
+        const li = el('li', 'top-row');
+        const who = el('span', 'top-who');
+        const f = flag(r.country);
+        if (f) who.append(el('span', 'flag', f), document.createTextNode(' '));
+        who.append(document.createTextNode(r.player || 'Player'));
+        li.append(el('span', 'medal medal-' + (i + 1), i + 1), who, el('span', 'top-time', hmsc(Number(r.timeMs) || 0)));
+        list.append(li);
+      });
+      card.append(list);
+      return card;
+    })));
+  }
+
   function loadGoals() {
     const left = $('goals-left'), box = $('goals-list'), asked = todayGame;
     getJson('/api/goals?game=' + asked).then(d => {
@@ -600,6 +633,8 @@
   setInterval(loadStats, 60000);
   loadDaily();
   loadGoals();
+  loadTops();
+  setInterval(loadTops, 5 * 60000);
   loadVersion();
   setInterval(renderDaily, 30000);
   setInterval(loadDaily, 5 * 60000);

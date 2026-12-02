@@ -319,6 +319,16 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 
 /* Today: the game picker over the two live cards */
 .today-wrap { display: flex; flex-direction: column; gap: 12px; }
+.tops { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.tops:empty { display: none; }
+.top-game { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); min-width: 0; }
+.top-game .icon { width: 20px; height: 20px; }
+.card-head .top-more { font-family: var(--body); font-size: 13px; }
+.top-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.top-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.top-row .medal { width: 22px; height: 22px; font-size: 12px; flex: none; }
+.top-who { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-time { font-variant-numeric: tabular-nums; color: var(--dim); font-size: 14px; }
 .today-games { justify-content: center; }
 .pills-small .pill { min-height: 36px; padding: 5px 12px; font-size: 13px; }
 .pill-game { display: inline-flex; flex-direction: row; align-items: center; gap: 10px; }
