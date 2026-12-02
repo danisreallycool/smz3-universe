@@ -2,7 +2,7 @@
 // works on together until the month ends. A goal's target grows with what was played the month before. Whoever reached a
 // goal's minimum counts in it; when the month ends, counting in n goals pays n(n+1)/2 gems, scaled by the share of those
 // goals met (a goal missed pays half). Gems and the top 10 go only to installs with a daily finished in time that month or the one before. Each game has its own goals: SMZ3 draws from every group, ALttP from zelda and
-// shared, Super Metroid from metroid and shared.
+// shared, Super Metroid from metroid and shared. A goal's targets.<game> is that game's starting target in place of target.
 //   GET  /api/goals?install=&game=                   -> {month, game, endsAt, onlineOnly, goals, counted, gemsIfMet, last?, prev?}
 // Each goal: {key, title, sprite, target, total, min, perRun, mine}; perRun is what one run can add (none: no cap).
 //   POST /api/goals/report {install, run, online, counts, player?, country?} -> {ok}
@@ -107,7 +107,7 @@ module.exports = function goals(ctx) {
     for (const group of groups) take(pool.filter(g => g.group === group));
     while (chosen.length < (cat.perMonth || 4) && pool.length) take(pool);
     const before = totals(prevMonth(m), cat).all;
-    return chosen.map(g => ({ key: g.key, target: Math.max(g.target, before[g.key] ? round2(before[g.key] * (cat.growth || 1.1)) : 0) }));
+    return chosen.map(g => ({ key: g.key, target: Math.max((g.targets && g.targets[game]) || g.target, before[g.key] ? round2(before[g.key] * (cat.growth || 1.1)) : 0) }));
   }
 
   function month(m, cat) {
