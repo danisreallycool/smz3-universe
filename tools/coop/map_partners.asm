@@ -1,11 +1,11 @@
 ; Co-op partners on the game's own world map (module 0E, submodule 07): Link's map head, in each partner's colour, where
 ; the partner is. Included by puppet.asm; PuppetFrame calls MapPartners every frame, after the game's frame.
-; The host writes $7F7900 how many (0-3) and, from $7F7902, 6 bytes each: x and y in the overworld's pixels (as $22 and
+; The host writes $7F7AA0 how many (0-3) and, from $7F7AA2, 6 bytes each: x and y in the overworld's pixels (as $22 and
 ; $20 are, in the world the map shows) and the OAM attributes (the colour). They take OAM entries 120-122.
 ; The map's own routine places them, as it places its markers: $0A:C3B1 turns the spot at $7EC10A/$7EC108 (x, y) into
 ; screen x, y at $0E/$0F, carry set when it is on the map's screen (clear: off it), for either zoom. It ends with RTS,
 ; so it is reached with the address before an RTL of that bank ($0A:BA4E) as its return.
-; Scratch: $7F7920-$7F7925 (Link's spot kept, the entry being drawn).
+; Scratch: $7F7AC0-$7F7AC5 (Link's spot kept, the entry being drawn).
 
 MapPartners:
     PHP
@@ -19,34 +19,34 @@ MapPartners:
     JMP .out
 .go
     REP #$20
-    LDA.l $7EC108 : STA.l $7F7920
-    LDA.l $7EC10A : STA.l $7F7922
+    LDA.l $7EC108 : STA.l $7F7AC0
+    LDA.l $7EC10A : STA.l $7F7AC2
     SEP #$20
-    LDA.b #$00 : STA.l $7F7924
+    LDA.b #$00 : STA.l $7F7AC4
 .next
-    LDA.l $7F7924 : ASL #2 : TAX
+    LDA.l $7F7AC4 : ASL #2 : TAX
     LDA.b #$F0 : STA.w $09E1,X              ; hidden unless placed below
-    LDA.l $7F7924 : CMP.l $7F7900 : BCC + : JMP .skip : +
+    LDA.l $7F7AC4 : CMP.l $7F7AA0 : BCC + : JMP .skip : +
     STA.b $00 : ASL : CLC : ADC.b $00 : ASL : TAX   ; its record: entry * 6
     REP #$20
-    LDA.l $7F7902,X : STA.l $7EC10A
-    LDA.l $7F7904,X : STA.l $7EC108
+    LDA.l $7F7AA2,X : STA.l $7EC10A
+    LDA.l $7F7AA4,X : STA.l $7EC108
     SEP #$20
-    LDA.l $7F7906,X : STA.l $7F7925
+    LDA.l $7F7AA6,X : STA.l $7F7AC5
     JSL MapSpot
     BCS + : JMP .skip : +
-    LDA.l $7F7924 : ASL #2 : TAX
+    LDA.l $7F7AC4 : ASL #2 : TAX
     LDA.b $0E : SEC : SBC.b #$08 : STA.w $09E0,X
     LDA.b $0F : SEC : SBC.b #$08 : STA.w $09E1,X
     LDA.b #$00 : STA.w $09E2,X              ; the head's char, as the map draws Link's
-    LDA.l $7F7925 : STA.w $09E3,X
-    LDA.l $7F7924 : TAX
+    LDA.l $7F7AC5 : STA.w $09E3,X
+    LDA.l $7F7AC4 : TAX
     LDA.b #$02 : STA.w $0A98,X              ; 16 x 16
 .skip
-    LDA.l $7F7924 : INC : STA.l $7F7924 : CMP.b #$03 : BCS + : JMP .next : +
+    LDA.l $7F7AC4 : INC : STA.l $7F7AC4 : CMP.b #$03 : BCS + : JMP .next : +
     REP #$20
-    LDA.l $7F7920 : STA.l $7EC108
-    LDA.l $7F7922 : STA.l $7EC10A
+    LDA.l $7F7AC0 : STA.l $7EC108
+    LDA.l $7F7AC2 : STA.l $7EC10A
 .out
     SEP #$30
     PLB

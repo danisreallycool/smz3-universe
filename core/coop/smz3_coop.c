@@ -24,7 +24,7 @@
 #define OW_COUNT 0x1778C
 #define OW_NEXT 0x1778E
 #define OW_CELLS 0x17800   /* up to OW_MAX words: byte positions in the map16 tilemap */
-#define OW_MAX 0x200
+#define OW_MAX 0x150   /* cells within 16 px of the screen: at most 19 x 17 with the camera off the 16 px grid */
 #define MAP16 0x2000       /* the map16 tilemap ($7E2000), 64 x 64 cells */
 #define SETTLE_FRAMES 10
 #define TICK_FRAMES 30
@@ -370,7 +370,7 @@ static void apply(SmzCoop *c, uint8_t *w)
     }
 }
 
-#define MAP_HEADS 0x17900   /* $7F7900: the partners on the game's own world map (map_partners.asm) */
+#define MAP_HEADS 0x17AA0   /* $7F7AA0: the partners on the game's own world map (map_partners.asm) */
 
 /* The partners for the game's world map, every frame: their last place outdoors (the door they went in by while indoors),
  * in the world the map shows, Link's map head in their seat's colour */
@@ -402,7 +402,7 @@ static void ow_cells(SmzCoop *c, uint8_t *w)
     for (int i = 0; i < (int)sizeof c->ow_snap && n < OW_MAX; i += 2) {
         if (w[MAP16 + i] == c->ow_snap[i] && w[MAP16 + i + 1] == c->ow_snap[i + 1]) continue;
         int x = ox + (i / 2 & 63) * 16, y = oy + (i / 128) * 16;
-        if (x + 16 > cx - 32 && x < cx + 288 && y + 16 > cy - 32 && y < cy + 256) put16(w, OW_CELLS + 2 * n++, i);
+        if (x + 16 > cx - 16 && x < cx + 272 && y + 16 > cy - 16 && y < cy + 240) put16(w, OW_CELLS + 2 * n++, i);
     }
     put16(w, OW_COUNT, n);
     put16(w, OW_NEXT, 0);

@@ -1367,10 +1367,10 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
 new file mode 100644
-index 0000000..a28fecb
+index 0000000..4bf6172
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,213 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1421,13 +1421,14 @@ index 0000000..a28fecb
 +    smz3_ws *ws = NULL;
 +    u32 sent = 0, retry = 0;
 +    bool tried = false;
-+    char want[24] = "";
++    char want[128] = "", tok[96];
 +    uint8_t in[SMZ3_WS_MAX], mine[SMZ_POSE_MAX];
 +    while (fastRun) {
++        smzRaceToken(tok, sizeof tok);   // the relay takes the room's token, not the code and seat
 +        lock();
-+        bool on = co.on && co.seat >= 0 && fastRoom[0];
-+        char key[24];
-+        snprintf(key, sizeof key, "%s/%d", fastRoom, co.seat);
++        bool on = co.on && co.seat >= 0 && fastRoom[0] && tok[0];
++        char key[128];
++        snprintf(key, sizeof key, "%s/%d/%s", fastRoom, co.seat, tok);
 +        int mlen = mineLen;
 +        memcpy(mine, poseMine, (size_t)mlen);
 +        unlock();
@@ -1436,8 +1437,8 @@ index 0000000..a28fecb
 +        if (!ws && on && (!tried || now - retry > 3000)) {
 +            tried = true;
 +            retry = now;
-+            char path[96], err[96];
-+            snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%s", fastRoom, strchr(key, '/') + 1);
++            char path[160], err[96];
++            snprintf(path, sizeof path, "/api/coop/ws?token=%s", tok);
 +            ws = smz3_ws_open(host, port, path, 3000, err, sizeof err);
 +            snprintf(want, sizeof want, "%s", key);
 +        }
@@ -1585,7 +1586,7 @@ index 0000000..a28fecb
 +}
 diff --git a/source/smz3coop.h b/source/smz3coop.h
 new file mode 100644
-index 0000000..2c4c994
+index 0000000..83113eb
 --- /dev/null
 +++ b/source/smz3coop.h
 @@ -0,0 +1,38 @@
@@ -1794,10 +1795,10 @@ index 0000000..7b88009
 +#endif
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..4b4c6ab
+index 0000000..d897184
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1933 @@
+@@ -0,0 +1,1821 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
@@ -2520,7 +2521,6 @@ index 0000000..4b4c6ab
 +void smzOnlineStartup(void)
 +{
 +    lockInit();
-+    smzCoopPingStart();
 +    netUp();
 +    if (!gHttpReady || gStarted) return;
 +    gStarted = 1;
@@ -3620,123 +3620,12 @@ index 0000000..4b4c6ab
 +    else if (phase == 2) snprintf(out, cap, "Downloading the Map Rando seed %lld KB", (long long)(got / 1024));
 +    return phase;
 +}
-+
-+// ---- co-op spike S1 (docs/PLAN_COOP.md): with SMZ_DIR/coop-ping.txt ("room seat seconds"), a thread sends 12 small
-+// messages a second to the co-op relay while the game runs and appends round trips to SMZ_DIR/coop-ping.log every 10 s.
-+
-+#define COOP_SOC 0x100000
-+#define COOP_LOG SMZ_DIR "/coop-ping.log"
-+
-+struct CoopPing { char room[32]; int seat, secs; };
-+
-+static int coopByValue(const void *a, const void *b) { return *(const u16 *)a - *(const u16 *)b; }
-+
-+static void coopReport(const char *when, u32 sent, const u16 *rtt, int n, u32 partner, u32 gap, int pseat)
-+{
-+    FILE *f = fopen(COOP_LOG, "a");
-+    if (!f) return;
-+    if (!n) fprintf(f, "%s sent %lu, no echo yet\n", when, (unsigned long)sent);
-+    else {
-+        u16 *s = (u16 *)malloc(n * sizeof *s);
-+        if (s) {
-+            memcpy(s, rtt, n * sizeof *s);
-+            qsort(s, n, sizeof *s, coopByValue);
-+            unsigned long sum = 0;
-+            for (int i = 0; i < n; i++) sum += s[i];
-+            fprintf(f, "%s sent %lu echoed %d (lost %lu) rtt ms min %u avg %lu p50 %u p95 %u p99 %u max %u", when, (unsigned long)sent, n,
-+                    (unsigned long)(sent - n), s[0], sum / n, s[n / 2], s[n * 95 / 100], s[n * 99 / 100], s[n - 1]);
-+            if (pseat >= 0) fprintf(f, " | seat %d: %lu msgs, longest gap %lu ms", pseat, (unsigned long)partner, (unsigned long)gap);
-+            fprintf(f, "\n");
-+            free(s);
-+        }
-+    }
-+    fclose(f);
-+}
-+
-+static void coopPingThread(void *arg)
-+{
-+    CoopPing job = *(CoopPing *)arg;
-+    free(arg);
-+    u32 *soc = (u32 *)memalign(0x1000, COOP_SOC);
-+    bool socOwn = soc && R_SUCCEEDED(socInit(soc, COOP_SOC));   // else another part of the app has it up already
-+    if (!socOwn) { free(soc); soc = NULL; }
-+
-+    char host[96], path[128], err[128];
-+    const char *url = baseUrl(), *p = strstr(url, "://");
-+    snprintf(host, sizeof host, "%s", p ? p + 3 : url);
-+    host[strcspn(host, "/")] = 0;
-+    int port = 80;
-+    if (char *colon = strchr(host, ':')) { port = atoi(colon + 1); *colon = 0; }
-+    snprintf(path, sizeof path, "/api/coop/ws?room=%s&seat=%d&echo=1", job.room, job.seat);
-+    if (FILE *f = fopen(COOP_LOG, "a")) { fprintf(f, "ws://%s:%d%s for %d s\n", host, port, path, job.secs); fclose(f); }
-+
-+    smz3_ws *ws = smz3_ws_open(host, port, path, 5000, err, sizeof err);
-+    const int cap = 12 * 3600;
-+    u16 *rtt = (u16 *)malloc(cap * sizeof *rtt);
-+    if (!ws || !rtt) {
-+        if (FILE *f = fopen(COOP_LOG, "a")) { fprintf(f, "failed: %s\n", ws ? "no memory" : err); fclose(f); }
-+    } else {
-+        int n = 0, pseat = -1;
-+        u32 start = smz3_ws_ms(), next = start, sent = 0, partner = 0, lastP = 0, gap = 0, nextReport = start + 10000;
-+        u8 msg[16], in[SMZ3_WS_MAX];
-+        int got = 0;
-+        while ((int)(smz3_ws_ms() - start) < job.secs * 1000) {
-+            u32 now = smz3_ws_ms();
-+            if ((int)(now - next) >= 0) {
-+                memset(msg, 0, sizeof msg);
-+                msg[0] = 'C'; msg[1] = 'P';
-+                memcpy(msg + 2, &sent, 4);
-+                memcpy(msg + 6, &now, 4);
-+                if (smz3_ws_send(ws, msg, sizeof msg) < 0) { got = -1; break; }
-+                sent++;
-+                next += 1000 / 12;
-+            }
-+            while ((got = smz3_ws_poll(ws, in, sizeof in)) > 0) {
-+                if (got < 17 || in[1] != 'C' || in[2] != 'P') continue;
-+                u32 t = smz3_ws_ms(), then;
-+                if (in[0] == job.seat) { memcpy(&then, in + 7, 4); if (n < cap) rtt[n++] = (u16)(t - then > 65535 ? 65535 : t - then); }
-+                else { pseat = in[0]; if (partner++ && t - lastP > gap) gap = t - lastP; lastP = t; }
-+            }
-+            if (got < 0) break;
-+            if ((int)(now - nextReport) >= 0) {
-+                char when[16];
-+                snprintf(when, sizeof when, "[%3lus]", (unsigned long)((now - start) / 1000));
-+                coopReport(when, sent, rtt, n, partner, gap, pseat);
-+                nextReport += 10000;
-+            }
-+            svcSleepThread(4 * 1000 * 1000LL);
-+        }
-+        if (got < 0) if (FILE *f = fopen(COOP_LOG, "a")) { fprintf(f, "connection lost\n"); fclose(f); }
-+        coopReport("total", sent, rtt, n, partner, gap, pseat);
-+    }
-+    if (ws) smz3_ws_close(ws);
-+    free(rtt);
-+    if (socOwn) { socExit(); free(soc); }
-+}
-+
-+void smzCoopPingStart(void)
-+{
-+    static bool asked;
-+    if (asked) return;
-+    asked = true;
-+    FILE *f = fopen(SMZ_DIR "/coop-ping.txt", "r");
-+    if (!f) return;
-+    CoopPing *job = (CoopPing *)calloc(1, sizeof *job);
-+    if (job) job->seat = -1;
-+    if (job && fscanf(f, "%24s %d %d", job->room, &job->seat, &job->secs) >= 1) {
-+        if (job->seat < 0 || job->seat > 3) job->seat = 1;
-+        if (job->secs < 1 || job->secs > 3600) job->secs = 600;
-+        if (threadCreate(coopPingThread, job, 64 * 1024, 0x30, -2, true)) job = NULL;
-+    }
-+    free(job);
-+    fclose(f);
-+}
 diff --git a/source/smz3online.h b/source/smz3online.h
 new file mode 100644
-index 0000000..765f488
+index 0000000..460fa29
 --- /dev/null
 +++ b/source/smz3online.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,153 @@
 +#ifndef SMZ3ONLINE_H
 +#define SMZ3ONLINE_H
 +
@@ -3885,8 +3774,6 @@ index 0000000..765f488
 +// While a seed is built here: 1 loading the data, 2 placing the items (tries: the one under way), 0 otherwise.
 +int smzMapRandoBuildState(unsigned *seconds, unsigned *tries);
 +
-+// Co-op spike S1: with SMZ_DIR/coop-ping.txt, measures round trips to the co-op relay into SMZ_DIR/coop-ping.log
-+void smzCoopPingStart(void);
 +
 +// SMZ_MODE_* of the game entered from the carousel: SMZ3 keeps its files where they were, the others get folders of their own
 +extern int smzRunMode;
@@ -3894,7 +3781,7 @@ index 0000000..765f488
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..254cbf9
+index 0000000..0ebce79
 --- /dev/null
 +++ b/source/smz3run.cpp
 @@ -0,0 +1,7285 @@
