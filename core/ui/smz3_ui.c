@@ -629,7 +629,8 @@ static int race_rows(const SmzUi *u)
 {
     switch (u->screen) {
     case UI_RACE_SIZE: return 1 + paused_row(u);
-    case UI_RACE_FORMAT: case UI_RACE_LENGTH: case UI_RACE_PUBLIC: return 2;
+    case UI_RACE_FORMAT: case UI_RACE_LENGTH: return 2;
+    case UI_RACE_PUBLIC: return u->race.coop ? 3 : 2;
     case UI_RACE_WAY: return 3;
     case UI_RACE_LIST: return u->race.room_count;
     case UI_RACE_ROOM: return u->race.room.n + (!strcmp(u->race.room.you, u->race.room.creator));   /* the creator also has Close */
@@ -695,7 +696,10 @@ static void race_input(SmzUi *u, UiButton b)
         *c = 0;
         break;
     case UI_RACE_LENGTH: u->race.format = 1 + *c; u->screen = UI_RACE_PUBLIC; *c = 0; break;
-    case UI_RACE_PUBLIC: u->race.is_public = *c; race_reset(u); u->action = ACT_RACE_CREATE; u->screen = UI_BUSY; snprintf(u->status, sizeof u->status, "Making the room..."); break;
+    case UI_RACE_PUBLIC:
+        if (*c == 2) { u->race.share_none = !u->race.share_none; break; }   /* co-op: Share progress */
+        u->race.is_public = *c; race_reset(u); u->action = ACT_RACE_CREATE; u->screen = UI_BUSY; snprintf(u->status, sizeof u->status, "Making the room...");
+        break;
     case UI_RACE_LIST:
         if (*c < u->race.room_count) { snprintf(u->race.code, sizeof u->race.code, "%s", u->race.rooms[*c].code); race_reset(u); u->action = ACT_RACE_JOIN; u->screen = UI_BUSY; snprintf(u->status, sizeof u->status, "Joining..."); }
         break;
@@ -2512,6 +2516,7 @@ static void race_draw(SmzUi *u)
         title(u, u->race.coop ? "New co-op room" : "New room");
         race_row(u, 0, 36, "Private room", "only with its code", C_TEXT);
         race_row(u, 1, 70, "Public room", u->race.coop ? "listed in Find a room" : "listed in Find a race", C_TEXT);
+        if (u->race.coop) race_row(u, 2, 104, "Share progress", u->race.share_none ? "Off: race mode, nothing shared" : "On: items, keys, chests", C_TEXT);
         legend(u, "A Make it  B Back");
         break;
     case UI_RACE_LIST:

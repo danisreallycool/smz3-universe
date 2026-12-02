@@ -133,6 +133,7 @@ typedef struct {
     int mr_where;     /* the Map Rando seeds row's value, a UI_MR_* */
     struct { int on, cursor, size, format, is_public, rooms_loaded, room_count, getting_ready, started, find_ms;   /* find_ms: since the list was last asked for */
              int ask_leave, ask, net_notice;   /* "Leave this room?" is up, its row (1 No); the notice came from the server */
+             int share_none;                   /* a new co-op room in race mode: the players see each other, nothing is shared */
              int coop, coop_ok;               /* the rooms are co-op ones (Championship's Co-op row, ALttP only): no ready room / the host plays co-op */
              SmzRaceRoom left;                /* the ready room this player left (code "" none): Find a race offers it again */
              char code[8];                    /* the code typed to join, or the room picked in the list */

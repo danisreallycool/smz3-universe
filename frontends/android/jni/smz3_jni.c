@@ -1222,10 +1222,10 @@ JNIEXPORT jobjectArray JNICALL NATIVE(uiRaceInfo)(JNIEnv *env, jclass cls)
     snprintf(size, sizeof size, "%d", g_ui.race.size);
     snprintf(pub, sizeof pub, "%d", g_ui.race.is_public ? 1 : 0);
     snprintf(since, sizeof since, "%lld", (long long)g_ui.race.room.since);
-    const char *v[8] = {ui_race_format_key(&g_ui), size, pub, g_ui.race.code, g_ui.race.room.code, since,
-                        g_ui.sprites[0][g_ui.value[UIO_LINK]], g_ui.sprites[1][g_ui.value[UIO_SAMUS]]};
-    jobjectArray out = (*env)->NewObjectArray(env, 8, (*env)->FindClass(env, "java/lang/String"), NULL);
-    for (int i = 0; i < 8; i++) (*env)->SetObjectArrayElement(env, out, i, (*env)->NewStringUTF(env, v[i]));
+    const char *v[9] = {ui_race_format_key(&g_ui), size, pub, g_ui.race.code, g_ui.race.room.code, since,
+                        g_ui.sprites[0][g_ui.value[UIO_LINK]], g_ui.sprites[1][g_ui.value[UIO_SAMUS]], g_ui.race.share_none ? "none" : "all"};
+    jobjectArray out = (*env)->NewObjectArray(env, 9, (*env)->FindClass(env, "java/lang/String"), NULL);
+    for (int i = 0; i < 9; i++) (*env)->SetObjectArrayElement(env, out, i, (*env)->NewStringUTF(env, v[i]));
     return out;
 }
 
@@ -1869,7 +1869,7 @@ static SmzPoses g_poses;
 static SmzDraw g_draw;                      /* the partners drawn over the picture (smz3_coop_draw.h) */
 static SmzPiece g_pieces[SMZ_PIECES];
 static size_t g_co_rom_len;
-static int g_show_names = 1, g_look_tunic, g_look_label = 1;
+static int g_show_names = 1, g_look_tunic, g_look_label = 1, g_look_sounds = 1;
 static int g_fast_started;
 #define CO_TRACK_FRAMES 6
 
@@ -1989,6 +1989,7 @@ JNIEXPORT jboolean JNICALL NATIVE(coopBegin)(JNIEnv *env, jclass cls, jbyteArray
     g_co.on = g_co_rom != NULL;
     memset(&g_co_trk, 0, sizeof g_co_trk);
     smz_pose_reset(&g_poses);
+    g_poses.sfx_off = !g_look_sounds;
     smz_draw_reset(&g_draw);
     g_pose_len = 0;
     g_co_shown = 0;
@@ -2071,13 +2072,22 @@ static const void *coop_video(const void *data, unsigned w, unsigned h, size_t p
 /* coop_video's address, for LibretroDroid.setVideoHook */
 JNIEXPORT jlong JNICALL NATIVE(coopVideoHook)(JNIEnv *env, jclass cls) { return (jlong)(intptr_t)coop_video; }
 
-/* This player's tunic colour (0 for the sprite's own, else 0x8000 | BGR555), whether their name shows over them, and
- * whether the partners' names show here. */
-JNIEXPORT void JNICALL NATIVE(coopSetLook)(JNIEnv *env, jclass cls, jint tunic, jboolean label, jboolean names)
+/* This player's tunic (an index into SMZ_TUNIC_NAMES), whether their name shows over them, and whether the partners'
+ * names and sounds come through here. */
+JNIEXPORT void JNICALL NATIVE(coopSetLook)(JNIEnv *env, jclass cls, jint tunic, jboolean label, jboolean names, jboolean sounds)
 {
     pthread_mutex_lock(&g_co_lock);
-    g_co.my_tunic = g_look_tunic = tunic; g_co.my_label = g_look_label = label != JNI_FALSE; g_show_names = names != JNI_FALSE;
+    g_co.my_tunic = g_look_tunic = smz_tunic_value(tunic); g_co.my_label = g_look_label = label != JNI_FALSE;
+    g_show_names = names != JNI_FALSE; g_look_sounds = sounds != JNI_FALSE; g_poses.sfx_off = !g_look_sounds;
     pthread_mutex_unlock(&g_co_lock);
+}
+
+/* The tunic colours' names, in SMZ_TUNIC_NAMES order, for the co-op options. */
+JNIEXPORT jobjectArray JNICALL NATIVE(coopTunicNames)(JNIEnv *env, jclass cls)
+{
+    jobjectArray out = (*env)->NewObjectArray(env, SMZ_TUNICS, (*env)->FindClass(env, "java/lang/String"), NULL);
+    for (int i = 0; i < SMZ_TUNICS; i++) (*env)->SetObjectArrayElement(env, out, i, (*env)->NewStringUTF(env, SMZ_TUNIC_NAMES[i]));
+    return out;
 }
 
 /* This player's Link block in base64 when the room has none for them (at most every 10 s), else null. */

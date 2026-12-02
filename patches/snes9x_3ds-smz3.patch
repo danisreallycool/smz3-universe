@@ -1422,10 +1422,10 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
 new file mode 100644
-index 0000000..94b2745
+index 0000000..1cc5b3e
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,389 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1467,7 +1467,7 @@ index 0000000..94b2745
 +static SmzPiece pieces[SMZ_PIECES];
 +static const uint8_t *coRom;
 +static size_t coRomLen;
-+static int lookTunic, lookLabel = 1, showNames = 1;
++static int lookTunic, lookLabel = 1, showNames = 1, lookSounds = 1;
 +bool smzCoopDrawOn;
 +
 +static void lock() { if (!gLockReady) { LightLock_Init(&gLock); gLockReady = true; } LightLock_Lock(&gLock); }
@@ -1538,6 +1538,7 @@ index 0000000..94b2745
 +    lock();
 +    snprintf(fastRoom, sizeof fastRoom, "%s", room ? room : "");
 +    smz_pose_reset(&poses);
++    poses.sfx_off = !lookSounds;
 +    smz_draw_reset(&draw);
 +    mineLen = objsLen = sfxLen = cellsLen = torchLen = 0;
 +    coRom = rom;
@@ -1686,10 +1687,11 @@ index 0000000..94b2745
 +    return n;
 +}
 +
-+void smzCoopSetLook(int tunic, int label, int names)
++void smzCoopSetLook(int tunic, int label, int names, int sounds)
 +{
 +    lock();
 +    co.my_tunic = lookTunic = tunic; co.my_label = lookLabel = label; showNames = names;
++    lookSounds = sounds; poses.sfx_off = !sounds;
 +    unlock();
 +}
 +
@@ -1815,7 +1817,7 @@ index 0000000..94b2745
 +}
 diff --git a/source/smz3coop.h b/source/smz3coop.h
 new file mode 100644
-index 0000000..85aa556
+index 0000000..52087f4
 --- /dev/null
 +++ b/source/smz3coop.h
 @@ -0,0 +1,49 @@
@@ -1857,8 +1859,8 @@ index 0000000..85aa556
 +int smzCoopPings(int seat[4], int x[4], int y[4], int age[4]);
 +
 +// This player's look in the room: tunic (0: the sprite's own, else 0x8000 | BGR555), name label, and whether partners'
-+// names are shown. Kept across runs.
-+void smzCoopSetLook(int tunic, int label, int names);
++// names and sounds come through. Kept across runs.
++void smzCoopSetLook(int tunic, int label, int names, int sounds);
 +// After each co-op poll, on the poll's thread: sends this player's Link block and fetches the partners' (smz3_coop_draw.h).
 +typedef int (*SmzCoopHttp)(const char *method, const char *path, const char *body, char *out, size_t cap);
 +void smzCoopSprites(SmzCoopHttp http);
@@ -4025,10 +4027,10 @@ index 0000000..460fa29
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..0ebce79
+index 0000000..3a284b4
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7285 @@
+@@ -0,0 +1,7320 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -4043,6 +4045,7 @@ index 0000000..0ebce79
 +#include <malloc.h>
 +
 +extern "C" {
++#include "smz3_coop_draw.h"
 +#include "smz3_host.h"
 +#include "smz3_version.h"
 +#include "smz3_md5.h"
@@ -5384,7 +5387,8 @@ index 0000000..0ebce79
 +        smzRaceWho(u->player, u->country, who, sizeof who);
 +        if (act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"format\":\"%s\",\"size\":%d,\"public\":%s", who, ui_race_format_key(u), u->race.size, u->race.is_public ? "true" : "false");
 +        else snprintf(f, sizeof f, "%s,\"code\":\"%s\"", who, u->race.code);
-+        if (u->race.coop && act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"public\":%s", who, u->race.is_public ? "true" : "false");   // a co-op room takes no format
++        if (u->race.coop && act == ACT_RACE_CREATE)   // a co-op room takes no format
++            snprintf(f, sizeof f, "%s,\"public\":%s%s", who, u->race.is_public ? "true" : "false", u->race.share_none ? ",\"share\":\"none\"" : "");
 +        smzRaceForget();
 +        smzRaceSetApi(u->race.coop);
 +        smzRaceSend(act == ACT_RACE_CREATE ? "create" : "join", f, false);
@@ -8704,6 +8708,7 @@ index 0000000..0ebce79
 +
 +// ---- world goal notices: the run's part in a goal of the month, a few seconds in the top right corner of the game
 +#define WGN_FILE SMZ_DIR "/wg_notices.txt"
++static void coopLookApply();
 +static SmzWgNotice wgn;
 +static SmzWgEvent wgEv;
 +static u64 wgUntil;
@@ -9003,6 +9008,7 @@ index 0000000..0ebce79
 +    cg.on = true;
 +    cg.err[0] = 0;
 +    smzCoopBegin(Memory.ROM, Memory.CalculatedSize, cg.code);
++    coopLookApply();
 +    smzCoopSetSram(Memory.SRAM, 0x20000);   // the buffer the tracker reads too
 +}
 +
@@ -10882,7 +10888,30 @@ index 0000000..0ebce79
 +// ---- the game menu while a run is played: what the Thor's game menu offers, drawn like the run menu (wallpaper, cut-corner
 +// rows, the amber cursor, the button legend) on the top screen. The bottom screen keeps the tracker and passes touches up.
 +
-+enum { PM_RESUME, PM_SAVE, PM_LOAD, PM_PAUSE, PM_OVERLAY, PM_RUNS, PM_RESTART, PM_MUTE, PM_SCREEN, PM_COLOURS, PM_ROW0, PM_ROW1, PM_BAR, PM_CONFIRM, PM_WGOALS, PM_BUTTONS, PM_BTN, PM_ACT };
++enum { PM_RESUME, PM_SAVE, PM_LOAD, PM_PAUSE, PM_OVERLAY, PM_RUNS, PM_RESTART, PM_MUTE, PM_SCREEN, PM_COLOURS, PM_ROW0, PM_ROW1, PM_BAR, PM_CONFIRM, PM_WGOALS,
++       PM_CO_TUNIC, PM_CO_LABEL, PM_CO_NAMES, PM_CO_SOUNDS, PM_BUTTONS, PM_BTN, PM_ACT };
++
++// The co-op options: this player's tunic (SMZ_TUNIC_NAMES) and name as the partners see them, the partners' names and sounds.
++#define COOP_LOOK_FILE SMZ_DIR "/coop_look.txt"
++static int coLook[4] = {-1, 1, 1, 1};
++static int coopLook(int i)
++{
++    if (coLook[0] < 0) {
++        coLook[0] = 0;
++        if (FILE *f = fopen(COOP_LOOK_FILE, "r")) { if (fscanf(f, "%d %d %d %d", &coLook[0], &coLook[1], &coLook[2], &coLook[3]) != 4) coLook[0] = 0; fclose(f); }
++        if (coLook[0] < 0 || coLook[0] >= SMZ_TUNICS) coLook[0] = 0;
++    }
++    return coLook[i];
++}
++static void coopLookApply() { smzCoopSetLook(smz_tunic_value(coopLook(0)), coopLook(1), coopLook(2), coopLook(3)); }
++static void coopLookSet(int i, int v)
++{
++    coopLook(0);
++    coLook[i] = v;
++    mkdir(SMZ_DIR, 0777);
++    if (FILE *f = fopen(COOP_LOOK_FILE, "w")) { fprintf(f, "%d %d %d %d\n", coLook[0], coLook[1], coLook[2], coLook[3]); fclose(f); }
++    coopLookApply();
++}
 +struct PauseRow { int id, arg; };
 +
 +#define PM_ROWS_SHOWN 7
@@ -10906,6 +10935,7 @@ index 0000000..0ebce79
 +    rows[n++] = {PM_CONFIRM, 0};
 +    if (rg.on || daily) rows[n++] = {PM_OVERLAY, 0};
 +    rows[n++] = {PM_WGOALS, 0};
++    rows[n++] = {PM_CO_TUNIC, 0}; rows[n++] = {PM_CO_LABEL, 0}; rows[n++] = {PM_CO_NAMES, 0}; rows[n++] = {PM_CO_SOUNDS, 0};
 +    if (settings3DS.isNew3DS) rows[n++] = {PM_BUTTONS, 0};   // ZL, ZR and the C-stick: an Old 3DS has none of them
 +    rows[n++] = {PM_RUNS, 0};   // last, as on the other systems' CONFIG tab
 +    return n;
@@ -10935,6 +10965,10 @@ index 0000000..0ebce79
 +    case PM_CONFIRM: snprintf(label, cap, "Confirm save/load"); snprintf(value, cap, "%s", inConfirm ? "On" : "Off"); break;
 +    case PM_OVERLAY: snprintf(label, cap, "News and chat on game"); snprintf(value, cap, "%s", overlayShown() ? "Shown" : "Hidden"); break;
 +    case PM_WGOALS: snprintf(label, cap, "World goal notices"); snprintf(value, cap, "%s", wgNoticesOn() ? "On" : "Off"); break;
++    case PM_CO_TUNIC: snprintf(label, cap, "Co-op tunic"); snprintf(value, cap, "%s", SMZ_TUNIC_NAMES[coopLook(0)]); break;
++    case PM_CO_LABEL: snprintf(label, cap, "Co-op: my name shown"); snprintf(value, cap, "%s", coopLook(1) ? "On" : "Off"); break;
++    case PM_CO_NAMES: snprintf(label, cap, "Co-op: partner names"); snprintf(value, cap, "%s", coopLook(2) ? "Shown" : "Hidden"); break;
++    case PM_CO_SOUNDS: snprintf(label, cap, "Co-op: partner sounds"); snprintf(value, cap, "%s", coopLook(3) ? "On" : "Off"); break;
 +    case PM_BUTTONS: snprintf(label, cap, "Buttons"); break;
 +    case PM_BTN:
 +        snprintf(label, cap, "%s", BTN_NAMES[r.arg]);
@@ -10964,6 +10998,7 @@ index 0000000..0ebce79
 +    case PM_CONFIRM: return "SAVE and LOAD from the bar or a button ask first.";
 +    case PM_OVERLAY: return "The rivals' news and the chat over the game. The strip and the CHAT tab keep them.";
 +    case PM_WGOALS: return "A notice over the game when this run adds to a world goal of the month.";
++    case PM_CO_TUNIC: return "Your tunic as your partners see it in a co-op run of A Link to the Past.";
 +    case PM_BUTTONS: return "What ZL, ZR and the C-stick do in a run. A bound one no longer reaches the game.";
 +    case PM_BTN: return "A bound button no longer reaches the game.";
 +    default: return "";
@@ -11305,6 +11340,8 @@ index 0000000..0ebce79
 +            case PM_CONFIRM: inConfirm = !inConfirm; inSave(); uiCueSound(UI_CUE_SELECT); break;
 +            case PM_OVERLAY: overlaySet(!overlayShown()); dirty = true; uiCueSound(UI_CUE_SELECT); break;
 +            case PM_WGOALS: wgNoticesSet(!wgNoticesOn()); uiCueSound(UI_CUE_SELECT); break;
++            case PM_CO_TUNIC: coopLookSet(0, (coopLook(0) + SMZ_TUNICS + (act == -1 ? -1 : 1)) % SMZ_TUNICS); uiCueSound(UI_CUE_SELECT); break;
++            case PM_CO_LABEL: case PM_CO_NAMES: case PM_CO_SOUNDS: coopLookSet(row.id - PM_CO_TUNIC, !coopLook(row.id - PM_CO_TUNIC)); uiCueSound(UI_CUE_SELECT); break;
 +            case PM_BUTTONS: if (act == 1) { uiCueSound(UI_CUE_CONFIRM); buttonsMenu(slot); } break;
 +            }
 +        }

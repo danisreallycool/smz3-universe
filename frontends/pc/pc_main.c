@@ -65,6 +65,7 @@ static int web_poll_event(SDL_Event *e)
 #include "pc_route.h"
 #include "pc_sync.h"
 #include "pc_coop.h"
+#include "../../core/coop/smz3_coop_draw.h"
 #include "z3_rom.h"
 #include "sm_patch.h"
 #include "smz3_sync.h"
@@ -2891,6 +2892,7 @@ static void play(int slot, int game_save_only)
                 map_cave_tick();
                 if (slot + 1 == COOP_SLOT) {   /* the save RAM's size is known only once the game runs */
                     size_t cl, csl;
+                    coop_set_look(smz_tunic_value(settings_co_tunic()), settings_co_label(), settings_co_names(), settings_co_sounds());
                     coop_set_sram(emu_sram(&csl), csl);
                     coop_frame((uint8_t *)emu_wram(&cl), cl, &trk);
                     coop_fresh = 1;
@@ -3874,7 +3876,8 @@ static void window_main(int start_slot)
                 race_who(who, sizeof who);
                 if (act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"format\":\"%s\",\"size\":%d,\"public\":%s", who, ui_race_format_key(&ui), ui.race.size, ui.race.is_public ? "true" : "false");
                 else snprintf(f, sizeof f, "%s,\"code\":\"%s\"", who, ui.race.code);
-                if (ui.race.coop && act == ACT_RACE_CREATE) snprintf(f, sizeof f, "%s,\"public\":%s", who, ui.race.is_public ? "true" : "false");   /* a co-op room takes no format */
+                if (ui.race.coop && act == ACT_RACE_CREATE)   /* a co-op room takes no format */
+                    snprintf(f, sizeof f, "%s,\"public\":%s%s", who, ui.race.is_public ? "true" : "false", ui.race.share_none ? ",\"share\":\"none\"" : "");
                 race_forget();
                 race_set_api(ui.race.coop);
                 race_send(act == ACT_RACE_CREATE ? "create" : "join", f, 0);

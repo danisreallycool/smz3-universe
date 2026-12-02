@@ -35,6 +35,11 @@ typedef struct {
     int have_cam;
 } SmzDraw;
 
+/* The tunic colours a player can pick (index 0: the sprite's own), as the room's tunic value (0 or 0x8000 | BGR555). */
+#define SMZ_TUNICS 16
+extern const char *const SMZ_TUNIC_NAMES[SMZ_TUNICS];
+int smz_tunic_value(int index);
+
 void smz_draw_reset(SmzDraw *d);
 /* After every frame: keeps that frame's camera, so the drawing can use the one its picture shows. */
 void smz_draw_frame_end(SmzDraw *d, const uint8_t *wram, size_t wram_len);

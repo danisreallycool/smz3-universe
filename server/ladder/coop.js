@@ -1,5 +1,6 @@
 // Online co-op (docs/PLAN_COOP.md, phase 1): up to 4 players on one seed sharing their progress. Rooms live in Redis.
-//   POST /api/coop/create {install, player, country, version, game, public?}   -> {token, id, code}; game z3, sm or smz3 (none: smz3)
+//   POST /api/coop/create {install, player, country, version, game, public?, share?}   -> {token, id, code}; game z3, sm or
+//                                                   smz3 (none: smz3); share as in start
 //   GET  /api/coop/open?game=z3   -> {rooms: [{code, format, size, players, creator}]}: public rooms with a free seat and
 //                                     someone in them lately, started ones too (a player can join a run at any time)
 //   POST /api/coop/join   {install, player, country, version, code, game}      -> {token, id, code}
@@ -246,13 +247,13 @@ module.exports = function coop(ctx) {
     readJson(req, res, b => {
       if (what === 'create') {
         const game = gameOf(b.game);
-        if (!onlyKeys(b, ['install', 'player', 'country', 'version', 'game', 'public']) || !validInstall(b.install) || !game) return fail(res, 400, 'invalid');
+        if (!onlyKeys(b, ['install', 'player', 'country', 'version', 'game', 'public', 'share']) || !validInstall(b.install) || !game) return fail(res, 400, 'invalid');
         if (!okVersion(b.version)) return fail(res, 409, 'version', { need: VERSION });
         if (limited('cc', ip, 30)) return fail(res, 429, 'slow down');
         return roomsFull().then(full => full ? fail(res, 503, 'busy') : newCode().then(code => {
           const id = crypto.randomBytes(8).toString('hex'), me = newPlayer(b, 0);
           const room = { id, code, game, public: b.public === true, version: String(b.version || ''), creator: me.pid, state: 'open', createdAt: clock(),
-            options: { rupees: 'shared', ammo: 'own', share: 'all' }, players: [me], seq: 0, log: [], locs: [], flags: {}, mflags: {},
+            options: { rupees: 'shared', ammo: 'own', share: b.share === 'none' ? 'none' : 'all' }, players: [me], seq: 0, log: [], locs: [], flags: {}, mflags: {},
             keys: Array.from({ length: KEY_DUNGEONS }, () => ({ count: 0, got: [], spent: [] })) };
           note(room, 'system', 0, { text: me.name + ' made the room' });
           return r.cmd('SET', K('code:' + code), id, 'EX', String(OPEN_S)).then(() => store(room))

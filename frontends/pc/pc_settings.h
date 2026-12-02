@@ -64,6 +64,12 @@ int settings_corner(void);
 /* Rivals' news and chat lines over the game, in races and the daily's chat (on by default). */
 int settings_race_alerts(void);
 int settings_wg_notices(void);   /* the notice when the run adds to a world goal */
+/* Co-op: the tunic colour (index into SMZ_TUNIC_NAMES), this player's name shown to partners, partners' names and
+ * sounds here. */
+int settings_co_tunic(void);
+int settings_co_label(void);
+int settings_co_names(void);
+int settings_co_sounds(void);
 /* The controller setup was finished or skipped once (the browser shows it once before the first game). */
 int settings_pad_wizard(void);
 void settings_set_pad_wizard(int done);
@@ -73,7 +79,8 @@ int settings_challenge_show(int what);
  * CONFIG tab with two screens (pc_dual): each row has its section, and settings_cfg_shown says whether it means something on
  * this screen setup and in this moment (the save slot only in a run). */
 enum { CFG_SLOT, CFG_SPEED, CFG_FULLSCREEN, CFG_SIZE, CFG_ASPECT, CFG_FILTER, CFG_MINIMAP, CFG_MINIMAP_SIZE, CFG_CORNER, CFG_SCREENS,
-       CFG_ROW, CFG_WEAPONS, CFG_FIXED, CFG_ALERTS, CFG_WGOALS, CFG_DAILY, CFG_COUNT = CFG_DAILY + 4 };
+       CFG_ROW, CFG_WEAPONS, CFG_FIXED, CFG_ALERTS, CFG_WGOALS, CFG_CO_TUNIC, CFG_CO_LABEL, CFG_CO_NAMES, CFG_CO_SOUNDS,
+       CFG_DAILY, CFG_COUNT = CFG_DAILY + 4 };
 /* The run being played: its active save slot and how many there are (NULL out of a run). */
 void settings_run(int *qslot, int qslots);
 int settings_cfg_shown(int row);

@@ -134,7 +134,7 @@ static SmzPoses poses_of;
 static SmzDraw draw_of;
 static SmzPiece draw_pieces[SMZ_PIECES];
 static size_t co_len;
-static int show_names = 1, look_tunic, look_label = 1;
+static int show_names = 1, look_tunic, look_label = 1, look_sounds = 1;
 #ifndef __EMSCRIPTEN__
 static SDL_Thread *fast_thread;
 #endif
@@ -150,6 +150,7 @@ void coop_begin(const uint8_t *rom, size_t len, const char *room)
     lock();
     snprintf(fast_room, sizeof fast_room, "%s", room ? room : "");
     smz_pose_reset(&poses_of);
+    poses_of.sfx_off = !look_sounds;
     smz_draw_reset(&draw_of);
     fast_on = 1;
 #ifndef __EMSCRIPTEN__
@@ -354,10 +355,11 @@ int coop_notice(char *out, size_t cap, const char **icon)
     return fresh;
 }
 
-void coop_set_look(int tunic, int label, int names)
+void coop_set_look(int tunic, int label, int names, int sounds)
 {
     lock();
     co.my_tunic = look_tunic = tunic; co.my_label = look_label = label; show_names = names;
+    look_sounds = sounds; poses_of.sfx_off = !sounds;
     unlock();
 }
 

@@ -15,6 +15,18 @@ static const uint32_t SEAT_RGB[4] = {0x4F9DE0, 0x5CC26B, 0xB07CE8, 0xE86A5A};   
 #define SHIELD_PAL 0xDD648
 #define SHEET_PTRS 0x4FF3    /* the sprite sheets' long addresses: bank bytes, high bytes 0xDF later, low bytes 0x1BE later */
 
+const char *const SMZ_TUNIC_NAMES[SMZ_TUNICS] = {"Sprite's own", "Blue", "Green", "Purple", "Red", "Orange", "Yellow", "Lime",
+                                                "Teal", "Cyan", "Navy", "Pink", "Magenta", "Brown", "White", "Black"};
+static const uint32_t TUNIC_RGB[SMZ_TUNICS] = {0, 0x4F9DE0, 0x5CC26B, 0xB07CE8, 0xE86A5A, 0xF0902C, 0xF0D840, 0xA8E048,
+                                               0x30B0A0, 0x58D8F0, 0x3048B0, 0xF098C8, 0xD048C0, 0x8C5A30, 0xF0F0F0, 0x303038};
+
+int smz_tunic_value(int i)
+{
+    if (i <= 0 || i >= SMZ_TUNICS) return 0;
+    uint32_t c = TUNIC_RGB[i];
+    return 0x8000 | (int)((c >> 19 & 31) | (c >> 11 & 31) << 5 | (c >> 3 & 31) << 10);
+}
+
 void smz_draw_reset(SmzDraw *d)
 {
     memset(d, 0, sizeof *d);
