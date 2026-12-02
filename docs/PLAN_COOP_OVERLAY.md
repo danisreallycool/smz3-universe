@@ -306,6 +306,19 @@ ALttPO shows an activity on Discord. On PC (not web), when Discord is running, t
 ALttP co-op, N players" through Discord's local IPC (`discord-ipc-0` socket on Linux and macOS, named pipe on Windows),
 with an option to hide the room code. No SDK: the IPC is a handshake plus JSON frames. Off by default.
 
+## What was built differently
+
+- The pose message carries Link's whole OAM run (12 entries) and the 16 tile sources of the frame, not a pose number.
+- The Link block goes to the server as base64 (POST and GET `/api/coop/sprite`).
+- Names are drawn by the shared core with its own font, on every frontend.
+- The tunic is one of 16 colours (the sprite's own first), the same list on every frontend, not a free colour.
+- The item held up on an item get is not sent (its tiles are each game's own).
+- The sound whitelist lives in `smz3_coop_pose.c`.
+- The relay allows 120 messages a second per player.
+- Race mode is chosen when the room is made (Share progress Off), not changed later.
+- Discord needs the application's id built in (`SMZ3_DISCORD_APP` in `frontends/pc/pc_discord.c`); without it the
+  option is hidden.
+
 ## Order, size and checks
 
 | Step | Work | Size |

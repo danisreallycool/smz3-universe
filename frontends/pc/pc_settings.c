@@ -7,6 +7,7 @@
 #include "pc_hints.h"
 #include "pc_gfx.h"
 #include "pc_help.h"
+#include "pc_discord.h"
 #include "pc_pad.h"
 #include "pc_padwiz.h"
 #include "pc_settings.h"
@@ -41,7 +42,7 @@ static const char *const CORNERS[] = {"% and time", "% only", "Off"};
 static const char *const SCREENS[] = {"Auto", "Single", "Dual"};
 static int ff_speed = 4;
 static int menu_music = 1, seed_code, mr_where, alerts = 1, wg_notices = 1, pad_wizard;
-static int co_tunic, co_label = 1, co_names = 1, co_sounds = 1;
+static int co_tunic, co_label = 1, co_names = 1, co_sounds = 1, discord, discord_code;
 static int vid_size = 1, vid_aspect, vid_filter, mm_side, mm_size = 2, ch_hide, corner, screens;   /* screens: 0 auto, 1 single, 2 dual */   /* ch_hide: bits of the daily challenge info not shown in game */
 #define ROW_H 22
 #define SHOWN 8
@@ -95,8 +96,8 @@ const char *settings_aspect_name(void) { return ASPECTS[vid_aspect]; }
 
 static void video_save(void)
 {
-    char t[448];
-    int n = snprintf(t, sizeof t, "fs=%d\nsize=%d\naspect=%d\nfilter=%d\nminimap=%d\nminimap_size=%d\nchallenge_hide=%d\ncorner=%d\nscreens=%d\nff=%d\nmenu_music=%d\nseed_code=%d\nmaprando_where=%d\nrace_alerts=%d\nwg_notices=%d\npad_wizard=%d\nco_tunic=%d\nco_label=%d\nco_names=%d\nco_sounds=%d\n", hk.is_fullscreen ? hk.is_fullscreen() : 0, vid_size, vid_aspect, vid_filter, mm_side, mm_size, ch_hide, corner, screens, ff_speed, menu_music, seed_code, mr_where, alerts, wg_notices, pad_wizard, co_tunic, co_label, co_names, co_sounds);
+    char t[512];
+    int n = snprintf(t, sizeof t, "fs=%d\nsize=%d\naspect=%d\nfilter=%d\nminimap=%d\nminimap_size=%d\nchallenge_hide=%d\ncorner=%d\nscreens=%d\nff=%d\nmenu_music=%d\nseed_code=%d\nmaprando_where=%d\nrace_alerts=%d\nwg_notices=%d\npad_wizard=%d\nco_tunic=%d\nco_label=%d\nco_names=%d\nco_sounds=%d\ndiscord=%d\ndiscord_code=%d\n", hk.is_fullscreen ? hk.is_fullscreen() : 0, vid_size, vid_aspect, vid_filter, mm_side, mm_size, ch_hide, corner, screens, ff_speed, menu_music, seed_code, mr_where, alerts, wg_notices, pad_wizard, co_tunic, co_label, co_names, co_sounds, discord, discord_code);
     store_write(store_path("video.cfg"), t, (size_t)n);
 }
 
@@ -146,6 +147,8 @@ void settings_video_load(void)
             else if (!strncmp(line, "co_label=", 9)) co_label = v != 0;
             else if (!strncmp(line, "co_names=", 9)) co_names = v != 0;
             else if (!strncmp(line, "co_sounds=", 10)) co_sounds = v != 0;
+            else if (!strncmp(line, "discord=", 8)) discord = v != 0;
+            else if (!strncmp(line, "discord_code=", 13)) discord_code = v != 0;
             else if (!strncmp(line, "pad_wizard=", 11)) pad_wizard = v != 0;
             else if (!strncmp(line, "ff=", 3) && (v == 2 || v == 3 || v == 4 || v == 6 || v == 8)) ff_speed = v;
         }
@@ -208,6 +211,8 @@ int settings_co_tunic(void) { return co_tunic; }
 int settings_co_label(void) { return co_label; }
 int settings_co_names(void) { return co_names; }
 int settings_co_sounds(void) { return co_sounds; }
+int settings_discord(void) { return discord; }
+int settings_discord_code(void) { return discord_code; }
 int settings_pad_wizard(void) { return pad_wizard; }
 void settings_set_pad_wizard(int done) { pad_wizard = done; video_save(); }
 
@@ -224,6 +229,8 @@ int settings_cfg_shown(int row)
     case CFG_FULLSCREEN: case CFG_SIZE: case CFG_MINIMAP: case CFG_MINIMAP_SIZE: case CFG_CORNER: return !dual;
     case CFG_ROW: case CFG_WEAPONS: return dual && !smz3_sm_alone();   /* the touch rows over the RUN tab's map */
     case CFG_FIXED: return dual && cfg_qslot != NULL && !smz3_sm_alone();   /* A Link to the Past's dungeons */
+    case CFG_DISCORD: return discord_available();
+    case CFG_DISCORD_CODE: return discord_available() && discord;
 #ifndef __linux__
     case CFG_SCREENS: return 0;   /* two windows only exist on Linux */
 #endif
@@ -233,7 +240,7 @@ int settings_cfg_shown(int row)
 
 const char *settings_cfg_section(int row)
 {
-    return row <= CFG_SPEED ? "GAME" : row <= CFG_SCREENS ? "SCREEN" : row <= CFG_FIXED ? "TRACKER" : row == CFG_ALERTS ? "RACES AND CHAT" : row == CFG_WGOALS ? "WORLD GOALS" : row <= CFG_CO_SOUNDS ? "CO-OP" : "DAILY CHALLENGE";
+    return row <= CFG_SPEED ? "GAME" : row <= CFG_SCREENS ? "SCREEN" : row <= CFG_FIXED ? "TRACKER" : row == CFG_ALERTS ? "RACES AND CHAT" : row == CFG_WGOALS ? "WORLD GOALS" : row <= CFG_DISCORD_CODE ? "CO-OP" : "DAILY CHALLENGE";
 }
 
 const char *settings_cfg_row(int row, char *val, size_t cap)
@@ -241,7 +248,7 @@ const char *settings_cfg_row(int row, char *val, size_t cap)
     static const char *const L[CFG_COUNT] = {"Active save slot", "Fast-forward speed", "Full screen", "Window size", "Aspect ratio",
                                              "Filter", "Minimap", "Minimap size", "Corner info", "Screens", "Shortcut row", "Weapon row",
                                              "Fixed keys", "Race alerts and chat", "World goal notices", "Tunic colour", "Show my name to partners",
-                                             "Partner names", "Partner sounds", "Challenge: window clock", "Challenge: own time", "Challenge: goal and hints",
+                                             "Partner names", "Partner sounds", "Discord activity", "Room code on Discord", "Challenge: window clock", "Challenge: own time", "Challenge: goal and hints",
                                              "Challenge: next hint in"};
     if (row < 0 || row >= CFG_COUNT) row = CFG_SPEED;
     switch (row) {
@@ -264,6 +271,8 @@ const char *settings_cfg_row(int row, char *val, size_t cap)
     case CFG_CO_LABEL: snprintf(val, cap, "%s", co_label ? "On" : "Off"); break;
     case CFG_CO_NAMES: snprintf(val, cap, "%s", co_names ? "Shown" : "Hidden"); break;
     case CFG_CO_SOUNDS: snprintf(val, cap, "%s", co_sounds ? "On" : "Off"); break;
+    case CFG_DISCORD: snprintf(val, cap, "%s", discord ? "On" : "Off"); break;
+    case CFG_DISCORD_CODE: snprintf(val, cap, "%s", discord_code ? "Shown" : "Hidden"); break;
     default: snprintf(val, cap, "%s", ch_hide >> (row - CFG_DAILY) & 1 ? "Hidden" : "Shown"); break;
     }
     return L[row];
@@ -272,6 +281,7 @@ const char *settings_cfg_row(int row, char *val, size_t cap)
 const char *settings_cfg_note(int row)
 {
     if (row == CFG_SCREENS) return "Dual puts the tracker on a second screen, single puts it over the game. It changes the next time SMZ3 opens.";
+    if (row == CFG_DISCORD) return "Shows your co-op run on your Discord profile while Discord is open on this computer.";
     if (row == CFG_CO_TUNIC) return "Your tunic as your partners see it in a co-op run of A Link to the Past.";
     if (row == CFG_WEAPONS) return "Tap a slot to equip its item on Y, a beam to turn it on or off, or a weapon to pick it (again: back to the beam). Hold a slot to change it.";
     return NULL;
@@ -297,6 +307,8 @@ void settings_cfg_change(int row, int dir)
     case CFG_CO_LABEL: co_label = !co_label; video_save(); return;
     case CFG_CO_NAMES: co_names = !co_names; video_save(); return;
     case CFG_CO_SOUNDS: co_sounds = !co_sounds; video_save(); return;
+    case CFG_DISCORD: discord = !discord; video_save(); return;
+    case CFG_DISCORD_CODE: discord_code = !discord_code; video_save(); return;
     case CFG_FULLSCREEN: video_change(0, dir); return;
     case CFG_SIZE: video_change(1, dir); return;
     case CFG_ASPECT: video_change(2, dir); return;

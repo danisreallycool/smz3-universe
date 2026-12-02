@@ -70,6 +70,8 @@ int settings_co_tunic(void);
 int settings_co_label(void);
 int settings_co_names(void);
 int settings_co_sounds(void);
+int settings_discord(void);        /* Discord activity: 0 off, 1 on */
+int settings_discord_code(void);   /* the room code shown in it */
 /* The controller setup was finished or skipped once (the browser shows it once before the first game). */
 int settings_pad_wizard(void);
 void settings_set_pad_wizard(int done);
@@ -80,7 +82,7 @@ int settings_challenge_show(int what);
  * this screen setup and in this moment (the save slot only in a run). */
 enum { CFG_SLOT, CFG_SPEED, CFG_FULLSCREEN, CFG_SIZE, CFG_ASPECT, CFG_FILTER, CFG_MINIMAP, CFG_MINIMAP_SIZE, CFG_CORNER, CFG_SCREENS,
        CFG_ROW, CFG_WEAPONS, CFG_FIXED, CFG_ALERTS, CFG_WGOALS, CFG_CO_TUNIC, CFG_CO_LABEL, CFG_CO_NAMES, CFG_CO_SOUNDS,
-       CFG_DAILY, CFG_COUNT = CFG_DAILY + 4 };
+       CFG_DISCORD, CFG_DISCORD_CODE,        CFG_DAILY, CFG_COUNT = CFG_DAILY + 4 };
 /* The run being played: its active save slot and how many there are (NULL out of a run). */
 void settings_run(int *qslot, int qslots);
 int settings_cfg_shown(int row);

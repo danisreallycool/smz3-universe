@@ -1,5 +1,21 @@
 Changes on main since v0.17.2, for the next release's notes. Not built or tested together yet.
 
+### Co-op
+
+- Partners are drawn by the app over the game on PC, the web, Android and 3DS, all of them at once, each with their
+  own sprite, mail, gloves, sword and shield. Until now the game drew one partner a frame in your own colours.
+- Each player picks a tunic colour (the sprite's own or one of 15) in Options; partners see it.
+- Names over the partners' heads, and your own name shown to them. Both can be turned off.
+- What partners use or throw (arrows, boomerang, bombs, hookshot and the like) is drawn too.
+- Partners' sounds play when they are near you, panned to where they stand. Can be turned off.
+- Bushes, rocks, grass, dug ground and graves a partner changes on the overworld change for you too, and dungeon
+  torches a partner lights stay lit for you while their timer runs.
+- Race mode: Share progress Off when making a co-op room. Each run keeps its own items, keys and chests; players only
+  see each other.
+- PC: Discord activity (Options, off by default) shows the co-op run on your Discord profile, with the room code or
+  without it.
+- The server needs this version's relay and sprite endpoint for any of the above online.
+
 ### Fixes
 
 - Co-op on the 3DS: the 3DS now joins the room's live channel, so partners walk around a 3DS game and the 3DS player

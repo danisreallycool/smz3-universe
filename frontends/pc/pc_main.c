@@ -66,6 +66,7 @@ static int web_poll_event(SDL_Event *e)
 #include "pc_sync.h"
 #include "pc_coop.h"
 #include "../../core/coop/smz3_coop_draw.h"
+#include "pc_discord.h"
 #include "z3_rom.h"
 #include "sm_patch.h"
 #include "smz3_sync.h"
@@ -3069,6 +3070,13 @@ static void play(int slot, int game_save_only)
             gw = (float)(pw * sc); gh = (float)(ph * sc);
         } else if (gw > ww) { gw = (float)ww; gh = gw / asp; }
         float gx = (ww - gw) / 2, gy = (wh - gh) / 2;
+        if (coop_run) {
+            char who[160], room[32];
+            int np = coop_players(who, sizeof who);
+            if (settings_discord_code()) snprintf(room, sizeof room, "Room %s", ui.race.room.code);
+            else snprintf(room, sizeof room, "In a co-op room");
+            discord_activity(settings_discord() && np > 0, run.mode == SMZ_MODE_Z3 ? "A Link to the Past co-op" : run.mode == SMZ_MODE_SM ? "Super Metroid co-op" : "SMZ3 co-op", room, np, 4);
+        }
         if (pic && pw > 0 && coop_fresh) {   /* the partners, once on each new picture */
             int cw, ch;
             coop_draw(emu_picture_rw(&cw, &ch), cw, ch);
@@ -3288,6 +3296,7 @@ static void play(int slot, int game_save_only)
     store_run_save(slot + 1, &run);
     goals_report(slot + 1, &run);
     smz3_set_mode(SMZ_MODE_SMZ3);
+    discord_close();
     if (audio) SDL_CloseAudioDevice(audio);
     if (tex) SDL_DestroyTexture(tex);
     emu_close();
