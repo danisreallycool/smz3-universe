@@ -31,6 +31,10 @@ enum {
 enum { SMZ_OBJS_CAMX = 1, SMZ_OBJS_CAMY = 3, SMZ_OBJS_COUNT = 5, SMZ_OBJS_ENTRIES = 6, SMZ_OBJS_N = 23, SMZ_OBJS_STALE_MS = 150 };
 /* Sounds (kind 5): how many, then (port, id) pairs: port 2 is $012E, port 3 $012F, the id without its pan bits. */
 enum { SMZ_SFX_N = 8 };
+/* Cells (kind 3): the overworld area ($8A), how many, then (position, value) word pairs: map16 cells the player changed
+ * (bushes, rocks, grass, dug ground, graves). Torches (kind 4): the room ($A0), the torches the player lit (bit t), then
+ * the 16 torch timers ($04F0 + t); sent every SMZ_TORCH_MS while some are lit, once more when the last goes out. */
+enum { SMZ_CELLS_N = 16, SMZ_TORCH_LEN = 21, SMZ_TORCH_MS = 250, SMZ_TORCH_STALE_MS = 1000 };
 
 typedef struct {
     uint8_t of[4][SMZ_POSE_MAX];
@@ -48,6 +52,18 @@ typedef struct {
     uint8_t echo[SMZ_SFX_N][3];     /* the sounds this host played for partners (port, byte, age): not sent back */
     int echo_n;
     int sfx_off;                    /* the player turned partner sounds off */
+    uint8_t snap[0x2000];           /* the area's map16 as this player last sent or took it */
+    int snap_area;                  /* the area snap is for, -1 for none */
+    uint16_t cells[4][SMZ_CELLS_N][2];   /* each seat's cells to put here, for cells_area[s] */
+    int cells_n[4], cells_area[4];
+    int torch_room;                 /* the room the torch state below is for, -1 for none */
+    uint16_t torch_mine, torch_sent, torch_partner;   /* torches this player lit; in the last message; lit or timed by a partner */
+    uint8_t torch_was[16];
+    uint32_t torch_at;
+    uint16_t pt_mask[4], pt_was[4];      /* each seat's latest torch message: lit mask, and the one before */
+    uint8_t pt_timer[4][16];
+    int pt_room[4], pt_new[4];
+    uint32_t pt_at[4];
 } SmzPoses;
 
 void smz_pose_reset(SmzPoses *p);
@@ -64,6 +80,15 @@ void smz_objs_gate(const SmzPoses *p, uint8_t *wram, size_t len, int my_seat, ui
 int smz_sfx_mine(SmzPoses *p, uint8_t *wram, size_t len, uint8_t msg[SMZ_FAST_MAX], int msg_len);
 /* After every frame: the near partners' sounds go into $012E / $012F, panned by where the partner stands. */
 void smz_sfx_play(SmzPoses *p, uint8_t *wram, size_t len, int my_seat, uint32_t now_ms);
+/* After every frame, outdoors: the map16 cells this player changed join the kind 3 message being gathered in msg. Returns
+ * its new length, 0 while it holds none. */
+int smz_cells_mine(SmzPoses *p, const uint8_t *wram, size_t len, uint8_t msg[SMZ_FAST_MAX], int msg_len);
+/* After every frame: the partners' cells of this area go into the map16, the game's list of changes, and on screen. */
+void smz_cells_play(SmzPoses *p, uint8_t *wram, size_t len);
+/* After every frame, in a room: this player's torches message when one is due (its length), else 0. */
+int smz_torch_mine(SmzPoses *p, const uint8_t *wram, size_t len, uint8_t msg[SMZ_TORCH_LEN], uint32_t now_ms);
+/* After every frame: the partners' torches of this room lit here, their timers copied, put out when they go out there. */
+void smz_torch_play(SmzPoses *p, uint8_t *wram, size_t len, int my_seat, uint32_t now_ms);
 /* Whether seat s has a fresh pose shown in the place this work RAM's Link is in. */
 int smz_pose_near(const SmzPoses *p, int s, const uint8_t *wram, uint32_t now_ms);
 /* The seat's position now, gliding from the message before to the latest over the gap between them. */

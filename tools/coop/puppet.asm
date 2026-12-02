@@ -62,6 +62,7 @@ PuppetFrame:
     JSL $A18000          ; the frame hook this one follows (z3_rom_coop_hooks fills it in)
     JSL LiveOpen
     JSL MapPartners
+    JSL LiveTorch
     PHP
     SEP #$30
     PHB : LDA.b #$7E : PHA : PLB

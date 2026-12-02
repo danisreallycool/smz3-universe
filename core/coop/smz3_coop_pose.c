@@ -12,7 +12,12 @@ static int is_gear(int ch) { return (ch >= 0x05 && ch <= 0x08) || (ch >= 0x15 &&
 /* the shadow's chars in the misc sheet, which every room keeps (the lifted shadow's $28/$38 are follower cells) */
 static int is_shadow(int ch) { return ch == 0x6C || ch == 0x6E || ch == 0x7E; }
 
-void smz_pose_reset(SmzPoses *p) { memset(p, 0, sizeof *p); }
+void smz_pose_reset(SmzPoses *p)
+{
+    memset(p, 0, sizeof *p);
+    p->snap_area = p->torch_room = -1;
+    for (int s = 0; s < 4; s++) p->cells_area[s] = p->pt_room[s] = -1;
+}
 
 static int shown_now(const uint8_t *w)
 {
@@ -91,7 +96,7 @@ int smz_sfx_mine(SmzPoses *p, uint8_t *w, size_t len, uint8_t msg[SMZ_FAST_MAX],
     if (!msg_len) { msg[0] = SMZ_FAST_SOUND; msg[1] = 0; }
     for (int i = 0; i < k; i++) {
         int port = w[0x17AD1 + 2 * i], v = w[0x17AD2 + 2 * i], e;
-        for (e = 0; e < p->echo_n; e++) if (p->echo[e][0] == port && p->echo[e][1] == v) break;
+        for (e = 0; e < p->echo_n; e++) if (p->echo[e][0] == port && (p->echo[e][1] & 0x3F) == (v & 0x3F)) break;
         if (e < p->echo_n) { p->echo[e][2] = 0xFF; continue; }   /* a partner's sound this host played */
         uint64_t ok = port == 2 ? SFX_PORT2 : port == 3 ? SFX_PORT3 : 0;
         if (!(ok >> (v & 0x3F) & 1) || msg[1] >= SMZ_SFX_N || !shown_now(w)) continue;
@@ -124,6 +129,115 @@ void smz_sfx_play(SmzPoses *p, uint8_t *w, size_t len, int my_seat, uint32_t now
     }
 }
 
+/* The co-op ROM's overworld steps (live_open.asm, smz3_coop.c): 4 draws the listed cells without the secret's sound. */
+#define OW_STEP 0x1778A
+#define OW_AREA 0x1778B
+#define OW_COUNT 0x1778C
+#define OW_NEXT 0x1778E
+#define OW_CELLS 0x17800
+#define OW_MAX 0x150
+#define TORCH_ASK 0x17AF0   /* $7F7AF0: $C0 | t, the ROM lights torch t with the game's own routine (LiveTorch) */
+
+static int outdoors_now(const uint8_t *w) { return w[0x10] == 0x09 && w[0x11] == 0 && !w[0x1B]; }
+
+int smz_cells_mine(SmzPoses *p, const uint8_t *w, size_t len, uint8_t msg[SMZ_FAST_MAX], int msg_len)
+{
+    if (len < 0x18000 || !outdoors_now(w)) { p->snap_area = -1; return 0; }
+    int area = w[0x8A];
+    if (area != p->snap_area) { memcpy(p->snap, w + 0x2000, sizeof p->snap); p->snap_area = area; return 0; }   /* the area just loaded */
+    if (!msg_len || msg[1] != area) { msg[0] = SMZ_FAST_CELLS; msg[1] = (uint8_t)area; msg[2] = 0; }
+    int quiet = w[OW_STEP] != 0;   /* a partner's event or cells being drawn here: taken, not sent */
+    for (int i = 0; i < (int)sizeof p->snap; i += 2) {
+        if (w[0x2000 + i] == p->snap[i] && w[0x2001 + i] == p->snap[i + 1]) continue;
+        if (!quiet && msg[2] >= SMZ_CELLS_N) break;   /* the rest go in the next message */
+        p->snap[i] = w[0x2000 + i]; p->snap[i + 1] = w[0x2001 + i];
+        if (quiet) continue;
+        uint8_t *g = msg + 3 + 4 * msg[2]++;
+        wr16(g, 0, i); wr16(g, 2, rd16(w, 0x2000 + i));
+    }
+    return msg[2] ? 3 + 4 * msg[2] : 0;
+}
+
+void smz_cells_play(SmzPoses *p, uint8_t *w, size_t len)
+{
+    if (len < 0x18000) return;
+    int area = w[0x8A], out = outdoors_now(w), n = 0;
+    if (!out || w[OW_STEP] || p->snap_area != area) {   /* later, unless the player went elsewhere */
+        for (int s = 0; s < 4; s++) if (!out || p->cells_area[s] != area) p->cells_n[s] = 0;
+        return;
+    }
+    int a = area & 0x3F, ox = (a & 7) << 9, oy = (a >> 3) << 9, cx = rd16(w, 0xE2), cy = rd16(w, 0xE8);
+    for (int s = 0; s < 4; s++) {
+        for (int k = 0; k < p->cells_n[s] && p->cells_area[s] == area; k++) {
+            int i = p->cells[s][k][0], v = p->cells[s][k][1];
+            if (i < 0 || i >= 0x2000 || (i & 1) || rd16(w, 0x2000 + i) == v) continue;
+            wr16(w, 0x2000 + i, v);
+            p->snap[i] = (uint8_t)v; p->snap[i + 1] = (uint8_t)(v >> 8);
+            int m = rd16(w, 0x4AC);   /* Overworld_Memorize_Map16_Change: kept through a building's visit */
+            if (v != 0xDC5 && v != 0xDC9 && m + 2 <= 0x180) { wr16(w, 0xF800 + m, i); wr16(w, 0xFA00 + m, v); wr16(w, 0x4AC, m + 2); }
+            int x = ox + (i / 2 & 63) * 16, y = oy + (i / 128) * 16;
+            if (n < OW_MAX && x + 16 > cx - 16 && x < cx + 272 && y + 16 > cy - 16 && y < cy + 240) wr16(w, OW_CELLS + 2 * n++, i);
+        }
+        p->cells_n[s] = 0;
+    }
+    if (!n) return;
+    wr16(w, OW_COUNT, n); wr16(w, OW_NEXT, 0);
+    w[OW_AREA] = (uint8_t)area;
+    w[OW_STEP] = 4;
+}
+
+static int in_room_now(const uint8_t *w) { return w[0x10] == 0x07 && w[0x1B]; }
+static int torch_lit(const uint8_t *w, int t) { return rd16(w, 0x540 + 2 * ((rd16(w, 0x478) >> 1) + t)) & 0x8000; }
+
+int smz_torch_mine(SmzPoses *p, const uint8_t *w, size_t len, uint8_t m[SMZ_TORCH_LEN], uint32_t now)
+{
+    if (len < 0x18000) return 0;
+    int room = in_room_now(w) ? rd16(w, 0xA0) : -1;
+    if (room != p->torch_room) {
+        p->torch_room = room; p->torch_mine = p->torch_sent = p->torch_partner = 0;
+        memcpy(p->torch_was, w + 0x4F0, 16);
+        return 0;
+    }
+    if (room < 0) return 0;
+    for (int t = 0; t < 16; t++) {
+        int tm = w[0x4F0 + t], bit = 1 << t;
+        if (!p->torch_was[t] && tm && !(p->torch_partner & bit)) p->torch_mine |= (uint16_t)bit;   /* lit here, by this player */
+        if (!tm) { p->torch_mine &= (uint16_t)~bit; p->torch_partner &= (uint16_t)~bit; }
+        p->torch_was[t] = (uint8_t)tm;
+    }
+    if (!(p->torch_mine ? now - p->torch_at >= SMZ_TORCH_MS : p->torch_sent != 0)) return 0;
+    m[0] = SMZ_FAST_TORCHES; wr16(m, 1, room); wr16(m, 3, p->torch_mine);
+    memcpy(m + 5, w + 0x4F0, 16);
+    p->torch_sent = p->torch_mine; p->torch_at = now;
+    return SMZ_TORCH_LEN;
+}
+
+void smz_torch_play(SmzPoses *p, uint8_t *w, size_t len, int my_seat, uint32_t now)
+{
+    if (len < 0x18000 || p->torch_room < 0 || w[0x11]) return;
+    for (int s = 0; s < 4; s++) {
+        if (s == my_seat || !p->pt_new[s]) continue;
+        if (p->pt_room[s] != p->torch_room || now - p->pt_at[s] > SMZ_TORCH_STALE_MS) { p->pt_new[s] = 0; continue; }
+        uint16_t lit = p->pt_mask[s] & ~p->torch_mine, gone = p->pt_was[s] & ~p->pt_mask[s] & p->torch_partner;
+        int asked = 0;
+        for (int t = 0; t < 16; t++) {
+            int bit = 1 << t;
+            if (lit & bit) {
+                if (w[0x4F0 + t]) { w[0x4F0 + t] = p->pt_timer[s][t] ? p->pt_timer[s][t] : 1; p->torch_partner |= (uint16_t)bit; }
+                else if (!torch_lit(w, t)) {   /* one a frame: the ROM lights it as if this player had */
+                    if (w[TORCH_ASK]) { asked = 1; continue; }
+                    w[TORCH_ASK] = (uint8_t)(0xC0 | t);
+                    p->torch_partner |= (uint16_t)bit;
+                    if (p->echo_n < SMZ_SFX_N) { p->echo[p->echo_n][0] = 2; p->echo[p->echo_n][1] = 0x2A; p->echo[p->echo_n++][2] = 0; }
+                    asked = 1;
+                }
+            }
+            if ((gone & bit) && w[0x4F0 + t] > 1) w[0x4F0 + t] = 1;   /* out there: out here at the next tick */
+        }
+        if (!asked) { p->pt_was[s] = p->pt_mask[s]; p->pt_new[s] = 0; }
+    }
+}
+
 int smz_fast_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
 {
     if (n < 2 || n > SMZ_FAST_MAX + 1 || in[0] >= 4) return 0;
@@ -134,6 +248,20 @@ int smz_fast_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
         if (kind == SMZ_FAST_OBJECTS) {
             if (n - 1 < SMZ_OBJS_ENTRIES || m[SMZ_OBJS_COUNT] > SMZ_OBJS_N || n - 1 < SMZ_OBJS_ENTRIES + 5 * m[SMZ_OBJS_COUNT]) return 0;
             memcpy(p->objs[s], m, (size_t)n - 1); p->objs_len[s] = n - 1; p->objs_at[s] = now ? now : 1;
+        }
+        if (kind == SMZ_FAST_CELLS && n - 1 >= 3 && m[2] <= SMZ_CELLS_N && n - 1 >= 3 + 4 * m[2]) {
+            if (p->cells_area[s] != m[1]) { p->cells_area[s] = m[1]; p->cells_n[s] = 0; }
+            for (int i = 0; i < m[2] && p->cells_n[s] < SMZ_CELLS_N; i++) {
+                p->cells[s][p->cells_n[s]][0] = (uint16_t)rd16(m, 3 + 4 * i);
+                p->cells[s][p->cells_n[s]++][1] = (uint16_t)rd16(m, 5 + 4 * i);
+            }
+        }
+        if (kind == SMZ_FAST_TORCHES && n - 1 >= SMZ_TORCH_LEN) {
+            int room = rd16(m, 1);
+            if (room != p->pt_room[s]) p->pt_was[s] = 0;
+            p->pt_room[s] = room; p->pt_mask[s] = (uint16_t)rd16(m, 3);
+            memcpy(p->pt_timer[s], m + 5, 16);
+            p->pt_at[s] = now ? now : 1; p->pt_new[s] = 1;
         }
         if (kind == SMZ_FAST_SOUND && n - 1 >= 2 && n - 1 >= 2 + 2 * m[1])
             for (int i = 0; i < m[1] && p->sfx_n[s] < SMZ_SFX_N; i++) {

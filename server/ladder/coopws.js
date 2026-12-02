@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const { net } = require('./limits');
 
 const PATH = '/api/coop/ws';
-const SEATS = 4, MAX_MSG = 124, PER_SEC = 80, PER_IP = 8, IDLE_MS = 60000, PING_MS = 25000;
+const SEATS = 4, MAX_MSG = 124, PER_SEC = 120, PER_IP = 8, IDLE_MS = 60000, PING_MS = 25000;
 const SOCKETS = 500, HIGH_WATER = 64 * 1024, CHECK_MS = 5000;
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const rooms = new Map();   // room code -> Map(seat -> socket)

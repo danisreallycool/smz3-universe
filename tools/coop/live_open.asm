@@ -14,7 +14,8 @@
 ; an area event's overlay in three steps with the host ($7F778A): 1 the host saw the area's event bit come and kept the
 ; map16 tilemap, LiveOverworld runs the area load's Overworld_LoadEventOverlay ($87:FAE2) and answers 2; the host lists
 ; the cells it changed that are on screen at $7F7800 (words, byte positions; $7F778C how many) and writes 3; LiveOverworld
-; draws them, a few a frame ($7F778E the next one), and writes 0. $7F778B is the area the steps are for.
+; draws them, a few a frame ($7F778E the next one), and writes 0. $7F778B is the area the steps are for. Step 4 is
+; step 3 for a partner's changed cells (smz_cells_play): the same drawing without the secret's sound.
 ; Scratch: $7F7790-$7F77B7 and $7F77C0-$7F77EF (what the neighbour check overwrites, kept and put back).
 
 LiveOpen:
@@ -305,6 +306,7 @@ LiveOwEvent:
     LDA.l $7F778B : EOR.b $8A : AND.w #$00FF : BNE .drop   ; the player left the area: its load drew it
     LDA.b $00 : CMP.w #$0001 : BEQ .overlay
     CMP.w #$0003 : BEQ .cells
+    CMP.w #$0004 : BEQ .cells          ; a partner's cut bushes and the like: the same drawing, no secret's sound
 .none
     CLC : RTS
 .drop
@@ -326,8 +328,9 @@ LiveOwEvent:
     BRA .cells
 .end
     SEP #$20
-    LDA.b #$00 : STA.l $7F778A
+    LDA.l $7F778A : CMP.b #$03 : BNE +
     LDA.b #$1B : STA.w $012F           ; the secret's sound
++   LDA.b #$00 : STA.l $7F778A
     REP #$20
 .later
     SEP #$20 : LDA.b #$01 : STA.b $14 : REP #$20
@@ -410,3 +413,20 @@ LiveKillItems:
 .next
     DEX : BPL -
     RTS
+
+; A partner's torch (smz_torch_play): $7F7AF0 = $C0 | t asks for torch t of the room to be lit with the game's own
+; Dungeon_LightTorch ($01:F3EA), in the dungeon module at submodule 0; it is cleared once done.
+LiveTorch:
+    PHP
+    SEP #$30
+    LDA.l $7F7AF0 : BEQ .out
+    LDA.l $7E0010 : CMP.b #$07 : BNE .out
+    LDA.l $7E0011 : BNE .out
+    LDA.l $7F7AF0 : STA.l $7E0333
+    LDA.b #$00 : STA.l $7F7AF0
+    PHB : PHK : PLB
+    JSL $81F3EA
+    PLB
+.out
+    PLP
+    RTL
