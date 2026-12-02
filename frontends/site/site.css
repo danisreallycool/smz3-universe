@@ -80,6 +80,7 @@ img { display: block; }
 .nav .btn { min-height: 40px; padding: 8px 14px; }
 .btn-icon { width: 40px; padding: 0 !important; }
 .btn-icon svg { width: 20px; height: 20px; }
+.btn-github svg { flex: none; }
 
 /* Main */
 .main { flex: 1 0 auto; width: 100%; padding-top: 48px; padding-bottom: 64px; display: flex; flex-direction: column; gap: 40px; }
