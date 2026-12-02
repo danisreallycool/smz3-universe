@@ -16,9 +16,8 @@ Only with the owner's yes for that version (CLAUDE.md). The steps, in order:
    a few windows before installing it. If the proof rules changed, rebuild `smz3check` with
    `server/ladder/build-check.sh` the same way. Restart the `smz3` service: `/api/version` then reports the new tag at
    once (it asks GitHub at most every 15 minutes otherwise).
-5. smz3.com. Add the new version at the top of Recent releases in `frontends/site/index.html` (link, date, one line on
-   what changed). `frontends/site/deploy.sh` (with `SMZ3_SITE_HOST`) puts the site up and writes `changelog.json` from
-   every tagged version's notes, so the Changelog page gets the new version. Downloads relabel themselves: the page
+5. smz3.com. `frontends/site/deploy.sh` (with `SMZ3_SITE_HOST`) puts the site up and writes `changelog.json` from
+   every tagged version's notes, so the changelog at the end of Downloads gets the new version. Downloads relabel themselves: the page
    reads the tag from `/api/version` and points each button at that release's file, hiding a button whose file the
    release does not have.
 6. Browser version. `frontends/web/build.sh` from the tag, then `tools/web-deploy.sh` (with `SMZ3_WEB_HOST`).
