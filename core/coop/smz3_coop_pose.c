@@ -73,6 +73,57 @@ void smz_objs_gate(const SmzPoses *ps, uint8_t *w, size_t len, int my_seat, uint
     w[0x17B90] = (uint8_t)near;
 }
 
+/* The sounds the player and their items make (zelda3 player.c and ancilla.c), by port: enemies' are not sent. */
+static const uint64_t SFX_PORT2 = 1ull << 0x05 | 1ull << 0x08 | 1ull << 0x09 | 1ull << 0x0A | 1ull << 0x0C | 1ull << 0x0E |
+    1ull << 0x10 | 1ull << 0x12 | 1ull << 0x13 | 1ull << 0x14 | 1ull << 0x15 | 1ull << 0x1A | 1ull << 0x1B | 1ull << 0x1C |
+    1ull << 0x1D | 1ull << 0x20 | 1ull << 0x21 | 1ull << 0x22 | 1ull << 0x23 | 1ull << 0x24 | 1ull << 0x25 | 1ull << 0x26 |
+    1ull << 0x28 | 1ull << 0x2A | 1ull << 0x2C | 1ull << 0x30 | 1ull << 0x31 | 1ull << 0x32 | 1ull << 0x33 | 1ull << 0x35 |
+    1ull << 0x37 | 1ull << 0x3C;
+static const uint64_t SFX_PORT3 = 1ull << 0x01 | 1ull << 0x03 | 1ull << 0x0A | 1ull << 0x0D | 1ull << 0x0F | 1ull << 0x13 |
+    1ull << 0x1B | 1ull << 0x1E | 1ull << 0x1F | 1ull << 0x23 | 1ull << 0x2A | 1ull << 0x2B | 1ull << 0x2D | 1ull << 0x2E |
+    1ull << 0x30 | 1ull << 0x32;
+
+int smz_sfx_mine(SmzPoses *p, uint8_t *w, size_t len, uint8_t msg[SMZ_FAST_MAX], int msg_len)
+{
+    if (len < 0x18000) return msg_len;
+    int k = w[0x17AD0] > SMZ_SFX_N ? SMZ_SFX_N : w[0x17AD0];
+    w[0x17AD0] = 0;
+    if (!msg_len) { msg[0] = SMZ_FAST_SOUND; msg[1] = 0; }
+    for (int i = 0; i < k; i++) {
+        int port = w[0x17AD1 + 2 * i], v = w[0x17AD2 + 2 * i], e;
+        for (e = 0; e < p->echo_n; e++) if (p->echo[e][0] == port && p->echo[e][1] == v) break;
+        if (e < p->echo_n) { p->echo[e][2] = 0xFF; continue; }   /* a partner's sound this host played */
+        uint64_t ok = port == 2 ? SFX_PORT2 : port == 3 ? SFX_PORT3 : 0;
+        if (!(ok >> (v & 0x3F) & 1) || msg[1] >= SMZ_SFX_N || !shown_now(w)) continue;
+        msg[2 + 2 * msg[1]] = (uint8_t)port; msg[3 + 2 * msg[1]] = (uint8_t)(v & 0x3F); msg[1]++;
+    }
+    int keep = 0;   /* each played sound is looked for in the ring for two frames */
+    for (int e = 0; e < p->echo_n; e++) if (p->echo[e][2] < 1) { memcpy(p->echo[keep], p->echo[e], 3); p->echo[keep++][2]++; }
+    p->echo_n = keep;
+    return msg[1] ? 2 + 2 * msg[1] : 0;
+}
+
+void smz_sfx_play(SmzPoses *p, uint8_t *w, size_t len, int my_seat, uint32_t now)
+{
+    if (len < 0x18000) return;
+    for (int s = 0; s < 4; s++) {
+        if (s == my_seat || !p->sfx_n[s]) continue;
+        if (p->sfx_off || !smz_pose_near(p, s, w, now)) { p->sfx_n[s] = 0; continue; }
+        int x, y, keep = 0;
+        smz_pose_at(p, s, now, &x, &y);
+        int d = (uint16_t)(x - (rd16(w, 0xE2) + 80)), pan = d >= 80 ? ((int16_t)d >= 0 ? 0x40 : 0x80) : 0;   /* CalculateSfxPan */
+        for (int i = 0; i < p->sfx_n[s]; i++) {
+            uint8_t *q = p->sfx[s][i];
+            int at = q[0] == 2 ? 0x12E : 0x12F;
+            if (!w[at] && p->echo_n < SMZ_SFX_N) {
+                w[at] = (uint8_t)(q[1] | pan);
+                p->echo[p->echo_n][0] = q[0]; p->echo[p->echo_n][1] = w[at]; p->echo[p->echo_n++][2] = 0;
+            } else if (!q[2]++) memcpy(p->sfx[s][keep++], q, 3);   /* the game's own sound first: one frame later, or never */
+        }
+        p->sfx_n[s] = keep;
+    }
+}
+
 int smz_fast_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
 {
     if (n < 2 || n > SMZ_FAST_MAX + 1 || in[0] >= 4) return 0;
@@ -84,6 +135,13 @@ int smz_fast_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
             if (n - 1 < SMZ_OBJS_ENTRIES || m[SMZ_OBJS_COUNT] > SMZ_OBJS_N || n - 1 < SMZ_OBJS_ENTRIES + 5 * m[SMZ_OBJS_COUNT]) return 0;
             memcpy(p->objs[s], m, (size_t)n - 1); p->objs_len[s] = n - 1; p->objs_at[s] = now ? now : 1;
         }
+        if (kind == SMZ_FAST_SOUND && n - 1 >= 2 && n - 1 >= 2 + 2 * m[1])
+            for (int i = 0; i < m[1] && p->sfx_n[s] < SMZ_SFX_N; i++) {
+                int port = m[2 + 2 * i];
+                if (port != 2 && port != 3) continue;
+                uint8_t *q = p->sfx[s][p->sfx_n[s]++];
+                q[0] = (uint8_t)port; q[1] = m[3 + 2 * i] & 0x3F; q[2] = 0;
+            }
         return kind;
     }
     if (n - 1 < SMZ_POSE_ENTRIES || n - 1 > SMZ_POSE_MAX || m[SMZ_POSE_COUNT] > SMZ_POSE_N || n - 1 < SMZ_POSE_ENTRIES + 5 * m[SMZ_POSE_COUNT]) return 0;

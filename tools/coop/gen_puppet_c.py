@@ -9,11 +9,13 @@ ASAR = os.environ.get('ASAR', 'asar')
 SIZE = 0x200000
 NMI_SITE, NMI_ORIG = 0x0B62, bytes([0xA9, 0x01, 0x8D, 0x0B, 0x42])   # $00:8B62 LDA #$01 : STA $420B
 ANC_SITE, ANC_ORIG = 0x30394, bytes([0x22, 0x42, 0x82, 0x88])         # $06:8394 JSL Ancilla_Main
+SFX_SITE, SFX_ORIG = 0x011E, bytes([0xAD, 0x2E, 0x01, 0x8D, 0x42, 0x21])  # $00:811E LDA $012E : STA $2142
 CHAIN = bytes([0x22, 0x00, 0x80, 0xA1])                               # the placeholder JSL $A18000
 
 blank = bytearray(SIZE)
 blank[NMI_SITE:NMI_SITE + 5] = NMI_ORIG
 blank[ANC_SITE:ANC_SITE + 4] = ANC_ORIG
+blank[SFX_SITE:SFX_SITE + 6] = SFX_ORIG
 with tempfile.TemporaryDirectory() as tmp:
     rom = os.path.join(tmp, 'blank.sfc')
     open(rom, 'wb').write(blank)

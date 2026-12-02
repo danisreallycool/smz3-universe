@@ -29,6 +29,8 @@ enum {
  * with the camera they were drawn with: camera x, y, how many, then each entry: x (low 8 bits), y, char, attributes,
  * high bits (bit 0 x's 9th bit, bit 1 size). The item held up on an item get is left out: its tiles are each game's own. */
 enum { SMZ_OBJS_CAMX = 1, SMZ_OBJS_CAMY = 3, SMZ_OBJS_COUNT = 5, SMZ_OBJS_ENTRIES = 6, SMZ_OBJS_N = 23, SMZ_OBJS_STALE_MS = 150 };
+/* Sounds (kind 5): how many, then (port, id) pairs: port 2 is $012E, port 3 $012F, the id without its pan bits. */
+enum { SMZ_SFX_N = 8 };
 
 typedef struct {
     uint8_t of[4][SMZ_POSE_MAX];
@@ -41,6 +43,11 @@ typedef struct {
     uint8_t objs[4][SMZ_FAST_MAX];
     int objs_len[4];
     uint32_t objs_at[4];
+    uint8_t sfx[4][SMZ_SFX_N][3];   /* each seat's sounds to play here: port, id, frames waited */
+    int sfx_n[4];
+    uint8_t echo[SMZ_SFX_N][3];     /* the sounds this host played for partners (port, byte, age): not sent back */
+    int echo_n;
+    int sfx_off;                    /* the player turned partner sounds off */
 } SmzPoses;
 
 void smz_pose_reset(SmzPoses *p);
@@ -52,6 +59,11 @@ int smz_fast_in(SmzPoses *p, const uint8_t *msg, int len, uint32_t now_ms);
 int smz_objs_mine(const uint8_t *wram, size_t len, uint8_t out[SMZ_FAST_MAX]);
 /* Tells the ROM's objects hook whether to mark the ancillae's entries next frame: only while a partner is near. */
 void smz_objs_gate(const SmzPoses *p, uint8_t *wram, size_t len, int my_seat, uint32_t now_ms);
+/* After every frame: empties the ROM's sound ring ($7F7AD0) and adds the player's own sounds to the kind 5 message being
+ * gathered in msg (msg_len 0 starts one). Returns its new length, 0 while it holds none. */
+int smz_sfx_mine(SmzPoses *p, uint8_t *wram, size_t len, uint8_t msg[SMZ_FAST_MAX], int msg_len);
+/* After every frame: the near partners' sounds go into $012E / $012F, panned by where the partner stands. */
+void smz_sfx_play(SmzPoses *p, uint8_t *wram, size_t len, int my_seat, uint32_t now_ms);
 /* Whether seat s has a fresh pose shown in the place this work RAM's Link is in. */
 int smz_pose_near(const SmzPoses *p, int s, const uint8_t *wram, uint32_t now_ms);
 /* The seat's position now, gliding from the message before to the latest over the gap between them. */

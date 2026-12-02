@@ -127,8 +127,8 @@ static int co_where[5], co_shown;
 /* The fast channel (/api/coop/ws) for the puppets: core/coop/smz3_coop_pose.h */
 static char fast_room[8];
 static int fast_on;                                   /* a run is on: the channel thread keeps connected */
-static uint8_t pose_mine[SMZ_POSE_MAX], objs_mine[SMZ_FAST_MAX];
-static int mine_len, objs_len;
+static uint8_t pose_mine[SMZ_POSE_MAX], objs_mine[SMZ_FAST_MAX], sfx_mine[SMZ_FAST_MAX];
+static int mine_len, objs_len, sfx_len;   /* sfx_mine gathers the sounds until the channel sends them */
 static SmzPoses poses_of;
 /* The partners drawn over the picture (core/coop/smz3_coop_draw.h) */
 static SmzDraw draw_of;
@@ -236,6 +236,8 @@ void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
             if (n) mine_len = n;
             objs_len = smz_objs_mine(wram, len, objs_mine);
             smz_objs_gate(&poses_of, wram, len, co.seat, smz3_ws_ms());
+            sfx_len = smz_sfx_mine(&poses_of, wram, len, sfx_mine, sfx_len);
+            smz_sfx_play(&poses_of, wram, len, co.seat, smz3_ws_ms());
             if (len > 0x17700) wram[0x17700] = 0;   /* coop_draw draws the partners: the ROM's puppet stays off */
             smz_draw_frame_end(&draw_of, wram, len);
         }
@@ -260,12 +262,13 @@ static void fast_step(void)
         int on = fast_on && co.on && co.seat >= 0 && fast_room[0] && tok[0];
         char key[128];
         snprintf(key, sizeof key, "%s/%d", tok, co.seat);
-        uint8_t mine[SMZ_POSE_MAX], objs[SMZ_FAST_MAX];
-        int mlen = mine_len, olen = objs_len;
+        uint8_t mine[SMZ_POSE_MAX], objs[SMZ_FAST_MAX], sfx[SMZ_FAST_MAX];
+        int mlen = mine_len, olen = objs_len, slen = 0;
         memcpy(mine, pose_mine, (size_t)mlen);
         memcpy(objs, objs_mine, (size_t)olen);
-        unlock();
         uint32_t now = smz3_ws_ms();
+        if (ws && mlen > 0 && now - sent >= SMZ_POSE_MS) { slen = sfx_len; memcpy(sfx, sfx_mine, (size_t)slen); sfx_len = 0; }   /* with the next pose */
+        unlock();
         if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
         if (!ws && on && now - retry > 3000) {
             retry = now;
@@ -283,7 +286,8 @@ static void fast_step(void)
                 { lock(); smz_fast_in(&poses_of, in, n, now); unlock(); }
             int due = mlen > 0 && now - sent >= SMZ_POSE_MS, some = olen > SMZ_OBJS_ENTRIES;
             int send_objs = due && olen > 0 && (some || objs_had);
-            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0) || (send_objs && smz3_ws_send(ws, objs, (size_t)olen) < 0)) { smz3_ws_close(ws); ws = NULL; }
+            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0) || (send_objs && smz3_ws_send(ws, objs, (size_t)olen) < 0) ||
+                (slen && smz3_ws_send(ws, sfx, (size_t)slen) < 0)) { smz3_ws_close(ws); ws = NULL; }
             else if (due) { sent = now; if (send_objs) objs_had = some; }
         }
     }

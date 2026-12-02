@@ -21,6 +21,9 @@ org $808B62
 org $868394
     JSL AncillaOam
 
+org $80811E
+    JSL SfxRing : NOP #2
+
 org $B88000
 GiveHook:
     PHP
@@ -210,4 +213,5 @@ PuppetNMI:
 incsrc "live_open.asm"
 incsrc "map_partners.asm"
 incsrc "ancilla_oam.asm"
+incsrc "sfx_ring.asm"
 incsrc "puppet_marker_tiles.asm"
