@@ -114,13 +114,14 @@
 
   // ---------- routes ----------
   const panels = [...document.querySelectorAll('.panels > .panel')];
-  const PANEL_OF = { '': 'games', about: 'about', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'faq', credits: 'credits', changelog: 'changelog' };
+  const PANEL_OF = { '': 'games', about: 'about', downloads: 'downloads', ladder: 'ladder', rankings: 'ladder', faq: 'about', credits: 'credits', changelog: 'changelog' };
 
   function parse(loc) {
     const parts = loc.pathname.replace(/\/+$/, '').split('/').filter(Boolean);
     const panel = PANEL_OF[parts[0] || ''];
     if (!panel) return { panel: 'games', home: true };
     const r = { panel, home: !parts.length };
+    if (parts[0] === 'faq') r.anchor = 'faq';   // the FAQ is the last section of What is this?
     if (panel === 'ladder') {
       r.game = gameOf(parts[1]) ? parts[1] : 'smz3';
       const q = new URLSearchParams(loc.search);
@@ -132,6 +133,7 @@
     return r;
   }
   function pathOf(r) {
+    if (r.anchor) return '/' + r.anchor;
     if (r.panel !== 'ladder') return r.home ? '/' : '/' + r.panel;
     const q = new URLSearchParams();
     for (const k of ['table', 'week', 'month', 'window']) if (r[k]) q.set(k, r[k]);
@@ -150,10 +152,11 @@
     });
     const g = r.game && gameOf(r.game);
     document.title = r.panel === 'ladder' ? (g ? g.name + ' ladder' : 'Ladder') + ' · SMZ3 Universe'
-      : r.home ? 'SMZ3 Universe' : (r.panel === 'faq' ? 'FAQ' : r.panel === 'about' ? 'What is this?' : r.panel[0].toUpperCase() + r.panel.slice(1)) + ' · SMZ3 Universe';
+      : r.home ? 'SMZ3 Universe' : (r.anchor === 'faq' ? 'FAQ' : r.panel === 'about' ? 'What is this?' : r.panel[0].toUpperCase() + r.panel.slice(1)) + ' · SMZ3 Universe';
     if (r.panel === 'ladder') showLadder();
     if (r.panel === 'changelog') loadChangelog();
-    if (scroll) window.scrollTo(0, 0);
+    if (r.anchor) requestAnimationFrame(() => $(r.anchor).scrollIntoView());
+    else if (scroll) window.scrollTo(0, 0);
   }
   function go(r, opts) {
     const url = pathOf(r);
