@@ -80,12 +80,12 @@ module.exports = function goals(ctx) {
 
   // Totals per key over the month's runs (online ones only when the catalog says so), and the daily challenges finished.
   function totals(m, cat, install) {
-    const all = {}, mine = {}, ok = verified(m);
+    const all = {}, mine = {};
     for (const [inst, runs] of Object.entries(db.runs[m] || {}))
       for (const r of Object.values(runs)) {
         if (cat.onlineOnly && !r.online) continue;
         for (const [k, v] of Object.entries(r.counts)) {
-          if (ok.has(inst)) all[k] = (all[k] || 0) + v;   // made-up installs move no world total
+          all[k] = (all[k] || 0) + v;   // every install moves the world total (a report is capped by pace and perRun)
           if (inst === install) mine[k] = (mine[k] || 0) + v;
         }
       }
