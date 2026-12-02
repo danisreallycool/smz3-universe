@@ -123,10 +123,18 @@ index 970484a..4ac02c5 100644
          snprintf(output, bufferSize, "%s/%s/%s%s", settings3DS.RootDir, targetDir, basename, extension);
      } 
 diff --git a/source/3dsgpu.h b/source/3dsgpu.h
-index 591688c..0eb3100 100644
+index 591688c..9dc0168 100644
 --- a/source/3dsgpu.h
 +++ b/source/3dsgpu.h
-@@ -118,6 +118,7 @@ typedef enum
+@@ -104,6 +104,7 @@ typedef enum
+ 	SNES_MODE7_TILE_0,
+ 	SNES_TILE_CACHE,
+     SNES_MODE7_TILE_CACHE,
++    SNES_COOP,               // SMZ3 co-op: the partners' pieces, filled each frame (smz3coop.cpp)
+     
+     // --- UI Textures ---
+     UI_OVERLAY,
+@@ -118,6 +119,7 @@ typedef enum
      UI_RA_INDICATOR_TEXT,    // RA indicators: progress value + overflow count
      UI_RA_PROGRESS_BADGE,    // RA progress indicator: 64x64 badge
      UI_RA_CHALLENGE_BADGE,   // RA challenge indicator: atlas of 64x64 badges
@@ -320,6 +328,45 @@ index d4fca8e..f62115c 100644
  	}
  
      // instead of starting NDSP, we continue to mix 
+diff --git a/source/3dsimpl_gpu.cpp b/source/3dsimpl_gpu.cpp
+index 456e211..6ac0292 100644
+--- a/source/3dsimpl_gpu.cpp
++++ b/source/3dsimpl_gpu.cpp
+@@ -7,6 +7,7 @@
+ #include "3dsimpl.h"
+ #include "3dsimpl_gpu.h"
+ #include "3dslog.h"
++#include "smz3coop.h"
+ 
+ SGPU3DSExtended GPU3DSExt;
+ 
+@@ -334,11 +335,17 @@ void gpu3dsDrawLayers(SLayerList *list) {
+         GPU3DS.currentRenderState.target = (SGPU_TARGET_ID)i;
+ 
+         bool sub = i == TARGET_SNES_SUB;
++        bool partnersDrawn = sub;   // co-op partners go on the main screen before color math and brightness
+ 
+         for (int j = 0; j < list->layersTotalByTarget[i]; j++) {
+             LAYER_ID id = list->layersByTarget[i][j];
+             SLayer *layer = &list->layers[id];
+ 
++            if (!partnersDrawn && id >= LAYER_COLOR_MATH) {
++                partnersDrawn = true;
++                if (smzCoopDrawOn) smzCoopDrawPartners();
++            }
++
+             int from = layer->sectionsOffset + (sub ? 0 : layer->sectionsByTarget[TARGET_SNES_SUB]);
+             int to = from + layer->sectionsByTarget[i];
+ 
+@@ -360,6 +367,8 @@ void gpu3dsDrawLayers(SLayerList *list) {
+                 gpu3dsDrawVerticalSectionLayer(layer, from, to);
+             }
+         }
++
++        if (!partnersDrawn && smzCoopDrawOn) smzCoopDrawPartners();
+     }
+ }
+ 
 diff --git a/source/3dsinput.cpp b/source/3dsinput.cpp
 index c8b5241..d7673cd 100644
 --- a/source/3dsinput.cpp
@@ -1024,10 +1071,18 @@ index 1d42d20..d9202b8 100644
          {
              lineStart[strLineCount] = curStartPos;
 diff --git a/source/3dsutils.cpp b/source/3dsutils.cpp
-index 9688a80..c195f76 100644
+index 9688a80..384c78d 100644
 --- a/source/3dsutils.cpp
 +++ b/source/3dsutils.cpp
-@@ -176,6 +176,7 @@ const char* utils3dsTextureIDToString(SGPU_TEXTURE_ID id) {
+@@ -164,6 +164,7 @@ const char* utils3dsTextureIDToString(SGPU_TEXTURE_ID id) {
+         case SNES_MODE7_TILE_0:         return "m7 zero";
+         case SNES_TILE_CACHE:           return "tile cache";
+         case SNES_MODE7_TILE_CACHE:     return "m7 tile cache";
++        case SNES_COOP:                 return "coop";
+         case UI_OVERLAY:                return "overlay";
+         case UI_BG_GAME:                return "bg game";
+         case UI_BG_SECOND:              return "bg second";
+@@ -176,6 +177,7 @@ const char* utils3dsTextureIDToString(SGPU_TEXTURE_ID id) {
          case UI_RA_INDICATOR_TEXT:      return "ra indicator text";
          case UI_RA_PROGRESS_BADGE:      return "ra progress badge";
          case UI_RA_CHALLENGE_BADGE:     return "ra challenge badge";
@@ -1367,10 +1422,10 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
 new file mode 100644
-index 0000000..623b76c
+index 0000000..94b2745
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,387 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1383,9 +1438,16 @@ index 0000000..623b76c
 +extern "C" {
 +#include "smz3_coop.h"
 +#include "smz3_coop_pose.h"
++#include "smz3_coop_draw.h"
 +#include "smz3_ws.h"
 +#include "smz3_state.h"
 +}
++
++#include "snes9x.h"
++#include "memmap.h"
++#include "ppu.h"
++#include "3dsgpu.h"
++#include "3dsimpl_gpu.h"
 +
 +#define COOP_SOC 0x100000   // the soc:u buffer, as the S1 spike measured it on hardware
 +
@@ -1395,11 +1457,18 @@ index 0000000..623b76c
 +static int coWhere[5], coShown;
 +
 +static char fastRoom[8];
-+static uint8_t poseMine[SMZ_POSE_MAX];
-+static int mineLen;
++static uint8_t poseMine[SMZ_POSE_MAX], objsMine[SMZ_FAST_MAX], sfxMine[SMZ_FAST_MAX], cellsMine[SMZ_FAST_MAX], torchMine[SMZ_TORCH_LEN];
++static int mineLen, objsLen, sfxLen, cellsLen, torchLen;   // sounds, cells and torches wait for the channel's next send
 +static SmzPoses poses;
 +static Thread fastThread;
 +static volatile bool fastRun;
++
++static SmzDraw draw;
++static SmzPiece pieces[SMZ_PIECES];
++static const uint8_t *coRom;
++static size_t coRomLen;
++static int lookTunic, lookLabel = 1, showNames = 1;
++bool smzCoopDrawOn;
 +
 +static void lock() { if (!gLockReady) { LightLock_Init(&gLock); gLockReady = true; } LightLock_Lock(&gLock); }
 +static void unlock() { LightLock_Unlock(&gLock); }
@@ -1420,19 +1489,25 @@ index 0000000..623b76c
 +
 +    smz3_ws *ws = NULL;
 +    u32 sent = 0, retry = 0;
-+    bool tried = false;
++    bool tried = false, objsHad = false;   // the last objects message had some: one empty one follows when they stop
 +    char want[128] = "", tok[96];
-+    uint8_t in[SMZ3_WS_MAX], mine[SMZ_POSE_MAX];
++    uint8_t in[SMZ3_WS_MAX], mine[SMZ_POSE_MAX], objs[SMZ_FAST_MAX], sfx[SMZ_FAST_MAX], cells[SMZ_FAST_MAX], torch[SMZ_TORCH_LEN];
 +    while (fastRun) {
 +        smzRaceToken(tok, sizeof tok);   // the relay takes the room's token, not the code and seat
 +        lock();
 +        bool on = co.on && co.seat >= 0 && fastRoom[0] && tok[0];
 +        char key[128];
 +        snprintf(key, sizeof key, "%s/%d/%s", fastRoom, co.seat, tok);
-+        int mlen = mineLen;
++        int mlen = mineLen, olen = objsLen, slen = 0, clen = 0, tlen = 0;
 +        memcpy(mine, poseMine, (size_t)mlen);
-+        unlock();
++        memcpy(objs, objsMine, (size_t)olen);
 +        u32 now = smz3_ws_ms();
++        if (ws && mlen > 0 && now - sent >= SMZ_POSE_MS) {   // with the next pose
++            slen = sfxLen; memcpy(sfx, sfxMine, (size_t)slen); sfxLen = 0;
++            clen = cellsLen; memcpy(cells, cellsMine, (size_t)clen); cellsLen = 0;
++            tlen = torchLen; memcpy(torch, torchMine, (size_t)tlen); torchLen = 0;
++        }
++        unlock();
 +        if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
 +        if (!ws && on && (!tried || now - retry > 3000)) {
 +            tried = true;
@@ -1445,9 +1520,12 @@ index 0000000..623b76c
 +        if (ws) {
 +            int n;
 +            while ((n = smz3_ws_poll(ws, in, sizeof in)) > 0) { lock(); smz_fast_in(&poses, in, n, now); unlock(); }
-+            bool due = now - sent >= SMZ_POSE_MS && mlen > 0;
-+            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
-+            else if (due) sent = now;
++            bool due = now - sent >= SMZ_POSE_MS && mlen > 0, some = olen > SMZ_OBJS_ENTRIES;
++            bool sendObjs = due && olen > 0 && (some || objsHad);
++            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0) || (sendObjs && smz3_ws_send(ws, objs, (size_t)olen) < 0) ||
++                (slen && smz3_ws_send(ws, sfx, (size_t)slen) < 0) || (clen && smz3_ws_send(ws, cells, (size_t)clen) < 0) ||
++                (tlen && smz3_ws_send(ws, torch, (size_t)tlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
++            else if (due) { sent = now; if (sendObjs) objsHad = some; }
 +        }
 +        svcSleepThread(10 * 1000 * 1000LL);
 +    }
@@ -1460,8 +1538,13 @@ index 0000000..623b76c
 +    lock();
 +    snprintf(fastRoom, sizeof fastRoom, "%s", room ? room : "");
 +    smz_pose_reset(&poses);
-+    mineLen = 0;
++    smz_draw_reset(&draw);
++    mineLen = objsLen = sfxLen = cellsLen = torchLen = 0;
++    coRom = rom;
++    coRomLen = rom ? len : 0;
++    smzCoopDrawOn = false;
 +    smz_coop_reset(&co, -1, 1, rom, rom ? len : 0);   // the seat and the room's rupee rule come with the first poll
++    co.my_tunic = lookTunic; co.my_label = lookLabel;
 +    co.on = rom != NULL;
 +    coShown = 0;
 +    memset(coWhere, 0, sizeof coWhere);
@@ -1478,6 +1561,9 @@ index 0000000..623b76c
 +    lock();
 +    co.on = 0;
 +    co.rom = NULL;
++    coRom = NULL;
++    coRomLen = 0;
++    smzCoopDrawOn = false;
 +    unlock();
 +    if (fastThread) {
 +        fastRun = false;
@@ -1495,10 +1581,22 @@ index 0000000..623b76c
 +    if (co.on && wram) {
 +        smz_coop_frame(&co, wram, len, t);
 +        smz_coop_where(wram, len, coWhere);
-+        if (smz3_z3_alone()) {   // Link's puppet, in ALttP alone only: SMZ3's ROM has no puppet code, and $7F is SM's while it runs
++        smzCoopDrawOn = smz3_z3_alone();   // ALttP alone only: SMZ3's ROM has no co-op code, and $7F is SM's while it runs
++        if (smzCoopDrawOn) {
 +            int n = smz_pose_mine(wram, len, poseMine);
 +            if (n) mineLen = n;
-+            smz_pose_apply(&poses, wram, len, co.seat, smz3_ws_ms());
++            u32 now = smz3_ws_ms();
++            objsLen = smz_objs_mine(wram, len, objsMine);
++            smz_objs_gate(&poses, wram, len, co.seat, now);
++            sfxLen = smz_sfx_mine(&poses, wram, len, sfxMine, sfxLen);
++            smz_sfx_play(&poses, wram, len, co.seat, now);
++            cellsLen = smz_cells_mine(&poses, wram, len, cellsMine, cellsLen);
++            smz_cells_play(&poses, wram, len);
++            int tl = smz_torch_mine(&poses, wram, len, torchMine, now);
++            if (tl) torchLen = tl;
++            smz_torch_play(&poses, wram, len, co.seat, now);
++            if (len > 0x17700) wram[0x17700] = 0;   // smzCoopDrawPartners draws the partners: the ROM's puppet stays off
++            smz_draw_frame_end(&draw, wram, len);
 +        }
 +    }
 +    unlock();
@@ -1511,7 +1609,10 @@ index 0000000..623b76c
 +    int k = snprintf(out, cap, "\"esince\":%lld,\"events\":", co.on ? co.since : 0LL);
 +    if (!co.on || smz_coop_events_json(&co, out + k, cap - k, count) < 0) { k += snprintf(out + k, cap - k, "[]"); *count = 0; }
 +    else k += (int)strlen(out + k);
-+    if (co.on) snprintf(out + k, cap - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", coWhere[0], coWhere[1], coWhere[2], coWhere[3], coWhere[4]);
++    if (co.on) {
++        k += snprintf(out + k, cap - k, ",\"where\":{\"g\":%d,\"w\":%d,\"a\":%d,\"x\":%d,\"y\":%d}", coWhere[0], coWhere[1], coWhere[2], coWhere[3], coWhere[4]);
++        if (k < (int)cap) smz_coop_me_json(&co, out + k, cap - k);
++    }
 +    unlock();
 +}
 +
@@ -1584,12 +1685,140 @@ index 0000000..623b76c
 +    unlock();
 +    return n;
 +}
++
++void smzCoopSetLook(int tunic, int label, int names)
++{
++    lock();
++    co.my_tunic = lookTunic = tunic; co.my_label = lookLabel = label; showNames = names;
++    unlock();
++}
++
++// Sends this player's Link block once the room has none for them, and fetches the partners' blocks that are missing.
++void smzCoopSprites(SmzCoopHttp http)
++{
++    static char *b64;
++    static u64 upAt, getAt[4];
++    enum { CAP = SMZ_LINK_B64 + 64 };   // a block's base64 (~38.4 KB) and the answer's terminator
++    if (!b64 && !(b64 = (char *)malloc(CAP))) return;
++    char tok[100], path[200], hash[4][20], ans[96];
++    smzRaceToken(tok, sizeof tok);
++    u64 now = osGetTime();
++    lock();
++    bool on = co.on && co.seat >= 0 && tok[0] && coRom && smz3_z3_alone();
++    bool up = on && !co.sprite[co.seat][0] && (!upAt || now - upAt > 10000);
++    int want = on ? smz_draw_wanted(&draw, &co) : 0;
++    memcpy(hash, co.sprite, sizeof hash);
++    if (up && !smz_draw_my_block_b64(coRom, coRomLen, b64, CAP)) up = false;
++    unlock();
++    if (up) {
++        upAt = now;
++        snprintf(path, sizeof path, "/api/coop/sprite?token=%s", tok);
++        http("POST", path, b64, ans, sizeof ans);
++    }
++    for (int s = 0; s < 4; s++) {
++        if (!(want >> s & 1) || (getAt[s] && now - getAt[s] < 5000)) continue;
++        getAt[s] = now;
++        snprintf(path, sizeof path, "/api/coop/sprite?token=%s&seat=%d", tok, s);
++        if (http("GET", path, NULL, b64, CAP) != 200) continue;
++        lock();
++        smz_draw_take_block(&draw, s, hash[s], b64);
++        unlock();
++    }
++}
++
++#define ATLAS_W 256   // 16 x 8 slots of 16 x 16, one a piece
++#define ATLAS_H 128
++
++static bool atlasReady()
++{
++    static bool tried, ok;
++    if (tried) return ok;
++    tried = true;
++    const SGPUTextureConfig cfg = { GPU_TEXTURE_MAG_FILTER(GPU_NEAREST) | GPU_TEXTURE_MIN_FILTER(GPU_NEAREST) | GPU_TEXTURE_WRAP_S(GPU_CLAMP_TO_BORDER) | GPU_TEXTURE_WRAP_T(GPU_CLAMP_TO_BORDER),
++                                    SNES_COOP, GPU_RGBA5551, ATLAS_W, ATLAS_H };
++    ok = gpu3dsAllocLinearTexture(&GPU3DS.textures[SNES_COOP], &cfg);
++    return ok;
++}
++
++// A texel's place in the tiled texture, rows counted from the top as the tile cache lays them (3dsimpl_tilecache.cpp).
++static inline u32 atlasAt(u32 u, u32 v)
++{
++    u32 r = ATLAS_H - 1 - v, x = u & 7, y = r & 7;
++    return ((r >> 3) * (ATLAS_W >> 3) + (u >> 3)) * 64 + ((x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2 | (x & 4) << 2 | (y & 4) << 3);
++}
++
++// Each piece is a quad through the tile shader, at the depth S9xDrawOBJSHardware gives an OBJ of the piece's priority,
++// (p + 1) * 3 (gfxhw.cpp), so the game's layers in front of it hide it. Nothing writes depth, as on PC.
++void smzCoopDrawPartners(void)
++{
++    lock();
++    int n = co.on && coRom && smz3_z3_alone() && Memory.RAM && Memory.VRAM
++            ? smz_draw_partners(&draw, &co, &poses, Memory.RAM, 0x20000, Memory.VRAM, (const uint16_t *)PPU.CGDATA, coRom, coRomLen, 1,
++                                showNames, smz3_ws_ms(), pieces, SMZ_PIECES)
++            : 0;
++    unlock();
++    if (n <= 0 || !atlasReady()) return;
++    if (n > (ATLAS_W / 16) * (ATLAS_H / 16)) n = (ATLAS_W / 16) * (ATLAS_H / 16);
++
++    SVertexList *vl = &GPU3DS.vertices[VBO_SCENE_TILE];
++    int first = vl->from + vl->count, room = (int)(vl->sizeInBytes / 2 / vl->vertexSize) - first;
++    if (room < 2 * n) return;
++
++    u16 *tex = (u16 *)GPU3DS.textures[SNES_COOP].tex.data;
++    int hiShift = GPU3DSExt.render2x.enabled ? 1 : 0, lines = PPU.ScreenHeight < 240 ? PPU.ScreenHeight : 239;
++    u8 mode[SMZ_PIECES];
++    int quads = 0;
++    for (int i = 0; i < n; i++) {
++        const SmzPiece *pc = pieces + i;
++        int su = (i % (ATLAS_W / 16)) * 16, sv = (i / (ATLAS_W / 16)) * 16;
++        int y0 = pc->y, y1 = pc->y + pc->h, v0 = 0;
++        if (y0 < 0) { v0 = -y0; y0 = 0; }
++        if (y1 > lines) y1 = lines;
++        if (y1 <= y0 || pc->x >= 256 || pc->x + pc->w <= 0) continue;
++        for (int py = v0; py < v0 + (y1 - y0); py++)
++            for (int px = 0; px < pc->w; px++) {
++                u32 c = pc->px[py * 16 + px];
++                tex[atlasAt(su + px, sv + py)] = (u16)(((c >> 19) & 31) << 11 | ((c >> 11) & 31) << 6 | ((c >> 3) & 31) << 1 | (c >> 24 ? 1 : 0));
++            }
++        int depth = (pc->prio + 1) * 3 * 256;
++        gpu3dsAddTileVertexes(pc->x << hiShift, y0 + depth, (pc->x + pc->w) << hiShift, y1 + depth,
++                              su, sv + v0, su + pc->w, sv + v0 + (y1 - y0), 0);
++        mode[quads++] = pc->flags & SMZ_PIECE_LABEL ? 2 : pc->flags & SMZ_PIECE_UNDER_LINK ? 1 : 0;
++    }
++    vl->from += vl->count;
++    vl->count = 0;
++    if (!quads) return;
++    GSPGPU_FlushDataCache(tex, GPU3DS.textures[SNES_COOP].tex.size);
++
++    SGPURenderState saved = GPU3DS.currentRenderState;
++    SGPURenderState *st = &GPU3DS.currentRenderState;
++    st->target = TARGET_SNES_MAIN;
++    st->shader = SPROGRAM_TILES;
++    st->textureBind = SNES_COOP;
++    st->textureEnv = TEX_ENV_REPLACE_TEXTURE0_COLOR_ALPHA;   // as an OBJ of palettes 0-3: no color math on it
++    st->alphaBlending = ALPHA_BLENDING_DISABLED;
++    st->alphaTest = ALPHA_TEST_NE_ZERO;
++    st->stencilTest = STENCIL_TEST_DISABLED;
++    st->textureOffset = SGPU_STATE_DISABLED;
++    st->depthTest = SGPU_STATE_ENABLED;
++    gpu3dsApplyRenderState(st);
++    gpu3dsSetAttributeBuffers(vl);
++    // GEQUAL: in front of the local sprites of its priority; GREATER (under Link): behind them; a name: no test
++    static const GPU_TESTFUNC func[3] = { GPU_GEQUAL, GPU_GREATER, GPU_ALWAYS };
++    for (int i = 0, k; i < quads; i = k) {
++        for (k = i + 1; k < quads && mode[k] == mode[i]; k++) {}
++        C3D_DepthTest(mode[i] != 2, func[mode[i]], GPU_WRITE_COLOR);
++        C3D_DrawArrays(vl->primitive, first + 2 * i, 2 * (k - i));
++    }
++    GPU3DS.appliedRenderState.depthTest = SGPU_STATE_UNSET;   // the depth function was set here, past the render state
++    GPU3DS.currentRenderState = saved;
++}
 diff --git a/source/smz3coop.h b/source/smz3coop.h
 new file mode 100644
-index 0000000..83113eb
+index 0000000..85aa556
 --- /dev/null
 +++ b/source/smz3coop.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,49 @@
 +#ifndef SMZ3COOP_H
 +#define SMZ3COOP_H
 +
@@ -1626,6 +1855,17 @@ index 0000000..83113eb
 +// Co-op marks on the tracker map (half-size map pixels): send one (at most one a second), and the ones shown now (10 s each).
 +void smzCoopPing(int x, int y);
 +int smzCoopPings(int seat[4], int x[4], int y[4], int age[4]);
++
++// This player's look in the room: tunic (0: the sprite's own, else 0x8000 | BGR555), name label, and whether partners'
++// names are shown. Kept across runs.
++void smzCoopSetLook(int tunic, int label, int names);
++// After each co-op poll, on the poll's thread: sends this player's Link block and fetches the partners' (smz3_coop_draw.h).
++typedef int (*SmzCoopHttp)(const char *method, const char *path, const char *body, char *out, size_t cap);
++void smzCoopSprites(SmzCoopHttp http);
++// The partners drawn into the main screen (3dsimpl_gpu.cpp, after the SNES layers): only while a co-op run of
++// A Link to the Past alone is on.
++extern bool smzCoopDrawOn;
++void smzCoopDrawPartners(void);
 +
 +#endif
 diff --git a/source/smz3music.cpp b/source/smz3music.cpp
@@ -1795,10 +2035,10 @@ index 0000000..7b88009
 +#endif
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..d897184
+index 0000000..74edd38
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1821 @@
+@@ -0,0 +1,1825 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
@@ -2350,7 +2590,7 @@ index 0000000..d897184
 +static void unbusy(int *state) { LightLock_Lock(&gLock); *state = 0; LightLock_Unlock(&gLock); }
 +
 +static bool gHttpReady;
-+static void netUp() { if (!gHttpReady) gHttpReady = R_SUCCEEDED(httpcInit(0x4000)); }
++static void netUp() { if (!gHttpReady) gHttpReady = R_SUCCEEDED(httpcInit(0x10000)); }   // httpc keeps POST bodies in it: a co-op Link block is ~38 KB
 +
 +// ---- the daily challenge
 +
@@ -2887,6 +3127,8 @@ index 0000000..d897184
 +    return 0;
 +}
 +
++static int coopHttp(const char *method, const char *path, const char *body, char *out, size_t cap) { return httpRequest(method, path, body, out, cap); }
++
 +static void raceThread(void *)
 +{
 +    char *buf = (char *)malloc(RACE_ANS_CAP);
@@ -2932,12 +3174,14 @@ index 0000000..d897184
 +            smzCoopPollFields(cf + k, COOP_FIELDS_CAP - k, &gCoopSent);
 +        } else raceUnlock();
 +        int got = raceRequest("poll", cf ? cf : fields, true, false, buf);
++        bool coopPoll = cf != NULL;
 +        free(cf);
 +        if (got < 0) continue;   // the news waits for the next poll
 +        raceLock();   // sent: off the lists, keeping what came in meanwhile
 +        memmove(gRaceEvents, gRaceEvents + sentE, sizeof gRaceEvents[0] * (gRaceNe - sentE)); gRaceNe -= sentE;
 +        memmove(gRaceChats, gRaceChats + sentC, sizeof gRaceChats[0] * (gRaceNc - sentC)); gRaceNc -= sentC;
 +        raceUnlock();
++        if (coopPoll) smzCoopSprites(coopHttp);
 +    }
 +    free(buf);
 +}
