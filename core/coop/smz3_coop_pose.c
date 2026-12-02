@@ -45,6 +45,34 @@ int smz_pose_mine(const uint8_t *w, size_t len, uint8_t m[SMZ_POSE_MAX])
     return SMZ_POSE_ENTRIES + 5 * n;
 }
 
+int smz_objs_mine(const uint8_t *w, size_t len, uint8_t m[SMZ_FAST_MAX])
+{
+    if (len < 0x18000) return 0;
+    m[0] = SMZ_FAST_OBJECTS;
+    wr16(m, SMZ_OBJS_CAMX, rd16(w, 0xE2)); wr16(m, SMZ_OBJS_CAMY, rd16(w, 0xE8));
+    int n = 0, receipt = 0;
+    if (w[0x17B90] && w[0x17B92] == w[0x1A] && shown_now(w)) {   /* the hook marked this frame's entries */
+        for (int i = 0; i < 10; i++) if (w[0xC4A + i] == 0x22) receipt = 1;
+        for (int e = 0; e < 128 && n < SMZ_OBJS_N; e++) {
+            if (!(w[0x17B80 + (e >> 3)] >> (e & 7) & 1)) continue;
+            const uint8_t *o = w + 0x800 + e * 4;
+            if (o[1] == 0xF0 || (receipt && !(o[3] & 1) && (o[2] & 0xEE) == 0x24)) continue;
+            uint8_t *g = m + SMZ_OBJS_ENTRIES + 5 * n++;
+            g[0] = o[0]; g[1] = o[1]; g[2] = o[2]; g[3] = o[3]; g[4] = (uint8_t)(w[0xA20 + e] & 3);
+        }
+    }
+    m[SMZ_OBJS_COUNT] = (uint8_t)n;
+    return SMZ_OBJS_ENTRIES + 5 * n;
+}
+
+void smz_objs_gate(const SmzPoses *ps, uint8_t *w, size_t len, int my_seat, uint32_t now)
+{
+    if (len < 0x18000) return;
+    int near = 0;
+    for (int s = 0; s < 4 && !near; s++) near = s != my_seat && smz_pose_near(ps, s, w, now);
+    w[0x17B90] = (uint8_t)near;
+}
+
 int smz_fast_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
 {
     if (n < 2 || n > SMZ_FAST_MAX + 1 || in[0] >= 4) return 0;
@@ -52,7 +80,10 @@ int smz_fast_in(SmzPoses *p, const uint8_t *in, int n, uint32_t now)
     const uint8_t *m = in + 1;
     if (kind != SMZ_FAST_POSE) {
         if (kind < SMZ_FAST_OBJECTS || kind > SMZ_FAST_SOUND) return 0;
-        if (kind == SMZ_FAST_OBJECTS) { memcpy(p->objs[s], m, (size_t)n - 1); p->objs_len[s] = n - 1; p->objs_at[s] = now ? now : 1; }
+        if (kind == SMZ_FAST_OBJECTS) {
+            if (n - 1 < SMZ_OBJS_ENTRIES || m[SMZ_OBJS_COUNT] > SMZ_OBJS_N || n - 1 < SMZ_OBJS_ENTRIES + 5 * m[SMZ_OBJS_COUNT]) return 0;
+            memcpy(p->objs[s], m, (size_t)n - 1); p->objs_len[s] = n - 1; p->objs_at[s] = now ? now : 1;
+        }
         return kind;
     }
     if (n - 1 < SMZ_POSE_ENTRIES || n - 1 > SMZ_POSE_MAX || m[SMZ_POSE_COUNT] > SMZ_POSE_N || n - 1 < SMZ_POSE_ENTRIES + 5 * m[SMZ_POSE_COUNT]) return 0;

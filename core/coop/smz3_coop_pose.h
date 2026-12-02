@@ -25,6 +25,11 @@ enum {
     SMZ_POSE_MS = 50, SMZ_POSE_STALE_MS = 1000
 };
 
+/* Objects (kind 2): the OAM entries the player's ancillae drew this frame (tools/coop/ancilla_oam.asm marks them),
+ * with the camera they were drawn with: camera x, y, how many, then each entry: x (low 8 bits), y, char, attributes,
+ * high bits (bit 0 x's 9th bit, bit 1 size). The item held up on an item get is left out: its tiles are each game's own. */
+enum { SMZ_OBJS_CAMX = 1, SMZ_OBJS_CAMY = 3, SMZ_OBJS_COUNT = 5, SMZ_OBJS_ENTRIES = 6, SMZ_OBJS_N = 23, SMZ_OBJS_STALE_MS = 150 };
+
 typedef struct {
     uint8_t of[4][SMZ_POSE_MAX];
     int len[4];
@@ -43,6 +48,10 @@ void smz_pose_reset(SmzPoses *p);
 int smz_pose_mine(const uint8_t *wram, size_t len, uint8_t out[SMZ_POSE_MAX]);
 /* A message from the relay: seat byte, then the message. Returns its kind (0 when it was not taken). */
 int smz_fast_in(SmzPoses *p, const uint8_t *msg, int len, uint32_t now_ms);
+/* This player's objects message from the work RAM after a frame: its length, SMZ_OBJS_ENTRIES when there are none. */
+int smz_objs_mine(const uint8_t *wram, size_t len, uint8_t out[SMZ_FAST_MAX]);
+/* Tells the ROM's objects hook whether to mark the ancillae's entries next frame: only while a partner is near. */
+void smz_objs_gate(const SmzPoses *p, uint8_t *wram, size_t len, int my_seat, uint32_t now_ms);
 /* Whether seat s has a fresh pose shown in the place this work RAM's Link is in. */
 int smz_pose_near(const SmzPoses *p, int s, const uint8_t *wram, uint32_t now_ms);
 /* The seat's position now, gliding from the message before to the latest over the gap between them. */

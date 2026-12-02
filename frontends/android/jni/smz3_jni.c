@@ -1863,8 +1863,8 @@ static int g_co_where[5], g_co_shown, g_co_sent;
 static unsigned g_co_frames;
 static char g_co_room[8], g_co_host[128], g_co_token[100];   /* the room's token, from the poll: the fast channel's seat */
 static int g_co_port = 80;
-static uint8_t g_pose_mine[SMZ_POSE_MAX];
-static int g_pose_len;
+static uint8_t g_pose_mine[SMZ_POSE_MAX], g_objs_mine[SMZ_FAST_MAX];
+static int g_pose_len, g_objs_len;
 static SmzPoses g_poses;
 static SmzDraw g_draw;                      /* the partners drawn over the picture (smz3_coop_draw.h) */
 static SmzPiece g_pieces[SMZ_PIECES];
@@ -1894,6 +1894,8 @@ static void coop_hook(uint8_t *wram, size_t wl, uint8_t *sram, size_t sl)
         if (smz3_z3_alone()) {   /* ALttP alone only: SMZ3's ROM has no co-op code, and $7F is SM's while it runs */
             int n = smz_pose_mine(wram, wl, g_pose_mine);
             if (n) g_pose_len = n;
+            g_objs_len = smz_objs_mine(wram, wl, g_objs_mine);
+            smz_objs_gate(&g_poses, wram, wl, g_co.seat, smz3_ws_ms());
             if (wl > 0x17700) wram[0x17700] = 0;   /* coop_video draws the partners: the ROM's puppet stays off */
             smz_draw_frame_end(&g_draw, wram, wl);
         }
@@ -1907,6 +1909,7 @@ static void *fast_loop(void *arg)
     (void)arg;
     smz3_ws *ws = NULL;
     uint32_t sent = 0, retry = 0;
+    int objs_had = 0;   /* the last objects message had some: one empty one follows when they stop */
     char want[128] = "";
     for (;;) {
         pthread_mutex_lock(&g_co_lock);
@@ -1916,9 +1919,10 @@ static void *fast_loop(void *arg)
         snprintf(host, sizeof host, "%s", g_co_host);
         snprintf(tok, sizeof tok, "%s", g_co_token);
         int port = g_co_port;
-        uint8_t mine[SMZ_POSE_MAX];
-        int mlen = g_pose_len;
+        uint8_t mine[SMZ_POSE_MAX], objs[SMZ_FAST_MAX];
+        int mlen = g_pose_len, olen = g_objs_len;
         memcpy(mine, g_pose_mine, (size_t)mlen);
+        memcpy(objs, g_objs_mine, (size_t)olen);
         pthread_mutex_unlock(&g_co_lock);
         uint32_t now = smz3_ws_ms();
         if (ws && (!on || strcmp(key, want))) { smz3_ws_close(ws); ws = NULL; }
@@ -1937,9 +1941,10 @@ static void *fast_loop(void *arg)
                 smz_fast_in(&g_poses, in, n, now);
                 pthread_mutex_unlock(&g_co_lock);
             }
-            int due = mlen > 0 && now - sent >= SMZ_POSE_MS;
-            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0)) { smz3_ws_close(ws); ws = NULL; }
-            else if (due) sent = now;
+            int due = mlen > 0 && now - sent >= SMZ_POSE_MS, some = olen > SMZ_OBJS_ENTRIES;
+            int send_objs = due && olen > 0 && (some || objs_had);
+            if (n < 0 || (due && smz3_ws_send(ws, mine, (size_t)mlen) < 0) || (send_objs && smz3_ws_send(ws, objs, (size_t)olen) < 0)) { smz3_ws_close(ws); ws = NULL; }
+            else if (due) { sent = now; if (send_objs) objs_had = some; }
         }
         usleep(on ? 10000 : 100000);
     }

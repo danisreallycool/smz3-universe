@@ -572,15 +572,17 @@ int z3_rom_shortcut_hooks(uint8_t *rom)
 int z3_rom_coop_hooks(uint8_t *rom)
 {
     /* the frame hook at $00:8056 goes through the give hook in the free bank $B8 (PC 0x1C0000), then the partner's puppet
-     * and the live chests and doors ($B8:8100), then its old target; and an NMI hook at $00:8B62. All of it is
-     * tools/coop/puppet.asm (z3_puppet_data.c). */
-    enum { SITE = 0x000056, HOOK = 0x1C0000 };
+     * and the live chests and doors ($B8:8100), then its old target; an NMI hook at $00:8B62; and Sprite_Main's call to
+     * Ancilla_Main ($06:8394) goes through the partner-objects hook. All of it is tools/coop/puppet.asm (z3_puppet_data.c). */
+    enum { SITE = 0x000056, HOOK = 0x1C0000, ANC = 0x030394 };
     static const uint8_t NMI_ORIG[5] = {0xA9, 0x01, 0x8D, 0x0B, 0x42};   /* $00:8B62 LDA #$01 : STA $420B */
     if (rom[SITE] != 0x22) return -1;
+    if (rom[ANC] != 0x22 || rom[ANC + 1] != 0x42 || rom[ANC + 2] != 0x82 || (rom[ANC + 3] & 0x7F) != 0x08) return -1;   /* JSL $08:8242 */
     for (unsigned r = 0; r < z3_puppet_run_count; r++) {
         const Z3PuppetRun *p = &z3_puppet_runs[r];
-        if (p->at == 0x0B62 ? memcmp(rom + p->at, NMI_ORIG, 5) != 0 : p->at < HOOK) return -1;
-        for (uint32_t i = 0; p->at != 0x0B62 && i < p->len; i++) if (rom[p->at + i] != 0x00) return -1;
+        int site = p->at == 0x0B62 || p->at == ANC + 1;
+        if (p->at == 0x0B62 ? memcmp(rom + p->at, NMI_ORIG, 5) != 0 : !site && p->at < HOOK) return -1;
+        for (uint32_t i = 0; !site && i < p->len; i++) if (rom[p->at + i] != 0x00) return -1;
     }
     for (unsigned r = 0; r < z3_puppet_run_count; r++) wbytes(rom, z3_puppet_runs[r].at, z3_puppet_runs[r].bytes, z3_puppet_runs[r].len);
     wbytes(rom, z3_puppet_frame + 1, rom + SITE + 1, 3);   /* the puppet calls the hook this one replaces */

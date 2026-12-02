@@ -18,6 +18,9 @@ lorom
 org $808B62
     JSL PuppetNMI : NOP
 
+org $868394
+    JSL AncillaOam
+
 org $B88000
 GiveHook:
     PHP
@@ -206,4 +209,5 @@ PuppetNMI:
 
 incsrc "live_open.asm"
 incsrc "map_partners.asm"
+incsrc "ancilla_oam.asm"
 incsrc "puppet_marker_tiles.asm"

@@ -137,6 +137,12 @@ static const int8_t CHAR_HALF[32] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0
                                      0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 0};
 
 /* The 32 bytes of 8x8 tile ch (name table nt) as the partner's game holds it, NULL when none. */
+static const uint8_t *vram_tile(const uint8_t *vram, int nt, int ch)
+{
+    int word = 0x4000 + (nt ? 0x1000 : 0) + ch * 16;   /* the sprite chars at VRAM word $4000 (OBSEL) */
+    return vram + (size_t)(word & 0x7FFF) * 2;
+}
+
 static const uint8_t *tile_of(const SmzDraw *d, int s, const uint8_t *p, int ch, int nt, const uint8_t *wram, const uint8_t *vram)
 {
     if (!nt && ch < 0x20 && CHAR_SRC[ch] >= 0) {
@@ -148,9 +154,7 @@ static const uint8_t *tile_of(const SmzDraw *d, int s, const uint8_t *p, int ch,
         if (src >= 0x9000 && src + 32 <= 0x9480) return d->gear[s] + (src - 0x9000);   /* the sword and shield, by the partner's levels */
         return src >= 0 && src + 32 <= 0x10000 ? wram + src : NULL;                    /* the items' tiles, the same in every game */
     }
-    if (!vram) return NULL;
-    int word = 0x4000 + (nt ? 0x1000 : 0) + ch * 16;   /* the sprite chars at VRAM word $4000 (OBSEL) */
-    return vram + (size_t)(word & 0x7FFF) * 2;
+    return vram ? vram_tile(vram, nt, ch) : NULL;
 }
 
 static uint32_t argb(int bgr)
@@ -282,6 +286,27 @@ int smz_draw_partners(SmzDraw *d, const SmzCoop *c, const SmzPoses *ps, const ui
                 for (int tx = 0; tx < size / 8; tx++)
                     put_tile(pc, tx * 8, ty * 8, tile_of(d, s, p, (ch + tx + ty * 16) & 0xFF, nt, w, vram), use, hf, vf, size);
             if (ey < top) top = ey;
+        }
+        const uint8_t *ob = ps->objs[s];   /* the partner's objects, from this player's own sheets and colours */
+        if (ps->objs_at[s] && now - ps->objs_at[s] < SMZ_OBJS_STALE_MS && ps->objs_len[s] >= SMZ_OBJS_ENTRIES && vram) {
+            int ocx = rd16(ob, SMZ_OBJS_CAMX) - cam[0], ocy = rd16(ob, SMZ_OBJS_CAMY) - cam[1];
+            for (int e = ob[SMZ_OBJS_COUNT] - 1; e >= 0 && made < max; e--) {
+                const uint8_t *g = ob + SMZ_OBJS_ENTRIES + 5 * e;
+                int ox = g[0] | (g[4] & 1) << 8, oy = g[1], ch = g[2], attr = g[3], size = g[4] & 2 ? 16 : 8;
+                if (ox >= 256) ox -= 512;
+                if (oy >= 0xE0) oy -= 256;
+                int ex = ocx + ox, ey = ocy + oy, pal = attr >> 1 & 7;
+                if (ex <= -size || ex >= 256 || ey <= -size || ey >= 240) continue;
+                for (int i = 0; i < 16; i++) opal[i] = cgram ? cgram[128 + pal * 16 + i] : 0;
+                SmzPiece *pc = out + made++;
+                memset(pc, 0, sizeof *pc);
+                pc->x = (int16_t)ex; pc->y = (int16_t)ey; pc->w = pc->h = (uint8_t)size;
+                pc->prio = (uint8_t)(attr >> 4 & 3);
+                int nt = attr & 1;
+                for (int ty = 0; ty < size / 8; ty++)
+                    for (int tx = 0; tx < size / 8; tx++)
+                        put_tile(pc, tx * 8, ty * 8, vram_tile(vram, nt, (ch + tx + ty * 16) & 0xFF), opal, attr & 0x40, attr & 0x80, size);
+            }
         }
         if (show_names && c->label[s] && c->names[s][0] && top < 999 && made < max) {
             made += label(out + made, max - made, sx + 8, top - SMZ_COOP_FONT_H - 3, c->names[s], SEAT_RGB[s]);
