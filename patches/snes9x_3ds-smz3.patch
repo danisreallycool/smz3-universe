@@ -143,7 +143,7 @@ index 591688c..9dc0168 100644
  
      TEX_COUNT,
 diff --git a/source/3dsimpl.cpp b/source/3dsimpl.cpp
-index d4fca8e..f62115c 100644
+index d4fca8e..16d9c7f 100644
 --- a/source/3dsimpl.cpp
 +++ b/source/3dsimpl.cpp
 @@ -8,6 +8,7 @@
@@ -320,7 +320,15 @@ index d4fca8e..f62115c 100644
  	}
  	return success;
  }
-@@ -1345,6 +1419,7 @@ void S9xAutoSaveSRAM (void)
+@@ -1332,6 +1406,7 @@ bool8 S9xDeinitUpdate (int width, int height, bool8 sixteen_bit)
+ 
+ void S9xAutoSaveSRAM (void)
+ {
++    smz3StallTags |= 1;
+     // Ensure that the timer is reset
+     //
+     //CPU.AccumulatedAutoSaveTimer = 0;
+@@ -1345,6 +1420,7 @@ void S9xAutoSaveSRAM (void)
  
  	if (path[0] != '\0') {
  		Memory.SaveSRAM (path);
@@ -446,7 +454,7 @@ index c8b5241..d7673cd 100644
  
  }
 diff --git a/source/3dsmain.cpp b/source/3dsmain.cpp
-index 3692a54..d0146fc 100644
+index 3692a54..7cc32d3 100644
 --- a/source/3dsmain.cpp
 +++ b/source/3dsmain.cpp
 @@ -14,6 +14,7 @@
@@ -820,7 +828,7 @@ index 3692a54..d0146fc 100644
      romfsExit();
  
      osSetSpeedupEnable(false);
-@@ -2508,6 +2524,7 @@ void emulatorLoop()
+@@ -2508,9 +2524,11 @@ void emulatorLoop()
          t3dsStartTimer(TIMER_RUN_ONE_FRAME);
          impl3dsRunOneFrame(firstFrame, skipDrawing);
          t3dsStopTimer(TIMER_RUN_ONE_FRAME);
@@ -828,7 +836,11 @@ index 3692a54..d0146fc 100644
  
  
          long actualTicksThisFrame = (long)(svcGetSystemTick() - startFrameTick);
-@@ -2552,7 +2569,13 @@ int main()
++        smz3StallNote(actualTicksThisFrame, totalFrames);
+         skipDrawing = paceFrame(actualTicksThisFrame, totalFrames, snesFramesSkipped);
+ 
+         // FPS display (~every second)
+@@ -2552,7 +2570,13 @@ int main()
  {
      APT_CheckNew3DS(&settings3DS.isNew3DS);
      osSetSpeedupEnable(true);
@@ -842,7 +854,7 @@ index 3692a54..d0146fc 100644
  
      // ---- load/update settings first ----
      menu3dsSetHotkeysData(hotkeysData);
-@@ -2560,6 +2583,17 @@ int main()
+@@ -2560,6 +2584,17 @@ int main()
      settings3dsResetGameDefaults();
      // load global config, overwrites defaults if file exists
      cfgFileAvailable[0] = settingsReadWriteFullListGlobal(false);
@@ -860,7 +872,7 @@ index 3692a54..d0146fc 100644
      settings3dsUpdate(false);
  
      if (!emulatorInitialize()) {
-@@ -2589,6 +2623,7 @@ int main()
+@@ -2589,6 +2624,7 @@ int main()
      menu3dsShowSplashMessage("Saving & Exiting");
      
      settingsSave(settings3DS.isRomLoaded);
@@ -4028,10 +4040,10 @@ index 0000000..460fa29
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..3a284b4
+index 0000000..afd6f82
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7320 @@
+@@ -0,0 +1,7348 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -4242,6 +4254,7 @@ index 0000000..3a284b4
 +static void bgWait()
 +{
 +    if (!bgThread) return;
++    if (bgBusy) smz3StallTags |= 4;
 +    threadJoin(bgThread, U64_MAX);
 +    threadFree(bgThread);
 +    bgThread = NULL;
@@ -4271,6 +4284,7 @@ index 0000000..3a284b4
 +// smz_run_load, with the ROM path of a run made before the data folder moved pointed at SMZ_DIR.
 +static int runLoad(const char *path, SmzRun *r)
 +{
++    smz3StallTags |= 2;
 +    bgWait();
 +    int e = smz_run_load(path, r);
 +    size_t old = sizeof OLD_DIR - 1;
@@ -10401,6 +10415,7 @@ index 0000000..3a284b4
 +    if (online && trk.started && trk.running && nowMs >= nextToken) { nextToken = nowMs + 60000; smzOnlineEnsureToken(curSlot); }
 +    bool fin = trk.game == 3 && !finWritten;   // the finish is written once at once; a file write every second after it slows the game
 +    if (curSlot >= 0 && (++calls % 10 == 0 || fin) && (!bgBusy || fin)) {   // the run's file keeps the play time and the progress
++        smz3StallTags |= 8;
 +        bool bg = !fin;   // in play the writes go to the thread; the online finish reads the finish's file
 +        char rp[96];
 +        SmzRun r1;
@@ -10487,6 +10502,31 @@ index 0000000..3a284b4
 +        if (FILE *sr = fopen(SMZ_DIR "/sram.bin", "wb")) { fwrite(Memory.SRAM, 1, 0x8000, sr); fclose(sr); }
 +        remove(SMZ_DIR "/debug_dump.txt");
 +    }
++}
++
++volatile unsigned smz3StallTags;
++
++void smz3StallNote(long frameTicks, unsigned frame)
++{
++    static int on = -1;
++    static char buf[4096];
++    static size_t len;
++    static unsigned lastFlush;
++    unsigned tags = smz3StallTags;
++    smz3StallTags = 0;
++    if (on < 0) { FILE *f = fopen(SMZ_DIR "/debug_stalls.txt", "r"); on = f != NULL; if (f) fclose(f); }
++    if (!on) return;
++    long ms = frameTicks / (long)(SYSCLOCK_ARM11 / 1000);
++    if (ms >= 34 && len + 96 < sizeof buf)
++        len += snprintf(buf + len, sizeof buf - len, "f%u %ldms tags %u\n", frame, ms, tags);
++    if (frame - lastFlush >= 600 && len + 96 < sizeof buf)   // the settings that decide the SRAM auto-save, every 10 s
++        len += snprintf(buf + len, sizeof buf - len, "f%u sramInterval %d autoSaveDelay %d timer %u modified %d slot %d\n", frame,
++                        settings3DS.SRAMSaveInterval, (int)Settings.AutoSaveDelay, (unsigned)CPU.AutoSaveTimer, (int)CPU.SRAMModified, curSlot);
++    if (len && (frame - lastFlush >= 1800 || len > 3000)) {   // a write every 30 s at most: it is a stall of its own
++        if (FILE *f = fopen(SMZ_DIR "/stalls.log", "a")) { fwrite(buf, 1, len, f); fclose(f); }
++        len = 0; lastFlush = frame;
++        smz3StallTags |= 16;
++    } else if (frame - lastFlush >= 600 && !len) lastFlush = frame;
 +}
 +
 +void smz3StateLoaded(const char *path)
@@ -11354,10 +11394,10 @@ index 0000000..3a284b4
 +}
 diff --git a/source/smz3run.h b/source/smz3run.h
 new file mode 100644
-index 0000000..6c5d236
+index 0000000..8cebf32
 --- /dev/null
 +++ b/source/smz3run.h
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,81 @@
 +#ifndef SMZ3RUN_H
 +#define SMZ3RUN_H
 +
@@ -11392,6 +11432,10 @@ index 0000000..6c5d236
 +// The run tracker on the second screen; call every frame while emulating, with tick set about once a second (the run is
 +// read then; touches redraw in between). frameTicks is what this frame took. Does nothing for other games.
 +void smz3TrackerFrame(bool tick, long frameTicks);
++// Debug aid: with SMZ_DIR/debug_stalls.txt present, every slow frame goes to SMZ_DIR/stalls.log with what ran in it
++// (smz3StallTags bits: 1 SRAM auto-save, 2 run file read, 4 waited for the file thread, 8 run file block, 16 log write).
++extern volatile unsigned smz3StallTags;
++void smz3StallNote(long frameTicks, unsigned frame);
 +// Touch input while emulating (keys from hidKeysDown / hidKeysHeld). True when the tracker took the touch, so it must not
 +// open the emulator's menu; false for other games and for the tracker's pause button.
 +bool smz3TrackerTouch(unsigned keysDown, unsigned keysHeld);
