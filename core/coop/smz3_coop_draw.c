@@ -27,6 +27,13 @@ int smz_tunic_value(int i)
     return 0x8000 | (int)((c >> 19 & 31) | (c >> 11 & 31) << 5 | (c >> 3 & 31) << 10);
 }
 
+const char *smz_tunic_name(int value)
+{
+    for (int i = 1; i < SMZ_TUNICS; i++)
+        if (value && smz_tunic_value(i) == value) return SMZ_TUNIC_NAMES[i];
+    return NULL;
+}
+
 void smz_draw_reset(SmzDraw *d)
 {
     memset(d, 0, sizeof *d);
@@ -183,6 +190,8 @@ static int shade(int bgr, int pct)
     return r | g << 5 | b << 10;
 }
 
+static void recolour(const uint8_t *pal, uint16_t out[16], int tunic);
+
 /* The partner's 16 colours of palette 7 (Link): their mail's palette from their block, the gloves' colour at 13, and
  * the tunic colour over the entries that change with the mail. */
 static void link_palette(const SmzDraw *d, int s, const uint8_t *p, int tunic, uint16_t out[16])
@@ -193,7 +202,13 @@ static void link_palette(const SmzDraw *d, int s, const uint8_t *p, int tunic, u
     for (int i = 0; i < 15; i++) out[i + 1] = (uint16_t)rd16(pal, mail * 30 + i * 2);
     int g = p[SMZ_POSE_GLOVES];
     if (g == 1 || g == 2) out[13] = (uint16_t)rd16(gl, (g - 1) * 2);
-    if (!(tunic & 0x8000) || p[SMZ_POSE_BUNNY]) return;
+    if ((tunic & 0x8000) && !p[SMZ_POSE_BUNNY]) recolour(pal, out, tunic);
+}
+
+/* Puts the tunic colour over the entries of a mail palette (out[1..15]) that change with the mail, in pal's three mails:
+ * the brightest gets the colour, the others darker shades of it. */
+static void recolour(const uint8_t *pal, uint16_t out[16], int tunic)
+{
     int idx[15], n = 0;
     for (int i = 0; i < 15; i++)
         if (i + 1 != 13 && (rd16(pal, i * 2) != rd16(pal, 30 + i * 2) || rd16(pal, i * 2) != rd16(pal, 60 + i * 2))) idx[n++] = i + 1;
@@ -201,6 +216,33 @@ static void link_palette(const SmzDraw *d, int s, const uint8_t *p, int tunic, u
         for (int b = a + 1; b < n; b++)
             if (lum(out[idx[b]]) > lum(out[idx[a]])) { int t = idx[a]; idx[a] = idx[b]; idx[b] = t; }
     for (int r = 0; r < n; r++) out[idx[r]] = (uint16_t)shade(tunic & 0x7FFF, r == 0 ? 100 : r == 1 ? 75 : 56);
+}
+
+void smz_tunic_wram(SmzDraw *d, uint8_t *wram, size_t len, const uint8_t *rom, size_t rom_len, int tunic)
+{
+    if (len < 0xF360 || rom_len < LINK_PAL + 120 || wram[0x56]) return;   /* not as the bunny: its own palette */
+    const uint8_t *pal = rom + LINK_PAL;
+    int mail = wram[0xF35B] > 2 ? 0 : wram[0xF35B];
+    uint16_t orig[16], want[16], was[16];
+    for (int i = 0; i < 15; i++) orig[i + 1] = (uint16_t)rd16(pal, mail * 30 + i * 2);
+    memcpy(want, orig, sizeof want);
+    memcpy(was, orig, sizeof was);
+    if (tunic & 0x8000) recolour(pal, want, tunic);
+    if (d->tunic_was & 0x8000) recolour(pal, was, d->tunic_was);
+    d->tunic_was = tunic;
+    for (int b = 0; b < 2; b++) {   /* the aux and main palette buffers ($7EC300, $7EC500), colours $F1-$FF */
+        uint8_t *buf = wram + (b ? 0xC500 : 0xC300) + 0x1E2;
+        int is_orig = 1, is_was = 1, is_want = 1;
+        for (int i = 1; i < 16; i++) {
+            if (i == 13) continue;   /* the gloves' colour */
+            int c = rd16(buf, (i - 1) * 2);
+            is_orig &= c == orig[i]; is_was &= c == was[i]; is_want &= c == want[i];
+        }
+        if (is_want || !(is_orig || is_was)) continue;   /* done, or the game is fading or flashing it */
+        for (int i = 1; i < 16; i++)
+            if (i != 13) { buf[(i - 1) * 2] = (uint8_t)want[i]; buf[(i - 1) * 2 + 1] = (uint8_t)(want[i] >> 8); }
+        if (b) wram[0x15] = 1;   /* the NMI uploads the main buffer */
+    }
 }
 
 static void gear_palette(const uint8_t *rom, size_t len, const uint8_t *p, const uint16_t *cgram, uint16_t out[16])

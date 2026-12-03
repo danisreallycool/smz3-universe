@@ -282,7 +282,10 @@ const char *settings_cfg_note(int row)
 {
     if (row == CFG_SCREENS) return "Dual puts the tracker on a second screen, single puts it over the game. It changes the next time SMZ3 opens.";
     if (row == CFG_DISCORD) return "Shows your co-op run on your Discord profile while Discord is open on this computer.";
-    if (row == CFG_CO_TUNIC) return "Your tunic as your partners see it in a co-op run of A Link to the Past.";
+    if (row == CFG_CO_TUNIC) return "Your tunic in a co-op run of A Link to the Past, as you and your partners see it.";
+    if (row == CFG_CO_LABEL) return "Your name over your head on your partners' screens.";
+    if (row == CFG_CO_NAMES) return "Your partners' names over their heads on this screen.";
+    if (row == CFG_CO_SOUNDS) return "The sounds your partners make when they are near you.";
     if (row == CFG_WEAPONS) return "Tap a slot to equip its item on Y, a beam to turn it on or off, or a weapon to pick it (again: back to the beam). Hold a slot to change it.";
     return NULL;
 }

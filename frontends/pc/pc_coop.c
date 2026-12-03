@@ -245,8 +245,9 @@ void coop_frame(uint8_t *wram, size_t len, const SmzTracker *t)
             int tl = smz_torch_mine(&poses_of, wram, len, torch_mine, now);
             if (tl) torch_len = tl;
             smz_torch_play(&poses_of, wram, len, co.seat, now);
-            if (len > 0x17700) wram[0x17700] = 0;   /* coop_draw draws the partners: the ROM's puppet stays off */
+            if (len > 0x17700) wram[0x17700] = 0;   /* a room ROM made before the puppet was removed still has it: off */
             smz_draw_frame_end(&draw_of, wram, len);
+            smz_tunic_wram(&draw_of, wram, len, co_rom, co_len, look_tunic);
         }
     }
     unlock();

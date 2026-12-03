@@ -1,8 +1,6 @@
 /* The co-op fast channel's messages (docs/PLAN_COOP_OVERLAY.md §1.1), host side, for every frontend. Each host keeps
  * /api/coop/ws open: it sends smz_pose_mine's message every SMZ_POSE_MS and hands each message the relay brings (the
- * sender's seat in front) to smz_fast_in. A host that draws partners itself does it with smz3_coop_draw.h; one that
- * does not yet calls smz_pose_apply after every frame, which feeds the ROM's puppet (tools/coop/puppet.asm, one partner
- * a frame, in the local player's colours). */
+ * sender's seat in front) to smz_fast_in. The partners are drawn with smz3_coop_draw.h. */
 #ifndef SMZ3_COOP_POSE_H
 #define SMZ3_COOP_POSE_H
 
@@ -42,7 +40,6 @@ typedef struct {
     uint32_t at[4];   /* when each seat's latest came, 0 for none */
     int px[4], py[4]; /* its position before the latest, which the drawing glides from */
     uint32_t pat[4];  /* when that one came */
-    int turn;         /* the ROM puppet: the partner drawn last frame */
     /* the other kinds, the latest of each per seat, for smz3_coop.c and smz3_coop_draw.c */
     uint8_t objs[4][SMZ_FAST_MAX];
     int objs_len[4];
@@ -93,7 +90,5 @@ void smz_torch_play(SmzPoses *p, uint8_t *wram, size_t len, int my_seat, uint32_
 int smz_pose_near(const SmzPoses *p, int s, const uint8_t *wram, uint32_t now_ms);
 /* The seat's position now, gliding from the message before to the latest over the gap between them. */
 void smz_pose_at(const SmzPoses *p, int s, uint32_t now_ms, int *x, int *y);
-/* The ROM puppet's block in work RAM ($7F7700), one partner a frame. */
-void smz_pose_apply(SmzPoses *p, uint8_t *wram, size_t len, int my_seat, uint32_t now_ms);
 
 #endif

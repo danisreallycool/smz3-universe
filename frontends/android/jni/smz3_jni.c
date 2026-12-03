@@ -1904,8 +1904,9 @@ static void coop_hook(uint8_t *wram, size_t wl, uint8_t *sram, size_t sl)
             int tl = smz_torch_mine(&g_poses, wram, wl, g_torch_mine, now);
             if (tl) g_torch_len = tl;
             smz_torch_play(&g_poses, wram, wl, g_co.seat, now);
-            if (wl > 0x17700) wram[0x17700] = 0;   /* coop_video draws the partners: the ROM's puppet stays off */
+            if (wl > 0x17700) wram[0x17700] = 0;   /* a room ROM made before the puppet was removed still has it: off */
             smz_draw_frame_end(&g_draw, wram, wl);
+            smz_tunic_wram(&g_draw, wram, wl, g_co_rom, g_co_rom_len, g_look_tunic);
         }
     }
     pthread_mutex_unlock(&g_co_lock);

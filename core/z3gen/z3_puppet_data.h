@@ -1,4 +1,4 @@
-/* The co-op puppet's ROM patch (tools/coop/puppet.asm), installed by z3_rom_coop_hooks. */
+/* The co-op ROM hooks (tools/coop/puppet.asm), installed by z3_rom_coop_hooks. */
 #ifndef Z3_PUPPET_DATA_H
 #define Z3_PUPPET_DATA_H
 #include <stdint.h>

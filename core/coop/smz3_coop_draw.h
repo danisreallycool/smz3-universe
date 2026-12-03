@@ -33,14 +33,20 @@ typedef struct {
     int gear_for[4];                         /* the sword * 16 + shield they were made for, -1 for none */
     int cam[2][3];                           /* the camera ($E2, $E8) and the local Link's y of the last two frames */
     int have_cam;
+    int tunic_was;                           /* the tunic smz_tunic_wram last put on the local Link */
 } SmzDraw;
 
 /* The tunic colours a player can pick (index 0: the sprite's own), as the room's tunic value (0 or 0x8000 | BGR555). */
 #define SMZ_TUNICS 16
 extern const char *const SMZ_TUNIC_NAMES[SMZ_TUNICS];
 int smz_tunic_value(int index);
+/* The name of a room tunic value, NULL for the sprite's own or one not in the list. */
+const char *smz_tunic_name(int value);
 
 void smz_draw_reset(SmzDraw *d);
+/* After every frame of A Link to the Past: the local Link in his tunic colour (0: the sprite's own), in the game's own
+ * palette buffers, so the player sees himself as the partners do. Leaves them while the game fades or flashes them. */
+void smz_tunic_wram(SmzDraw *d, uint8_t *wram, size_t len, const uint8_t *rom, size_t rom_len, int tunic);
 /* After every frame: keeps that frame's camera, so the drawing can use the one its picture shows. */
 void smz_draw_frame_end(SmzDraw *d, const uint8_t *wram, size_t wram_len);
 /* The pieces for the partners near this player (smz_pose_near), with the camera of `back` frames ago (0: the frame just

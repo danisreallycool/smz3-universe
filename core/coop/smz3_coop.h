@@ -63,8 +63,8 @@ typedef struct {
 } SmzCoop;
 
 void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);
-/* The room's players for the tracker's RUN tab: their online names by seat, "(you)" and "(away)" after them
- * ("Ana (you), Bob, Cid (away)"); returns how many. */
+/* The room's players for the tracker's RUN tab: their online names by seat, with "you", "away" and, in A Link to the
+ * Past, the tunic colour after them ("Ana (you, Red), Bob, Cid (away, Teal)"); returns how many. */
 int smz_coop_players(const SmzCoop *c, char *out, size_t cap);
 /* The tracker's picture of an ALttP item ("hookshot.png", the inventory icon names), NULL for none. */
 const char *smz_coop_z3_item_icon(int item);

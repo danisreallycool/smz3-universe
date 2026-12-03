@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "smz3_coop.h"
+#include "smz3_coop_draw.h"
 #include "smz3_coop_sm.h"
 #include "smz3_coop_smz3.h"
 #include "smz3_json.h"
@@ -144,7 +145,10 @@ int smz_coop_players(const SmzCoop *c, char *out, size_t cap)
         char one[24];
         if (c->names[s][0]) snprintf(one, sizeof one, "%s", c->names[s]);
         else snprintf(one, sizeof one, "Player %d", s + 1);
-        int k = snprintf(out + n, cap - n, "%s%s%s", count ? ", " : "", one, s == c->seat ? " (you)" : c->away[s] ? " (away)" : "");
+        const char *tn = c->sm || c->smz3 ? NULL : smz_tunic_name(s == c->seat ? c->my_tunic : c->tunic[s]), *st = s == c->seat ? "you" : c->away[s] ? "away" : NULL;
+        char tag[32] = "";
+        if (st || tn) snprintf(tag, sizeof tag, " (%s%s%s)", st ? st : "", st && tn ? ", " : "", tn ? tn : "");
+        int k = snprintf(out + n, cap - n, "%s%s%s", count ? ", " : "", one, tag);
         if (k < 0 || (size_t)k >= cap - n) break;
         n += (size_t)k;
         count++;

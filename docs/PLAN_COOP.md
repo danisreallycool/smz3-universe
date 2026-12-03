@@ -306,6 +306,15 @@ Items travel as **location checks**, the way multiworld does it, not as copied i
    (S3 answers how many there are). A is the fallback.
 4. Rooms of up to 4 players (3 puppets each). The protocol and the relay take 4 from S1 on.
 
+Later (2026-12-03, docs/PLAN_COOP_OVERLAY.md), replacing 3:
+
+5. Partners are drawn by each app over the game's picture, all of them at once, each in their own sprite and tunic, with
+   their names, shots, sounds, overworld cells and torches. The ROM puppet is gone from the ROM.
+6. Each player picks a tunic colour from a list of 16 (the sprite's own first), the same on every platform, and sees
+   their own Link in it too.
+7. A room can be made with Share progress Off (race mode): nothing is shared, players only see each other.
+8. PC shows the co-op run as a Discord activity, off by default, with the room code hidden unless chosen.
+
 ## Tested on staging (PC, 2026-11-30)
 
 Two PC clients and a scripted partner on the staging server:

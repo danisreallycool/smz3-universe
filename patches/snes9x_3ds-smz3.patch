@@ -1422,10 +1422,10 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
 new file mode 100644
-index 0000000..1cc5b3e
+index 0000000..5774c0a
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,390 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1596,8 +1596,9 @@ index 0000000..1cc5b3e
 +            int tl = smz_torch_mine(&poses, wram, len, torchMine, now);
 +            if (tl) torchLen = tl;
 +            smz_torch_play(&poses, wram, len, co.seat, now);
-+            if (len > 0x17700) wram[0x17700] = 0;   // smzCoopDrawPartners draws the partners: the ROM's puppet stays off
++            if (len > 0x17700) wram[0x17700] = 0;   // a room ROM made before the puppet was removed still has it: off
 +            smz_draw_frame_end(&draw, wram, len);
++            smz_tunic_wram(&draw, wram, len, coRom, coRomLen, lookTunic);
 +        }
 +    }
 +    unlock();

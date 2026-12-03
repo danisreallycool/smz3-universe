@@ -4,7 +4,8 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
 
 - Partners are drawn by the app over the game on PC, the web, Android and 3DS, all of them at once, each with their
   own sprite, mail, gloves, sword and shield. Until now the game drew one partner a frame in your own colours.
-- Each player picks a tunic colour (the sprite's own or one of 15) in Options; partners see it.
+- Each player picks a tunic colour (the sprite's own or one of 15) in Options; you and your partners see it, and the
+  RUN tab's player list names each one's colour.
 - Names over the partners' heads, and your own name shown to them. Both can be turned off.
 - What partners use or throw (arrows, boomerang, bombs, hookshot and the like) is drawn too.
 - Partners' sounds play when they are near you, panned to where they stand. Can be turned off.
