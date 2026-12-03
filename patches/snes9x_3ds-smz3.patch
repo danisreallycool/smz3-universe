@@ -4062,10 +4062,10 @@ index 0000000..d7b5d18
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..b6651ff
+index 0000000..5a039be
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7373 @@
+@@ -0,0 +1,7383 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -5678,7 +5678,12 @@ index 0000000..b6651ff
 +    static char versionJson[256];
 +    static bool updating;   // Options > Update: the release downloads on a thread, the menu waits on its progress
 +    u64 lastTick = osGetTime(), fadeFrom = 0;
++    // The console may still be joining its network when the app opens: a failed first answer then says "Connecting..."
++    // and is asked again every two seconds; "Offline" only once the app has been open for settleMs.
++    const u64 openedAt = osGetTime(), settleMs = 25000;
++    u64 netRetryAt = 0;
 +    while (aptMainLoop()) {
++        bool settling = osGetTime() - openedAt < settleMs;
 +        hidScanInput();
 +        u32 down = hidKeysDown();
 +        ui_tick(&ui, (int)(osGetTime() - lastTick));
@@ -5686,8 +5691,10 @@ index 0000000..b6651ff
 +            smzRunMode = ui.game_mode; mkdir(RUN_DIR, 0777); mkdir(runDir(), 0777); refreshSlots(&ui);
 +            smzOnlineSeedsFor(smzRunMode);
 +        }
-+        if (ui.daily.loaded == 0) smzDailyRequestInfo();   // asked again until this game's answer comes (one at a time)
-+        if (ui.ladder[0].loaded == 0) smzOnlineRequestLadders(ui_ladder_preset_key(&ui));
++        if (osGetTime() >= netRetryAt) {
++            if (ui.daily.loaded == 0) smzDailyRequestInfo();   // asked again until this game's answer comes (one at a time)
++            if (ui.ladder[0].loaded == 0) smzOnlineRequestLadders(ui_ladder_preset_key(&ui));
++        }
 +        lastTick = osGetTime();
 +        UiButton b;
 +        bool have = true;
@@ -5740,14 +5747,16 @@ index 0000000..b6651ff
 +            static char ladderJson[16384];
 +            for (int t = 0; t < 3; t++) {
 +                int st = smzOnlineTakeLadder(t, ladderJson, sizeof ladderJson);
++                if (st == 2 && settling && ui.ladder[t].loaded == 0) { netRetryAt = osGetTime() + 2000; ladderFailed = true; continue; }
 +                if (st) ui_ladder_load_json(&ui, t, st == 1 ? ladderJson : NULL);
 +                if (st == 2) ladderFailed = true;
 +            }
 +            static char goalsJson[8192];
 +            int gs = smzOnlineTakeGoals(goalsJson, sizeof goalsJson);
-+            if (gs) ui_world_load_json(&ui, gs == 1 ? goalsJson : NULL);
++            if (gs == 2 && settling && ui.world.loaded == 0) netRetryAt = osGetTime() + 2000;
++            else if (gs) ui_world_load_json(&ui, gs == 1 ? goalsJson : NULL);
 +            bool world = ui_world_showing(&ui) != 0;
-+            if (world && (!worldShown || osGetTime() >= nextWorld || !ui.world.loaded)) { nextWorld = osGetTime() + 60000; smzOnlineRequestGoals(); }
++            if (world && (!worldShown || osGetTime() >= nextWorld || (!ui.world.loaded && osGetTime() >= netRetryAt))) { nextWorld = osGetTime() + 60000; smzOnlineRequestGoals(); }
 +            worldShown = world;
 +            static SmzDailyInfo daily;
 +            int ds = smzDailyTakeInfo(&daily);
@@ -5756,6 +5765,7 @@ index 0000000..b6651ff
 +                SmzDailyRun dk;
 +                if (smzDailyLoad(&dk) && !strcmp(dk.window, daily.window)) ui_daily_began(&ui, dk.began_at);   // the menu's clock as the game counts it
 +            }
++            else if (ds == 2 && ui.daily.loaded == 0 && settling) netRetryAt = osGetTime() + 2000;
 +            else if (ds == 2 && ui.daily.loaded == 0) { memset(&daily, 0, sizeof daily); daily.loaded = -1; ui_daily_set(&ui, &daily, 0); }
 +            if (smzOnlineTakeVersion(versionJson, sizeof versionJson) == 1) { versionKnown = true; ui_update_load_json(&ui, versionJson, SMZ3_VERSION, smzUpdateCanInstall()); }
 +            if (osGetTime() >= nextInfo) { nextInfo = osGetTime() + 60000; smzDailyRequestInfo(); if (!versionKnown) smzOnlineRequestVersion(); }
