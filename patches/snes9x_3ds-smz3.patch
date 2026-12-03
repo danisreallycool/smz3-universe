@@ -1163,10 +1163,19 @@ index 4abc0a9..4620120 100644
  void S9xSetAPUTimer (uint16 Address, uint8 byte);
  void S9xUpdateAPUTimer (void);
 diff --git a/source/Snes9x/cpuexec.cpp b/source/Snes9x/cpuexec.cpp
-index 69b00ac..94da757 100644
+index 69b00ac..70675a6 100644
 --- a/source/Snes9x/cpuexec.cpp
 +++ b/source/Snes9x/cpuexec.cpp
-@@ -467,6 +467,7 @@ void S9xDoHBlankProcessing ()
+@@ -10,6 +10,8 @@
+ #include "snapshot.h"
+ #include "gfx.h"
+ #include "missing.h"
++
++void smzCoopVblank(const uint8 *wram);   // smz3coop.cpp
+ #include "apu.h"
+ #include "dma.h"
+ #include "fxemu.h"
+@@ -467,6 +469,7 @@ void S9xDoHBlankProcessing ()
  
  			CPU.NextEvent = -1;
  			ICPU.Scanline++;
@@ -1174,6 +1183,14 @@ index 69b00ac..94da757 100644
  
  			if (++CPU.V_Counter >= (Settings.PAL ? SNES_MAX_PAL_VCOUNTER : SNES_MAX_NTSC_VCOUNTER))
  			{
+@@ -501,6 +504,7 @@ void S9xDoHBlankProcessing ()
+ 				debugFrameCounter++;
+ #endif				
+ 				// Start of V-blank
++				smzCoopVblank(Memory.RAM);
+ 				S9xEndScreenRefresh ();
+ 				IPPU.HDMA = 0;
+ 				// Bits 7 and 6 of $4212 are computed when read in S9xGetPPU.
 diff --git a/source/Snes9x/gfx.cpp b/source/Snes9x/gfx.cpp
 index d8bd9ec..89ada0a 100644
 --- a/source/Snes9x/gfx.cpp
@@ -1443,10 +1460,10 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
 new file mode 100644
-index 0000000..5774c0a
+index 0000000..c2e49d0
 --- /dev/null
 +++ b/source/smz3coop.cpp
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,406 @@
 +#include "smz3coop.h"
 +#include "smz3online.h"
 +
@@ -1490,6 +1507,8 @@ index 0000000..5774c0a
 +static size_t coRomLen;
 +static int lookTunic, lookLabel = 1, showNames = 1, lookSounds = 1;
 +bool smzCoopDrawOn;
++static uint8_t *vbWram;   // the parts of the work RAM the pose, the objects and the camera read, as at V-blank's start
++static bool vbOn, vbHave;
 +
 +static void lock() { if (!gLockReady) { LightLock_Init(&gLock); gLockReady = true; } LightLock_Lock(&gLock); }
 +static void unlock() { LightLock_Unlock(&gLock); }
@@ -1561,6 +1580,7 @@ index 0000000..5774c0a
 +    smz_pose_reset(&poses);
 +    poses.sfx_off = !lookSounds;
 +    smz_draw_reset(&draw);
++    vbOn = vbHave = false;
 +    mineLen = objsLen = sfxLen = cellsLen = torchLen = 0;
 +    coRom = rom;
 +    coRomLen = rom ? len : 0;
@@ -1582,6 +1602,7 @@ index 0000000..5774c0a
 +{
 +    lock();
 +    co.on = 0;
++    vbOn = vbHave = false;
 +    co.rom = NULL;
 +    coRom = NULL;
 +    coRomLen = 0;
@@ -1595,6 +1616,16 @@ index 0000000..5774c0a
 +    }
 +}
 +
++void smzCoopVblank(const uint8_t *w)
++{
++    if (!vbOn || !w) return;
++    if (!vbWram && !(vbWram = (uint8_t *)calloc(1, 0x20000))) return;
++    memcpy(vbWram, w, 0x1000);                       // Link, the camera, the OAM buffer and its extra bits
++    memcpy(vbWram + 0xF300, w + 0xF300, 0x100);      // the gear and the world
++    memcpy(vbWram + 0x17A00, w + 0x17A00, 0x200);    // the objects hook's marks
++    vbHave = true;
++}
++
 +void smzCoopSetSram(uint8_t *sram, size_t len) { lock(); smz_coop_set_sram(&co, sram, len); unlock(); }
 +
 +void smzCoopFrame(uint8_t *wram, size_t len, const SmzTracker *t)
@@ -1604,11 +1635,13 @@ index 0000000..5774c0a
 +        smz_coop_frame(&co, wram, len, t);
 +        smz_coop_where(wram, len, coWhere);
 +        smzCoopDrawOn = smz3_z3_alone();   // ALttP alone only: SMZ3's ROM has no co-op code, and $7F is SM's while it runs
++        vbOn = smzCoopDrawOn;
++        const uint8_t *vb = vbHave && vbOn ? vbWram : wram;
 +        if (smzCoopDrawOn) {
-+            int n = smz_pose_mine(wram, len, poseMine);
++            int n = smz_pose_mine(vb, len, poseMine);
 +            if (n) mineLen = n;
 +            u32 now = smz3_ws_ms();
-+            objsLen = smz_objs_mine(wram, len, objsMine);
++            objsLen = smz_objs_mine(vb, len, objsMine);
 +            smz_objs_gate(&poses, wram, len, co.seat, now);
 +            sfxLen = smz_sfx_mine(&poses, wram, len, sfxMine, sfxLen);
 +            smz_sfx_play(&poses, wram, len, co.seat, now);
@@ -1618,7 +1651,7 @@ index 0000000..5774c0a
 +            if (tl) torchLen = tl;
 +            smz_torch_play(&poses, wram, len, co.seat, now);
 +            if (len > 0x17700) wram[0x17700] = 0;   // a room ROM made before the puppet was removed still has it: off
-+            smz_draw_frame_end(&draw, wram, len);
++            smz_draw_frame_end(&draw, vb, len);
 +            smz_tunic_wram(&draw, wram, len, coRom, coRomLen, lookTunic);
 +        }
 +    }
@@ -1839,10 +1872,10 @@ index 0000000..5774c0a
 +}
 diff --git a/source/smz3coop.h b/source/smz3coop.h
 new file mode 100644
-index 0000000..52087f4
+index 0000000..618dc4e
 --- /dev/null
 +++ b/source/smz3coop.h
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,52 @@
 +#ifndef SMZ3COOP_H
 +#define SMZ3COOP_H
 +
@@ -1866,6 +1899,9 @@ index 0000000..52087f4
 +void smzCoopEnd(void);
 +// After every emulated frame, on the work RAM.
 +void smzCoopFrame(uint8_t *wram, size_t len, const SmzTracker *t);
++// Called by the core at the start of V-blank: this core ends its frame at V-blank's end, when ALttP has already cleared
++// the OAM buffer for the next frame, so the pose, the objects and the camera are read from a copy taken here.
++void smzCoopVblank(const uint8_t *wram);
 +// The poll's co-op fields (esince, events, where) without braces; count: the events in it, for smzCoopPollDone.
 +void smzCoopPollFields(char *out, size_t cap, int *count);
 +// A poll the server answered (200).
