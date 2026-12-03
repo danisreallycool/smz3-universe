@@ -331,10 +331,10 @@ index 0000000..147df74
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt
 new file mode 100644
-index 0000000..2ee273d
+index 0000000..e94e1dc
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/game/Smz3SingleScreen.kt
-@@ -0,0 +1,557 @@
+@@ -0,0 +1,556 @@
 +package com.swordfish.lemuroid.app.mobile.feature.game
 +
 +import androidx.compose.ui.text.style.TextOverflow
@@ -466,7 +466,6 @@ index 0000000..2ee273d
 +        onDispose {
 +            Smz3ScreenMode.singleActive = false
 +            Smz3ScreenMode.trackerOpen.value = false
-+            Smz3ScreenMode.syncHold()
 +            com.swordfish.touchinput.radial.layouts.shared.TrackerButton.shown = false
 +            Smz3Tracker.embedded = null
 +        }
@@ -478,7 +477,7 @@ index 0000000..2ee273d
 +        kotlinx.coroutines.delay(1500)
 +        if (panel[0] == null) panel[0] = newPanel(context)
 +    }
-+    LaunchedEffect(trackerOpen, isLandscape) { Smz3ScreenMode.landscape = isLandscape; Smz3ScreenMode.syncHold() }
++    LaunchedEffect(trackerOpen, isLandscape) { Smz3ScreenMode.landscape = isLandscape }   // the game keeps running under the tracker
 +
 +    val defaultScale = touchSettings?.scale ?: TouchControllerSettingsManager.DEFAULT_SCALE
 +    var left by remember(isLandscape, defaultScale) { mutableStateOf(Smz3PadLayout.load(context, isLandscape, true, defaultScale)) }
@@ -10456,10 +10455,10 @@ index 0000000..f5b88e6
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3ScreenMode.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3ScreenMode.kt
 new file mode 100644
-index 0000000..44b0ff5
+index 0000000..4a73a23
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3ScreenMode.kt
-@@ -0,0 +1,199 @@
+@@ -0,0 +1,186 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -10586,19 +10585,6 @@ index 0000000..44b0ff5
 +        return menu.none { code in it.keys }
 +    }
 +
-+    private var heldView: com.swordfish.libretrodroid.GLRetroView? = null
-+
-+    /** Single screen, landscape: the game stands still under the open tracker, unless a race or the daily challenge is on
-+     * (their clock runs for everyone, and the race keeps its own hold). */
-+    fun syncHold() {
-+        val want = singleActive && landscape && trackerOpen.value && !Smz3RaceState.on
-+        if (!want) { heldView?.setHeld(false); heldView = null; return }
-+        val view = Smz3Rewind.view
-+        if (view == null || view === heldView) return
-+        heldView?.setHeld(false)
-+        heldView = view
-+        view.setHeld(true)
-+    }
 +
 +    /** Read from disk each time: the game's process changes it, the menu's reads it. */
 +    @Suppress("DEPRECATION")

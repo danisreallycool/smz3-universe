@@ -260,11 +260,87 @@ static int label(SmzPiece *out, int max, int cx, int y, const char *name, uint32
     return n;
 }
 
+/* ---- the world map ---- */
+#define MAP_TAB 0x545EC   /* the world map's perspective rows (333 bytes; WorldMap_CalculateOamCoordinates, $0AC39F) */
+
+/* Where the world map ($10 0E, $11 07) draws an overworld position (x, y, as Link's $22 and $20), as the game places
+ * Link's own icon: 1 and the icon's centre on screen, 0 when it is off the map shown. */
+static int map_point(const uint8_t *w, const uint8_t *rom, int x, int y, int *px, int *py)
+{
+    const uint8_t *tab = rom + MAP_TAB;
+    int m7y = rd16(w, 0x63A), hofs = rd16(w, 0xE0);
+    if (!w[0x636]) {   /* the whole world */
+        int j = -(y >> 4) + m7y + (y >> 3 & 1) - 0xC0;
+        if (j < 0 || j >= 333) return 0;
+        uint8_t yval = (uint8_t)(13 * tab[j] >> 4), at = (uint8_t)(x >> 4), t1, t2, t3;
+        int below = at < 0x80;
+        at = (uint8_t)(at - 0x80);
+        if (at & 0x80) at = (uint8_t)~at;
+        t1 = (uint8_t)(((yval < 224 ? yval : 0) * 0x54 >> 8) + 0xB2);
+        t2 = (uint8_t)(at * t1 >> 8);
+        t3 = (uint8_t)(below ? 0x80 - t2 : t2 + 0x80);
+        *px = (int16_t)(uint16_t)(t3 - hofs + 0x80); *py = yval + 12;
+        return *px > -8 && *px < 264;
+    }
+    uint16_t t0 = (uint16_t)(-(y >> 4) + m7y - 0x80);   /* zoomed in */
+    if (t0 >= 0x100) return 0;
+    int t1 = t0 * 37 >> 4;
+    if (t1 >= 333) return 0;
+    uint8_t yval = tab[t1];
+    uint16_t t2 = (uint16_t)x;
+    int below = t2 < 0x7F8;
+    t2 = (uint16_t)(t2 - 0x7F8);
+    if (t2 & 0x8000) t2 = (uint16_t)-t2;
+    uint8_t t3 = yval < 226 ? yval : 0, t4 = (uint8_t)((t3 * 84 >> 8) + 178), t5 = (uint8_t)((uint8_t)t2 * t4 >> 8);
+    uint16_t t6 = (uint16_t)((t2 >> 8) * t4 + t5), t7 = (uint16_t)(below ? 0x800 - t6 : t6 + 0x800);
+    int below2 = t7 < 0x800;
+    t7 = (uint16_t)(t7 - 0x800);
+    uint16_t t8 = below2 ? (uint16_t)-t7 : t7;
+    uint8_t t9 = (uint8_t)((uint8_t)t8 * 45 >> 8);
+    uint16_t t10 = (uint16_t)((t8 >> 8) * 45 + t9), t11 = (uint16_t)(below2 ? 0x80 - t10 : t10 + 0x80), xval = (uint16_t)(t11 - hofs);
+    if ((uint16_t)(xval + 0x80) >= 0x100) return 0;
+    *px = (int16_t)xval + 0x81; *py = yval + 16;
+    return 1;
+}
+
+/* A partner on the world map: a dot in the seat's colour with a dark rim, centred on (cx, cy). */
+static int map_dot(SmzPiece *pc, int cx, int cy, uint32_t rgb)
+{
+    memset(pc, 0, sizeof *pc);
+    pc->x = (int16_t)(cx - 5); pc->y = (int16_t)(cy - 5); pc->w = pc->h = 11; pc->prio = 3; pc->flags = SMZ_PIECE_LABEL;
+    for (int y = 0; y < 11; y++)
+        for (int x = 0; x < 11; x++) {
+            int dd = (x - 5) * (x - 5) + (y - 5) * (y - 5);
+            pc->px[y * 16 + x] = dd <= 12 ? 0xFF000000u | rgb : dd <= 26 ? 0xFF101018u : 0;
+        }
+    return 1;
+}
+
+/* The world map shown ($10 0E, $11 07, $0200 5): the partners outdoors in the world it shows, each as a dot with
+ * their name. */
+static int map_partners(const SmzCoop *c, const SmzPoses *ps, const uint8_t *w, const uint8_t *rom, int show_names,
+                        uint32_t now, SmzPiece *out, int max)
+{
+    int made = 0, dark = (w[0xF3CA] & 0x40) != 0;
+    for (int s = 0; s < 4 && made < max; s++) {
+        const uint8_t *p = ps->of[s];
+        if (s == c->seat || !ps->at[s] || now - ps->at[s] > SMZ_POSE_STALE_MS || p[SMZ_POSE_INDOORS] || p[SMZ_POSE_DARK] != dark) continue;
+        int x, y, mx, my;
+        smz_pose_at(ps, s, now, &x, &y);
+        if (!map_point(w, rom, x, y, &mx, &my)) continue;
+        made += map_dot(out + made, mx, my, SEAT_RGB[s]);
+        if (show_names && c->names[s][0] && made < max) made += label(out + made, max - made, mx, my - 7 - SMZ_COOP_FONT_H - 3, c->names[s], SEAT_RGB[s]);
+    }
+    return made;
+}
+
 int smz_draw_partners(SmzDraw *d, const SmzCoop *c, const SmzPoses *ps, const uint8_t *w, size_t wl,
                       const uint8_t *vram, const uint16_t *cgram, const uint8_t *rom, size_t rom_len, int back,
                       int show_names, uint32_t now, SmzPiece *out, int max)
 {
-    if (wl < 0x18000 || !rom || rom_len < 0xE0000 || !d->have_cam) return 0;
+    if (wl < 0x18000 || !rom || rom_len < 0xE0000) return 0;
+    if (w[0x10] == 0x0E && w[0x11] == 0x07 && w[0x200] == 5) return map_partners(c, ps, w, rom, show_names, now, out, max);
+    if (!d->have_cam) return 0;
     const int *cam = d->cam[back ? 1 : 0];
     int order[4], n = 0, made = 0, placed = 0, lab[4][3];   /* the names drawn: x, y, width */
     for (int s = 0; s < 4; s++)
