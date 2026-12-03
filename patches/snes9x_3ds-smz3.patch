@@ -903,6 +903,21 @@ index c3a443f..f4b60ca 100644
                      }
                  gpu3dsFrameEnd();
              }
+diff --git a/source/3dsra_http.cpp b/source/3dsra_http.cpp
+index d7afe3d..43f2ae3 100644
+--- a/source/3dsra_http.cpp
++++ b/source/3dsra_http.cpp
+@@ -379,7 +379,9 @@ void raHttpSetUserAgent(const char *userAgent)
+ 
+ bool raHttpInitialize(void)
+ {
+-    if(R_FAILED(httpcInit(0x1000)))
++    // the first httpcInit sets the service's buffer for the whole app, and the co-op Link block (~38 KB) is POSTed
++    // through it: the same size as smz3online.cpp's netUp()
++    if(R_FAILED(httpcInit(0x10000)))
+         return false;
+     raHttpReady = true;
+ 
 diff --git a/source/3dssettings.cpp b/source/3dssettings.cpp
 index 4593f02..5dc990d 100644
 --- a/source/3dssettings.cpp
