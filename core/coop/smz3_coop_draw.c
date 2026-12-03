@@ -303,37 +303,17 @@ static int map_point(const uint8_t *w, const uint8_t *rom, int x, int y, int *px
     return 1;
 }
 
-/* A partner on the world map: a dot in the seat's colour with a dark rim, centred on (cx, cy). */
-static int map_dot(SmzPiece *pc, int cx, int cy, uint32_t rgb)
+/* The world map shown ($10 0E, $11 07, $0200 5): the partners' names over the heads the ROM draws there (map_heads in
+ * smz3_coop.c), at the same spots. */
+static int map_names(const SmzCoop *c, const uint8_t *w, const uint8_t *rom, int show_names, SmzPiece *out, int max)
 {
-    memset(pc, 0, sizeof *pc);
-    pc->x = (int16_t)(cx - 5); pc->y = (int16_t)(cy - 5); pc->w = pc->h = 11; pc->prio = 3; pc->flags = SMZ_PIECE_LABEL;
-    for (int y = 0; y < 11; y++)
-        for (int x = 0; x < 11; x++) {
-            int dd = (x - 5) * (x - 5) + (y - 5) * (y - 5);
-            pc->px[y * 16 + x] = dd <= 12 ? 0xFF000000u | rgb : dd <= 26 ? 0xFF101018u : 0;
-        }
-    return 1;
-}
-
-/* The world map shown ($10 0E, $11 07, $0200 5): the partners in the world it shows, each as a dot with their name,
- * those indoors at the door they went in by. */
-static int map_partners(const SmzCoop *c, const SmzPoses *ps, const uint8_t *w, const uint8_t *rom, int show_names,
-                        uint32_t now, SmzPiece *out, int max)
-{
-    int made = 0, dark = (w[0xF3CA] & 0x40) != 0;
-    for (int s = 0; s < 4 && made < max; s++) {
-        const uint8_t *p = ps->of[s];
-        if (s == c->seat || !ps->at[s] || now - ps->at[s] > SMZ_POSE_STALE_MS) continue;
-        int x, y, mx, my;
-        if (p[SMZ_POSE_INDOORS]) {
-            x = rd16(p, SMZ_POSE_EXIT_X); y = rd16(p, SMZ_POSE_EXIT_Y);
-            if ((!x && !y) || p[SMZ_POSE_EXIT_DARK] != dark) continue;
-        } else if (p[SMZ_POSE_DARK] != dark) continue;
-        else smz_pose_at(ps, s, now, &x, &y);
-        if (!map_point(w, rom, x, y, &mx, &my)) continue;
-        made += map_dot(out + made, mx, my, SEAT_RGB[s]);
-        if (show_names && c->names[s][0] && made < max) made += label(out + made, max - made, mx, my - 7 - SMZ_COOP_FONT_H - 3, c->names[s], SEAT_RGB[s]);
+    int made = 0, dark = (w[0x8A] & 0x40) != 0;
+    for (int s = 0; show_names && s < 4 && made < max; s++) {
+        const int *o = c->ow_spot[s];
+        int mx, my;
+        if (s == c->seat || !c->where_on[s] || !o[2] || o[2] - 1 != dark || !c->names[s][0]) continue;
+        if (!map_point(w, rom, o[0], o[1], &mx, &my)) continue;
+        made += label(out + made, max - made, mx, my - 8 - SMZ_COOP_FONT_H - 2, c->names[s], SEAT_RGB[s]);
     }
     return made;
 }
@@ -343,7 +323,7 @@ int smz_draw_partners(SmzDraw *d, const SmzCoop *c, const SmzPoses *ps, const ui
                       int show_names, uint32_t now, SmzPiece *out, int max)
 {
     if (wl < 0x18000 || !rom || rom_len < 0xE0000) return 0;
-    if (w[0x10] == 0x0E && w[0x11] == 0x07 && w[0x200] == 5) return map_partners(c, ps, w, rom, show_names, now, out, max);
+    if (w[0x10] == 0x0E && w[0x11] == 0x07 && w[0x200] == 5) return map_names(c, w, rom, show_names, out, max);
     if (!d->have_cam) return 0;
     const int *cam = d->cam[back ? 1 : 0];
     int order[4], n = 0, made = 0, placed = 0, lab[4][3];   /* the names drawn: x, y, width */

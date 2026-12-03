@@ -436,6 +436,12 @@ static void map_heads(SmzCoop *c, uint8_t *w)
     for (int s = 0; s < 4; s++) {
         const int *v = c->where[s];
         if (c->where_on[s] && v[0] == 1 && !(v[1] & 2) && v[2] < 0x80) { c->ow_spot[s][0] = v[3]; c->ow_spot[s][1] = v[4]; c->ow_spot[s][2] = (v[1] & 1) + 1; }
+        else if (c->where_on[s] && v[0] == 1 && (v[1] & 2) && !c->ow_spot[s][2] && (v[2] == 0x104 || v[2] == 0x12)) {
+            /* not outdoors yet: a game starts in Link's house or the sanctuary, so the head waits at its door */
+            c->ow_spot[s][0] = v[2] == 0x104 ? 0x08B8 : 0x0758;
+            c->ow_spot[s][1] = v[2] == 0x104 ? 0x0AE8 : 0x0430;
+            c->ow_spot[s][2] = 1;
+        }
     }
     int dark = (w[0x8A] & 0x40) != 0, n = 0;
     for (int s = 0; s < 4 && n < 3; s++) {
