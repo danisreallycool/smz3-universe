@@ -1,4 +1,4 @@
-; Co-op partners on the game's own world map (module 0E, submodule 07): Link's map head, in each partner's colour, where
+; Co-op partners on the game's own world map (module 0E, submodule 07, $0200 4-6, the map loaded): Link's map head, in each partner's colour, where
 ; the partner is. Included by puppet.asm; PuppetFrame calls MapPartners every frame, after the game's frame.
 ; The host writes $7F7AA0 how many (0-3) and, from $7F7AA2, 6 bytes each: x and y in the overworld's pixels (as $22 and
 ; $20 are, in the world the map shows) and the OAM attributes (the colour). They take OAM entries 120-122.
@@ -13,6 +13,8 @@ MapPartners:
     PHB : LDA.b #$8A : PHA : PLB                 ; the map routine multiplies through $4202, so a bank that sees the registers
     LDA.b $10 : CMP.b #$0E : BNE .no
     LDA.b $11 : CMP.b #$07 : BNE .no
+    LDA.w $0200 : CMP.b #$04 : BCC .no         ; from the brightening to the darkening: not over the fade to black
+    CMP.b #$07 : BCS .no
     LDA.l $8AC3B1 : CMP.b #$AD : BNE .no    ; the routine and the RTL where vanilla has them, or nothing is drawn
     LDA.l $8ABA4E : CMP.b #$6B : BEQ .go
 .no
