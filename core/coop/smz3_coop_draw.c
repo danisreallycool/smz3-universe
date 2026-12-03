@@ -307,13 +307,19 @@ static int map_point(const uint8_t *w, const uint8_t *rom, int x, int y, int *px
  * smz3_coop.c), at the same spots. */
 static int map_names(const SmzCoop *c, const uint8_t *w, const uint8_t *rom, int show_names, SmzPiece *out, int max)
 {
-    int made = 0, dark = (w[0x8A] & 0x40) != 0;
+    int made = 0, dark = (w[0x8A] & 0x40) != 0, placed = 0, box[4][3];
     for (int s = 0; show_names && s < 4 && made < max; s++) {
         const int *o = c->ow_spot[s];
         int mx, my;
         if (s == c->seat || !c->where_on[s] || !o[2] || o[2] - 1 != dark || !c->names[s][0]) continue;
         if (!map_point(w, rom, o[0], o[1], &mx, &my)) continue;
-        made += label(out + made, max - made, mx, my - 8 - SMZ_COOP_FONT_H - 2, c->names[s], SEAT_RGB[s]);
+        /* partners at the same spot (the door a game starts at): each name goes above the one already there */
+        int len = (int)strlen(c->names[s]), h = SMZ_COOP_FONT_H + 2, half = (len > 16 ? 16 : len) * SMZ_COOP_FONT_W / 2 + 1;
+        int y = my - 8 - h;
+        for (int i = 0; i < placed; i++)
+            if (mx - half < box[i][1] && mx + half > box[i][0] && y < box[i][2] + h && y + h > box[i][2]) { y = box[i][2] - h; i = -1; }
+        box[placed][0] = mx - half; box[placed][1] = mx + half; box[placed++][2] = y;
+        made += label(out + made, max - made, mx, y, c->names[s], SEAT_RGB[s]);
     }
     return made;
 }
