@@ -4062,10 +4062,10 @@ index 0000000..d7b5d18
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..dd5f6e4
+index 0000000..700f68a
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7354 @@
+@@ -0,0 +1,7362 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -6437,6 +6437,8 @@ index 0000000..dd5f6e4
 +static SmzProof proof;
 +static SmzDiscovery disc;
 +static int curSlot = -1;
++static SmzRun runCache;          // the run's file as last written in play (read once a run)
++static int runCacheSlot = -1;
 +static bool discoveredOnly = false;
 +static SmzDailyRun dr;   // the daily challenge's attempt when the daily slot is played
 +static bool daily = false;
@@ -10328,6 +10330,7 @@ index 0000000..dd5f6e4
 +    snprintf(discPath, sizeof discPath, "%s/slot%d.discovery", runDir(), curSlot);
 +    if (gPlaySlot != curSlot) {
 +        curSlot = gPlaySlot;
++        runCacheSlot = -1;
 +        snprintf(discPath, sizeof discPath, "%s/slot%d.discovery", runDir(), curSlot);
 +        SmzRun r0;
 +        char rp[96];
@@ -10440,9 +10443,12 @@ index 0000000..dd5f6e4
 +        smz3StallTags |= 8;
 +        bool bg = !fin;   // in play the writes go to the thread; the online finish reads the finish's file
 +        char rp[96];
-+        SmzRun r1;
++        static SmzRun r1;
 +        snprintf(rp, sizeof rp, "%s/slot%d.run", runDir(), curSlot);
-+        bool have = runLoad(rp, &r1) == 0 && trk.started;
++        // read once a run: a read from the SD every ten seconds was a stall of 50-75 ms on the console
++        if (runCacheSlot != curSlot) runCacheSlot = runLoad(rp, &runCache) == 0 ? curSlot : -1;
++        bool have = runCacheSlot == curSlot && trk.started;
++        if (have) r1 = runCache;
 +        if (have) smz_counters_text(&goalc, r1.goals, sizeof r1.goals);
 +        if (have && nowMs >= nextGoals) { nextGoals = nowMs + 300000; smzOnlineGoalsReport(curSlot + 1, r1.created, r1.id, smzOnlineSlotKind(curSlot) > 0, r1.goals); }
 +        if (have && nowMs >= nextPlaying) nextPlaying = nowMs + (smzOnlinePlaying(curSlot) ? 240000 : 15000);   // no token yet: soon again
@@ -10475,6 +10481,7 @@ index 0000000..dd5f6e4
 +                smzOnlineQueueFinish(curSlot, r1.play_ms, atoi(r1.seed));
 +            }
 +        }
++        if (have) runCache = r1;
 +        if (disc.dirty) {
 +            static char dtext[8192];
 +            int n = smz_disc_save(&disc, dtext, sizeof dtext);
@@ -10915,6 +10922,7 @@ index 0000000..dd5f6e4
 +bool smz3RunStarted(void)
 +{
 +    curSlot = -2;   // the tracker starts over, also when the same run is chosen again
++    runCacheSlot = -1;
 +    gRunStates = gNextStates;
 +    return gNextLoadState && smz3AutoStates();
 +}
