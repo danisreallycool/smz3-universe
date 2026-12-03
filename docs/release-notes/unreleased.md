@@ -23,6 +23,7 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
   the SD card every ten seconds to keep its play time, and looked for its debug files on the card while the run's file
   was being written, each a stop of 45 to 75 ms; it now reads the run's file once a run and leaves the card alone while
   it writes.
+- 3DS: the menu's corner says CONNECTING, not OFFLINE, while the ladders are on their way.
 - The game carousel's first turn is animated on every platform; a slow frame (the 3DS loading the cards' pictures)
   ended it at once.
 

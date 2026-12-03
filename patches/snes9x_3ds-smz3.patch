@@ -4062,10 +4062,10 @@ index 0000000..d7b5d18
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..882e358
+index 0000000..d20a89e
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7368 @@
+@@ -0,0 +1,7369 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -10899,7 +10899,8 @@ index 0000000..882e358
 +    idleLogo(lx, 4, 22);
 +    bigText(lx + 28, 5, 20, ID_ACCENT, "SMZ3");
 +    text(0, 27, ID_DIM, "A LINK TO THE PAST - SUPER METROID", HALIGN_CENTER, 320);
-+    const char *net = online ? "ONLINE" : "OFFLINE";
++    bool asking = !online && (u->ladder[0].loaded == 0 || u->ladder[1].loaded == 0 || u->ladder[2].loaded == 0);   // the first answer not in yet
++    const char *net = online ? "ONLINE" : asking ? "CONNECTING" : "OFFLINE";
 +    text(314, 2, online ? ID_GREEN : ID_DIM, net, HALIGN_RIGHT);
 +    dot(314 - textW(net) - 6, 9, 2, online ? ID_GREEN : ID_DIM);
 +    text(314 - textW(net) - 12, 2, ID_DIM, SMZ3_VERSION, HALIGN_RIGHT);   // the release, left of the dot
