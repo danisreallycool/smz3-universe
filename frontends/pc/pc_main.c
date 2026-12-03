@@ -2894,7 +2894,8 @@ static void play(int slot, int game_save_only)
                 if (slot + 1 == COOP_SLOT) {   /* the save RAM's size is known only once the game runs */
                     size_t cl, csl;
                     coop_set_look(smz_tunic_value(settings_co_tunic()), settings_co_label(), settings_co_names(), settings_co_sounds());
-                    coop_set_sram(emu_sram(&csl), csl);
+                    uint8_t *cs = emu_sram(&csl);   /* before csl is read */
+                    coop_set_sram(cs, csl);
                     coop_frame((uint8_t *)emu_wram(&cl), cl, &trk);
                     coop_fresh = 1;
                 }
@@ -3079,7 +3080,8 @@ static void play(int slot, int game_save_only)
         }
         if (pic && pw > 0 && coop_fresh) {   /* the partners, once on each new picture */
             int cw, ch;
-            coop_draw(emu_picture_rw(&cw, &ch), cw, ch);
+            uint32_t *cp = emu_picture_rw(&cw, &ch);   /* first: the size is read after the call fills it */
+            coop_draw(cp, cw, ch);
             coop_fresh = 0;
         }
         if (pic && pw > 0) {

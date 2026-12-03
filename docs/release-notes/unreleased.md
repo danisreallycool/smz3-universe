@@ -19,6 +19,8 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
 
 ### Fixes
 
+- PC: co-op could crash when partners were on screen. The picture's size was read before it was set, so the partners
+  were drawn far outside the picture; the save RAM's size had the same fault.
 - 3DS: a run played again after closing the app no longer stutters every ten seconds. The app read the run's file from
   the SD card every ten seconds to keep its play time, and looked for its debug files on the card while the run's file
   was being written, each a stop of 45 to 75 ms; it now reads the run's file once a run and leaves the card alone while
