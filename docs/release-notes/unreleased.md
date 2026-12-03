@@ -10,7 +10,8 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
   tunic and READY. You pick your Link and tunic in the room, and the run is made with that sprite, so partners see it
   in the game. Players press Ready. The host can start before everyone is ready after a warning, and those not ready
   play with the look they have. A player who joins a run already going picks a look and presses Ready to come in.
-- Names over the partners' heads, and your own name shown to them. Both can be turned off.
+- Names over the partners' heads, and your own name shown to them. Both can be turned off. Partners standing side
+  by side get their names one above the other instead of on top of each other.
 - What partners use or throw (arrows, boomerang, bombs, hookshot and the like) is drawn too.
 - Partners' sounds play when they are near you, panned to where they stand. Can be turned off.
 - Bushes, rocks, grass, dug ground and graves a partner changes on the overworld change for you too, and dungeon

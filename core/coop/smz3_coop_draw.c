@@ -288,7 +288,7 @@ int smz_draw_partners(SmzDraw *d, const SmzCoop *c, const SmzPoses *ps, const ui
 {
     if (wl < 0x18000 || !rom || rom_len < 0xE0000 || !d->have_cam) return 0;
     const int *cam = d->cam[back ? 1 : 0];
-    int order[4], n = 0, made = 0;
+    int order[4], n = 0, made = 0, placed = 0, lab[4][3];   /* the names drawn: x, y, width */
     for (int s = 0; s < 4; s++)
         if (s != c->seat && d->block_of[s][0] && smz_pose_near(ps, s, w, now)) order[n++] = s;
     /* back to front: the game draws lower sprites over higher ones */
@@ -344,7 +344,12 @@ int smz_draw_partners(SmzDraw *d, const SmzCoop *c, const SmzPoses *ps, const ui
             }
         }
         if (show_names && c->label[s] && c->names[s][0] && top < 999 && made < max) {
-            made += label(out + made, max - made, sx + 8, top - SMZ_COOP_FONT_H - 3, c->names[s], SEAT_RGB[s]);
+            int len = (int)strlen(c->names[s]), lw = (len < 16 ? len : 16) * SMZ_COOP_FONT_W + 2, lh = SMZ_COOP_FONT_H + 2;
+            int lx = sx + 8 - lw / 2, ly = top - SMZ_COOP_FONT_H - 3;
+            for (int i = 0; i < placed; i++)   /* partners side by side: the later name goes over the one it would cover */
+                if (lx < lab[i][0] + lab[i][2] && lab[i][0] < lx + lw && ly < lab[i][1] + lh && lab[i][1] < ly + lh) { ly = lab[i][1] - lh - 1; i = -1; }
+            lab[placed][0] = lx; lab[placed][1] = ly; lab[placed++][2] = lw;
+            made += label(out + made, max - made, sx + 8, ly, c->names[s], SEAT_RGB[s]);
         }
     }
     return made;
