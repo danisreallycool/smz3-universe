@@ -1478,10 +1478,10 @@ index 0000000..5004db1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
 new file mode 100644
-index 0000000..2f19bd0
+index 0000000..aa0c5c7
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
-@@ -0,0 +1,1345 @@
+@@ -0,0 +1,1350 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.graphics.Paint
@@ -1525,6 +1525,7 @@ index 0000000..2f19bd0
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.FilterQuality
 +import androidx.compose.ui.graphics.ImageBitmap
++import androidx.compose.ui.graphics.asAndroidBitmap
 +import androidx.compose.ui.graphics.asImageBitmap
 +import androidx.compose.ui.unit.IntOffset
 +import androidx.compose.ui.unit.IntSize
@@ -1647,6 +1648,10 @@ index 0000000..2f19bd0
 +        android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
 +    }.getOrNull()
 +}
++
++/** A co-op player's Link for the tracker's RUN tab, in their tunic colour (0: the sprite's own); null when missing. */
++fun coopLinkBitmap(context: Context, link: String, tunic: Int): android.graphics.Bitmap? =
++    preview(if (tunic != 0) "link/$link#%04x".format(tunic) else "link/$link", context)?.asAndroidBitmap()
 +
 +private val plandoDir = File("/sdcard/SMZ3/plando")
 +
@@ -4572,10 +4577,10 @@ index 80609be..93ceb1b 100644
      }
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Bosses.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Bosses.kt
 new file mode 100644
-index 0000000..9b982f4
+index 0000000..b7d038d
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Bosses.kt
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,85 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** A boss or dungeon reward shown on the map; [icon] is a file in assets/smz3/rewards. */
@@ -4645,6 +4650,20 @@ index 0000000..9b982f4
 +        var mask = 0
 +        for (b in 0 until 7) if (bits and (1 shl b) != 0) mask = mask or (1 shl (crystalOfBit[b] - 1))
 +        return mask
++    }
++}
++
++/** A player of the co-op room on the RUN tab: [tunic] as smz_tunic_value has it (0: the sprite's own), [link] the sprite's
++ * name, [zone] where they are and [x], [y] their spot on the map (NaN when unknown). */
++class CoopRow(val seat: Int, val me: Boolean, val away: Boolean, val tunic: Int, val name: String, val link: String, val zone: String?, val x: Float, val y: Float) {
++    companion object {
++        fun read(discovery: Smz3Discovery): List<CoopRow> = Smz3Native.coopRows()?.mapNotNull { line ->
++            val f = line.split('\t')
++            if (f.size < 11) return@mapNotNull null
++            val w = IntArray(5) { f[6 + it].toIntOrNull() ?: 0 }
++            val pos = discovery.place(w, 0)
++            CoopRow(f[0].toInt(), f[1] == "1", f[2] == "1", f[3].toInt(), f[4], f[5], discovery.zone(w, 0), pos?.x ?: Float.NaN, pos?.y ?: Float.NaN)
++        } ?: emptyList()
 +    }
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3DailyBlock.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3DailyBlock.kt
@@ -5031,10 +5050,10 @@ index 0000000..84b69f8
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Discovery.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Discovery.kt
 new file mode 100644
-index 0000000..24ae9e4
+index 0000000..22e4f85
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Discovery.kt
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,259 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -5237,6 +5256,21 @@ index 0000000..24ae9e4
 +        return MapPosition(p[at + 3].coerceIn(0, 4095) * scale, p[at + 4].coerceIn(0, 4095) * scale + if (dark) 479f else 0f)
 +    }
 +
++    /** The name of where smz_coop_where's numbers at [at] in [p] are: a dungeon, a Super Metroid area or the nearest
++     * overworld region of the map ("Light World South"); null when unknown. */
++    fun zone(p: IntArray, at: Int): String? {
++        if (p[at] == 2) return SM_AREA_NAMES.getOrNull(p[at + 1])
++        if (p[at] != 1) return null
++        val w = p[at + 1]
++        if ((w and 2) != 0) DUNGEONS[((w shr 2) - 1) and 0xFF]?.let { return it }
++        val pos = place(p, at) ?: return null
++        return z3Regions.entries.filter { it.key.startsWith("Light World") || it.key.startsWith("Dark World") }.minByOrNull { (_, b) ->
++            val dx = maxOf(b[0] - pos.x, 0f, pos.x - b[2])
++            val dy = maxOf(b[1] - pos.y, 0f, pos.y - b[3])
++            dx * dx + dy * dy
++        }?.key
++    }
++
 +    /** Rectangles of the map that count as discovered. */
 +    fun rects(): List<RectF> {
 +        val out = mutableListOf<RectF>()
@@ -5270,6 +5304,7 @@ index 0000000..24ae9e4
 +        /** Combined-map pixel (full size) where each Super Metroid area's map tile grid starts, measured from the item positions. */
 +        private val SM_ORIGINS = listOf(998 to 80, 902 to 656, 1894 to 1296, 2086 to -240, 1798 to 656, 900 to 84)   // Crateria, Brinstar, Norfair, Wrecked Ship, Maridia, Tourian
 +
++        private val SM_AREA_NAMES = listOf("Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian", "Ceres Station")
 +        private val DUNGEONS = mapOf(
 +            0x00 to "Hyrule Castle", 0x02 to "Hyrule Castle", 0x04 to "Eastern Palace", 0x06 to "Desert Palace",
 +            0x08 to "Castle Tower", 0x0A to "Swamp Palace", 0x0C to "Palace of Darkness", 0x0E to "Misery Mire",
@@ -7345,10 +7380,10 @@ index 0000000..59131d1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
 new file mode 100644
-index 0000000..0559d36
+index 0000000..21531db
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
-@@ -0,0 +1,713 @@
+@@ -0,0 +1,724 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -7749,6 +7784,17 @@ index 0000000..0559d36
 +        invalidate()
 +    }
 +
++    /** Puts a spot of the map (half-size map pixels) in the middle of the view at a readable zoom, and stops following. */
++    fun centerOn(x: Float, y: Float) {
++        if (gameShown()) return
++        following = false
++        val s = width / 240f * miniZoom
++        matrix.reset()
++        matrix.postScale(s, s)
++        matrix.postTranslate(width / 2f - x * s, height / 2f - y * s)
++        invalidate()
++    }
++
 +    /** The [+] and [-] buttons: zoom about the middle of the view, as a pinch there would. */
 +    fun zoomBy(f: Float) {
 +        (if (gameShown()) gameMatrix else matrix).postScale(f, f, width / 2f, height / 2f)
@@ -8135,10 +8181,10 @@ index 0000000..a5aaa3c
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
 new file mode 100644
-index 0000000..168f6b6
+index 0000000..7352868
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,348 @@
+@@ -0,0 +1,350 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8377,6 +8423,8 @@ index 0000000..168f6b6
 +    /** This player's tunic (an index into [coopTunicNames]), name over them, partners' names and sounds here. */
 +    @JvmStatic external fun coopSetLook(tunic: Int, label: Boolean, names: Boolean, sounds: Boolean)
 +    @JvmStatic external fun coopTunicNames(): Array<String>
++    /** The RUN tab's co-op rows, one a seat in the room (see CoopRow.read); null when no co-op run is on. */
++    @JvmStatic external fun coopRows(): Array<String>?
 +    /** The Link blocks (/api/coop/sprite): this player's in base64 when the room needs it, the seats to fetch, one fetched. */
 +    @JvmStatic external fun coopSpriteMine(): String?
 +    @JvmStatic external fun coopSpritesWanted(): Int
@@ -8567,10 +8615,10 @@ index 0000000..0574a4b
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
 new file mode 100644
-index 0000000..3c23938
+index 0000000..4c236a1
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
-@@ -0,0 +1,1531 @@
+@@ -0,0 +1,1593 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -8673,7 +8721,8 @@ index 0000000..3c23938
 +
 +    private lateinit var game: TextView
 +    private lateinit var hashLine: TextView
-+    private lateinit var coopLine: TextView
++    private lateinit var coopBox: LinearLayout
++    private var coopKey = ""
 +    private lateinit var hashIcons: LinearLayout
 +    private var hashShown: String? = null
 +    private lateinit var time: TextView
@@ -8913,8 +8962,8 @@ index 0000000..3c23938
 +            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
 +        )
 +        column.addView(head, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-+        coopLine = label(12f, Role.TEXT).apply { visibility = View.GONE; setLineSpacing(0f, 1.1f) }   // a co-op run: CO-OP and its players
-+        column.addView(coopLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
++        coopBox = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }   // a co-op run: a row a player
++        column.addView(coopBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
 +        goals = Smz3GoalsView(context).apply { visibility = View.GONE; setTheme(theme) }
 +        dailyBlock = Smz3DailyBlock(context).apply { visibility = View.GONE; setTheme(theme) }
 +        standings = label(13f, Role.TEXT).apply { visibility = View.GONE; setLineSpacing(0f, 1.1f) }
@@ -8947,6 +8996,69 @@ index 0000000..3c23938
 +            addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 +            addView(shortcutOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 +        }
++    }
++
++    /** The co-op players, one row each: their Link in their tunic, the tunic's colour, name, "you" or "away" and where they
++     * are. Tapping a row puts that player in the middle of the mini map. Rebuilt only when something on it changed. */
++    private fun renderCoop(rows: List<CoopRow>) {
++        val key = rows.joinToString("|") { "${it.seat},${it.me},${it.away},${it.tunic},${it.name},${it.link},${it.zone},${theme.panel},${theme.text}" }
++        if (key == coopKey) { coopBox.tag = rows; return }
++        coopKey = key
++        coopBox.tag = rows
++        coopBox.removeAllViews()
++        coopBox.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
++        if (rows.isEmpty()) return
++        val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
++        head.addView(coopText(12f, Role.ACCENT).apply { text = "CO-OP" }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++        head.addView(coopText(11f, Role.DIM).apply { text = "${rows.size} of 4" })
++        coopBox.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(2) })
++        for (r in rows) {
++            val row = LinearLayout(context).apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = Gravity.CENTER_VERTICAL
++                setPadding(dp(3), dp(1), dp(6), dp(1))
++                background = android.graphics.drawable.GradientDrawable().apply {
++                    setColor(theme.panel)
++                    cornerRadius = dp(4).toFloat()
++                    if (r.me) setStroke(dp(1), theme.accent)
++                }
++                alpha = if (r.away) 0.5f else 1f
++                setOnClickListener {
++                    val now = (coopBox.tag as? List<*>)?.filterIsInstance<CoopRow>()?.firstOrNull { it.seat == r.seat } ?: r
++                    if (!now.x.isNaN()) miniMap?.centerOn(now.x, now.y)
++                }
++            }
++            row.addView(ImageView(context).apply {
++                scaleType = ImageView.ScaleType.FIT_CENTER
++                val bmp = com.swordfish.lemuroid.app.mobile.feature.runs.coopLinkBitmap(context, r.link, r.tunic)
++                setImageDrawable(bmp?.let { android.graphics.drawable.BitmapDrawable(context.resources, it).apply { setFilterBitmap(false) } })
++            }, LinearLayout.LayoutParams(dp(22), dp(28)))
++            if (r.tunic != 0) {
++                val c = r.tunic and 0x7FFF
++                val rgb = Color.rgb((c and 31) shl 3, ((c shr 5) and 31) shl 3, ((c shr 10) and 31) shl 3)
++                row.addView(View(context).apply {
++                    background = android.graphics.drawable.GradientDrawable().apply { setColor(rgb); cornerRadius = dp(2).toFloat(); setStroke(1, Color.BLACK) }
++                }, LinearLayout.LayoutParams(dp(9), dp(9)).apply { setMargins(dp(5), 0, dp(5), 0) })
++            } else row.addView(View(context), LinearLayout.LayoutParams(dp(19), dp(9)))
++            row.addView(coopText(13f, if (r.me) Role.ACCENT else Role.TEXT).apply { text = r.name; maxLines = 1 })
++            val tag = if (r.me) "you" else if (r.away) "away" else ""
++            if (tag.isNotEmpty()) row.addView(coopText(10f, Role.DIM).apply { text = tag; setPadding(dp(5), 0, 0, 0) })
++            row.addView(coopText(11f, Role.DIM).apply {
++                text = r.zone ?: ""
++                maxLines = 1
++                ellipsize = android.text.TextUtils.TruncateAt.END
++                gravity = Gravity.END
++                setPadding(dp(6), 0, 0, 0)
++            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++            coopBox.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(32)).apply { bottomMargin = dp(3) })
++        }
++    }
++
++    /** A text of the co-op rows, in the theme's colours now (the rows are rebuilt when the theme changes). */
++    private fun coopText(size: Float, role: Role) = TextView(context).apply {
++        textSize = size
++        typeface = theme.typeface
++        setTextColor(when (role) { Role.TEXT -> theme.text; Role.DIM -> theme.dim; Role.ACCENT -> theme.accent })
 +    }
 +
 +    /** Square cells as large as the space allows, up to [maxCell]: the column count that gives this many children the biggest cell. */
@@ -10009,9 +10121,7 @@ index 0000000..3c23938
 +            hashIcons.visibility = if (icons.size == 5) View.VISIBLE else View.GONE
 +            hashLine.visibility = if (hash.isEmpty() || icons.size == 5) View.GONE else View.VISIBLE
 +        }
-+        val players = Smz3Native.coopPlayers()
-+        coopLine.text = if (players == null) "" else "CO-OP\n$players"
-+        coopLine.visibility = if (players == null) View.GONE else View.VISIBLE
++        renderCoop(s.coop)
 +        val sec = s.elapsedMs / 1000
 +        time.text = "%d:%02d:%02d".format(sec / 3600, sec / 60 % 60, sec % 60)
 +        val cleared = s.zeldaCleared + s.metroidCleared
@@ -10895,10 +11005,10 @@ index 0000000..f2da9c3
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
 new file mode 100644
-index 0000000..45b194b
+index 0000000..f0c4416
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Tracker.kt
-@@ -0,0 +1,538 @@
+@@ -0,0 +1,540 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Presentation
@@ -10953,6 +11063,7 @@ index 0000000..45b194b
 +    val discoveredOnly: Boolean = false,
 +    val bosses: List<BossMark> = emptyList(),
 +    val partners: List<PartnerMark> = emptyList(),
++    val coop: List<CoopRow> = emptyList(),
 +    val cave: CaveShot? = null,
 +    val help: HelpInfo = HelpInfo(),
 +    val areaBox: android.graphics.RectF? = null,
@@ -11307,6 +11418,7 @@ index 0000000..45b194b
 +                    partners = Smz3Native.coopPartners().let { p ->
 +                        (0 until p.size / 7).mapNotNull { k -> discovery.place(p, k * 7 + 2)?.let { PartnerMark(it.x, it.y, p[k * 7], Char(p[k * 7 + 1])) } }
 +                    },
++                    coop = CoopRow.read(discovery),
 +                    cave = if (started && s[0] == 1) caveShot(view, wram) else null,
 +                )
 +                val wasOver = lastGame == 3   // the read that sees the end still counts the time up to it

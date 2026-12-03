@@ -2249,6 +2249,38 @@ JNIEXPORT jintArray JNICALL NATIVE(coopPartners)(JNIEnv *env, jclass cls)
     return a;
 }
 
+/* The RUN tab's co-op rows, one a seat in the room: "seat\tme\taway\ttunic\tname\tlink\tg\tw\ta\tx\ty" (tunic as
+ * smz_tunic_value has it, link the sprite's name, then smz_coop_where's five numbers, all 0 when unknown); null when no co-op */
+JNIEXPORT jobjectArray JNICALL NATIVE(coopRows)(JNIEnv *env, jclass cls)
+{
+    char rows[4][160];
+    int n = 0;
+    pthread_mutex_lock(&g_co_lock);
+    for (int s = 0; g_co.on && s < 4; s++) {
+        int me = s == g_co.seat;
+        if (!g_co.in_room[s] && !me) continue;
+        const char *link = "Original";
+        if (me && g_ui.sprites[0][g_ui.value[UIO_LINK]][0]) link = g_ui.sprites[0][g_ui.value[UIO_LINK]];
+        else for (int i = 0; i < g_ui.race.room.n; i++)
+            if (!strcmp(g_ui.race.room.p[i].name, g_co.names[s]) && g_ui.race.room.p[i].link[0]) link = g_ui.race.room.p[i].link;
+        const int *w = me ? g_co_where : g_co.where_on[s] ? g_co.where[s] : (const int[5]){0};
+        char name[24];
+        if (g_co.names[s][0]) snprintf(name, sizeof name, "%s", g_co.names[s]);
+        else snprintf(name, sizeof name, "Player %d", s + 1);
+        snprintf(rows[n++], sizeof rows[0], "%d\t%d\t%d\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%d", s, me, !me && g_co.away[s],
+                 me ? g_co.my_tunic : g_co.tunic[s], name, link, w[0], w[1], w[2], w[3], w[4]);
+    }
+    pthread_mutex_unlock(&g_co_lock);
+    if (!n) return NULL;
+    jobjectArray a = (*env)->NewObjectArray(env, n, (*env)->FindClass(env, "java/lang/String"), NULL);
+    for (int i = 0; a && i < n; i++) {
+        jstring js = (*env)->NewStringUTF(env, rows[i]);
+        (*env)->SetObjectArrayElement(env, a, i, js);
+        (*env)->DeleteLocalRef(env, js);
+    }
+    return a;
+}
+
 /* A co-op run's ROM. A Link to the Past alone: the item shortcuts if missing, the give hook and the puppet, checksum.
  * Super Metroid alone (sm) and SMZ3 (told by its size): the receive queue's player names. False when it cannot be done. */
 JNIEXPORT jboolean JNICALL NATIVE(coopRom)(JNIEnv *env, jclass cls, jbyteArray rom, jboolean sm)
