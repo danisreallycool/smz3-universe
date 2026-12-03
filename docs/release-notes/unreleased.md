@@ -17,8 +17,10 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
   play with the look they have. A player who joins a run already going picks a look and presses Ready to come in.
   Each card shows the player's Link in their tunic colour, and the Tunic row shows the colour. The host has no Ready:
   only Start co-op, with how many of the others are ready.
-- The partners in your world show on A Link to the Past's world map, as a dot in their colour with their name.
-  Those inside a house, cave or dungeon show at the entrance they used. Every player needs this version, since the
+- The partners in your world show on A Link to the Past's world map as Link's head in their colour, with their name
+  above it. Those inside a house, cave or dungeon show at the entrance they used, and a partner who has not been
+  outdoors yet shows at the door of Link's house (or the sanctuary). The heads come in with the map, not over the
+  fade to black. Every player needs this version, since the
   position the games send each other changed.
 - Names over the partners' heads, and your own name shown to them. Both can be turned off. Partners standing side
   by side get their names one above the other instead of on top of each other.
