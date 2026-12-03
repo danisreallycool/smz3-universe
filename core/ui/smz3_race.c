@@ -128,6 +128,7 @@ static void room(SmzRace *r, const char *o)
         str(get(e, "link"), p->link, sizeof p->link);
         str(get(e, "samus"), p->samus, sizeof p->samus);
         p->ready = flag(get(e, "ready"));
+        p->tunic = (int)num(get(e, "tunic"), 0);
         p->left = flag(get(e, "left"));
         p->held = flag(get(e, "held"));
         p->away = flag(get(e, "away"));

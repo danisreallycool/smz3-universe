@@ -11,6 +11,9 @@
 //                                                   is too old, {.., state} instead of events; at most EVENTS_OUT events,
 //                                                   seq then the last one's so the next poll goes on from it
 //   POST /api/coop/leave  {token}
+//   POST /api/coop/look   {token, link, tunic, ready}   the look picked in the room (link: the Link sprite's name) and whether
+//                                                   the player is ready; start makes everyone in the room ready, and one who
+//                                                   joins a running room plays once ready
 //   POST /api/coop/sprite?token=   body: the player's Link block (SPRITE_LEN bytes) in base64, the one its run was built with
 //   GET  /api/coop/sprite?token=&seat=   -> that seat's block in base64 (text), 404 when it sent none
 // me: {tunic, label}: tunic 0 for the sprite's own colours, else 0x8000 | a BGR555 colour; label whether the name shows
@@ -95,13 +98,14 @@ module.exports = function coop(ctx) {
   }
   function newPlayer(b, seat) {
     return { pid: crypto.randomBytes(4).toString('hex'), seat, install: b.install, name: clean(b.player, 24) || 'Player',
-      country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', joinedAt: clock(), lastSeen: clock(), where: null, tunic: 0, label: true, sprite: '' };
+      country: /^[A-Z]{2}$/.test(b.country) ? b.country : '', joinedAt: clock(), lastSeen: clock(), where: null, tunic: 0, label: true, sprite: '', link: '', ready: false };
   }
 
   function view(room) {
     const v = { code: room.code, game: room.game, format: 'coop', size: SEATS, state: room.state, creator: room.creator, options: room.options,
       players: room.players.filter(p => !p.left).map(p => ({ pid: p.pid, seat: p.seat, name: p.name, country: p.country,
-        away: clock() - p.lastSeen > AWAY_MS, where: p.where, tunic: p.tunic || 0, label: p.label !== false, sprite: p.sprite || '' })) };
+        away: clock() - p.lastSeen > AWAY_MS, where: p.where, tunic: p.tunic || 0, label: p.label !== false, sprite: p.sprite || '',
+        link: p.link || '', ready: p.ready === true })) };
     if (room.state === 'running') { v.seed = room.seed; v.settings = room.settings; v.startAt = room.startAt; }
     return v;
   }
@@ -285,7 +289,7 @@ module.exports = function coop(ctx) {
           });
         }).catch(() => fail(res, 503, 'co-op server unavailable'));
       }
-      if (!onlyKeys(b, ['token', 'since', 'esince', 'events', 'where', 'me', 'rupees', 'ammo', 'share'])) return fail(res, 400, 'invalid');
+      if (!onlyKeys(b, ['token', 'since', 'esince', 'events', 'where', 'me', 'rupees', 'ammo', 'share', 'link', 'tunic', 'ready'])) return fail(res, 400, 'invalid');
       onRoom(res, b.token, async (room, me) => {
         const now = clock();
         switch (what) {
@@ -298,7 +302,14 @@ module.exports = function coop(ctx) {
           room.settings = JSON.stringify({ game: room.game, seed: room.seed, z3: {}, coop: true });
           room.state = 'running';
           room.startAt = now;
+          for (const q of room.players) q.ready = true;   // the creator may start before everyone is ready: they play as they are
           note(room, 'system', me.seat, { text: 'The run starts' });
+          return { room: view(room), seat: me.seat };
+        case 'look':
+          if (room.state !== 'open' && room.state !== 'running') return fail(res, 409, 'not now');
+          if (typeof b.link === 'string') me.link = clean(b.link, 31);
+          if (Number.isInteger(b.tunic) && (b.tunic === 0 || (b.tunic >= 0x8000 && b.tunic <= 0xFFFF))) me.tunic = b.tunic;
+          if (typeof b.ready === 'boolean' && (room.state === 'open' || !me.ready)) me.ready = b.ready;   // a running run is not left by unreadying
           return { room: view(room), seat: me.seat };
         case 'leave':
           me.left = true;

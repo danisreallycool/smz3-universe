@@ -4107,10 +4107,10 @@ index 0000000..d7b5d18
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..5a039be
+index 0000000..abc5627
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7383 @@
+@@ -0,0 +1,7396 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -5496,6 +5496,8 @@ index 0000000..5a039be
 +}
 +
 +static void raceHold(bool hold);
++static int coopLook(int i);
++static void coopLookSet(int i, int v);
 +
 +// The running race's state is written by a thread of its own, so the game does not wait on the SD card.
 +static Thread liveThread;
@@ -5857,9 +5859,20 @@ index 0000000..5a039be
 +                snprintf(ui.notice, sizeof ui.notice, "smz3.com/download");
 +            }
 +        }
++        {   // the co-op room's tunic follows the co-op option, changed here or in the room
++            static int tunicWas = -1;
++            if (coopLook(0) != tunicWas) ui.race.tunic = tunicWas = coopLook(0);
++        }
 +        if (ui.action != ACT_NONE) {
 +            int act = ui.action, slot = ui.action_slot;
 +            ui.action = ACT_NONE;
++            if (act == ACT_COOP_LOOK) {   // the look picked in the co-op room: kept as the co-op tunic, and the room hears it
++                char f[160], l[72];
++                coopLookSet(0, ui.race.tunic);
++                smz_race_quote(ui.sprites[0][ui.value[UIO_LINK]], l, sizeof l);
++                snprintf(f, sizeof f, "\"link\":%s,\"tunic\":%d,\"ready\":%s", l, smz_tunic_value(ui.race.tunic), ui.race.want_ready ? "true" : "false");
++                smzRaceSend("look", f, true);
++            }
 +            if (act == ACT_CLOUD) { int s = smz3SyncAction(&ui, slot, presentMenu); act = s >= 0 ? ACT_CONTINUE : ACT_NONE; slot = s; }   // a conflict settled: the run goes on
 +            else if (act == ACT_CONTINUE && smz3SyncOpen(&ui, slot, presentMenu)) act = ACT_NONE;   // RomM's newer files first, or the choice
 +            if (act == ACT_OPTIONS && slot == UI_OPT_QUIT) { ui_busy(&ui, "Finishing the uploads ..."); drawUi(&ui); smz3SyncQuit(); quitAsked = true; break; }

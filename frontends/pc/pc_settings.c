@@ -106,6 +106,7 @@ int settings_menu_music(void) { return menu_music; }
 void settings_set_menu_music(int on) { menu_music = on; video_save(); }
 int settings_seed_code(void) { return seed_code; }
 void settings_set_seed_code(int on) { seed_code = on; video_save(); }
+void settings_set_co_tunic(int tunic) { co_tunic = tunic >= 0 && tunic < SMZ_TUNICS ? tunic : 0; video_save(); }
 int settings_mr_where(void) { return mr_where; }
 void settings_set_mr_where(int where) { mr_where = where; video_save(); }
 

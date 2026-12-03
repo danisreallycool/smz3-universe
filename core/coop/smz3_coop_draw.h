@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include "smz3_coop.h"
 #include "smz3_coop_pose.h"
+#include "smz3_coop_tunic.h"
 
 #define SMZ_LINK_BLOCK (0x7000 + 120 + 4)   /* Link's sheet, 4 palettes (green, blue, red mail, bunny), 2 glove colours */
 #define SMZ_LINK_B64 ((SMZ_LINK_BLOCK + 2) / 3 * 4)
@@ -36,12 +37,6 @@ typedef struct {
     int tunic_was;                           /* the tunic smz_tunic_wram last put on the local Link */
 } SmzDraw;
 
-/* The tunic colours a player can pick (index 0: the sprite's own), as the room's tunic value (0 or 0x8000 | BGR555). */
-#define SMZ_TUNICS 16
-extern const char *const SMZ_TUNIC_NAMES[SMZ_TUNICS];
-int smz_tunic_value(int index);
-/* The name of a room tunic value, NULL for the sprite's own or one not in the list. */
-const char *smz_tunic_name(int value);
 
 void smz_draw_reset(SmzDraw *d);
 /* After every frame of A Link to the Past: the local Link in his tunic colour (0: the sprite's own), in the game's own

@@ -2288,6 +2288,17 @@ JNIEXPORT jstring JNICALL NATIVE(coopSettingsJson)(JNIEnv *env, jclass cls)
 }
 
 JNIEXPORT void JNICALL NATIVE(uiCoopEnable)(JNIEnv *env, jclass cls, jboolean on) { g_ui.race.coop_ok = on; }
+/* The co-op room's tunic (an index into SMZ_TUNIC_NAMES), from the co-op options. */
+JNIEXPORT void JNICALL NATIVE(uiCoopTunic)(JNIEnv *env, jclass cls, jint tunic) { g_ui.race.tunic = tunic >= 0 && tunic < SMZ_TUNICS ? tunic : 0; }
+/* ACT_COOP_LOOK: the look picked in the co-op room as /api/coop/look's fields, plus "index", the tunic to keep. */
+JNIEXPORT jstring JNICALL NATIVE(uiCoopLook)(JNIEnv *env, jclass cls)
+{
+    char l[72], out[200];
+    smz_race_quote(g_ui.sprites[0][g_ui.value[UIO_LINK]], l, sizeof l);
+    snprintf(out, sizeof out, "{\"link\":%s,\"tunic\":%d,\"ready\":%s,\"index\":%d}", l, smz_tunic_value(g_ui.race.tunic),
+             g_ui.race.want_ready ? "true" : "false", g_ui.race.tunic);
+    return (*env)->NewStringUTF(env, out);
+}
 /* The race screens are a co-op room's (Championship's Co-op row) */
 JNIEXPORT jboolean JNICALL NATIVE(uiRaceCoop)(JNIEnv *env, jclass cls) { return g_ui.race.coop ? JNI_TRUE : JNI_FALSE; }
 

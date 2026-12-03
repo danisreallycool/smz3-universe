@@ -16,6 +16,7 @@ enum { RACE_LINE_SYSTEM, RACE_LINE_EVENT, RACE_LINE_CHAT, RACE_LINE_FINISH };
 typedef struct {
     char pid[12], name[25], country[3], link[32], samus[32];
     int ready, left, progress, place, held, away, back;   /* back: in the game again after a pause */
+    int tunic;                                           /* co-op: 0 the sprite's own colours, else 0x8000 | a BGR555 colour */
     int64_t time_ms;             /* -1 until they finish */
 } SmzRacePlayer;
 

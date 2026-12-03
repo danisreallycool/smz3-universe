@@ -32,7 +32,7 @@ typedef enum { OPT_ENUM, OPT_INT, OPT_BOOL, OPT_SEED, OPT_SPRITE } OptKind;
 /* Tabs of the Create run screen; Quick repeats the options most players change.  Only LEVEL_ITEMS is read from UiOptDef.level; the other tabs list their keys in UI_TABS. */
 typedef enum { LEVEL_QUICK, LEVEL_RUN, LEVEL_ZELDA, LEVEL_METROID, LEVEL_PLAY, LEVEL_ITEMS, LEVEL_COUNT } OptLevel;
 typedef enum { ACT_NONE, ACT_CONTINUE, ACT_DELETE, ACT_GENERATE, ACT_LOAD_SAVE, ACT_LOAD_STATE, ACT_LADDER, ACT_DAILY, ACT_OPTIONS,
-               ACT_RACE_CREATE, ACT_RACE_JOIN, ACT_RACE_FIND, ACT_RACE_CLOSE, ACT_RACE_KICK, ACT_RACE_READY, ACT_RACE_LEAVE, ACT_RACE_START, ACT_RACE_RESUME, ACT_UPDATE, ACT_CLOUD, ACT_ROMS } UiAction;
+               ACT_RACE_CREATE, ACT_RACE_JOIN, ACT_RACE_FIND, ACT_RACE_CLOSE, ACT_RACE_KICK, ACT_RACE_READY, ACT_RACE_LEAVE, ACT_RACE_START, ACT_RACE_RESUME, ACT_UPDATE, ACT_CLOUD, ACT_ROMS, ACT_COOP_LOOK } UiAction;
 
 typedef struct {
     const char *key;             /* C# property name for logic options */
@@ -135,6 +135,8 @@ typedef struct {
              int ask_leave, ask, net_notice;   /* "Leave this room?" is up, its row (1 No); the notice came from the server */
              int share_none;                   /* a new co-op room in race mode: the players see each other, nothing is shared */
              int coop, coop_ok;               /* the rooms are co-op ones (Championship's Co-op row, ALttP only): no ready room / the host plays co-op */
+             int tunic, want_ready, look_sent, ask_start;   /* co-op room: this player's tunic (SMZ_TUNIC_NAMES), Ready asked,
+                                                               the look sent once, "Not everyone is ready" up (its row in ask) */
              SmzRaceRoom left;                /* the ready room this player left (code "" none): Find a race offers it again */
              char code[8];                    /* the code typed to join, or the room picked in the list */
              char paused_code[8];             /* a paused race kept on this device ("" none), and when it goes on */
@@ -317,7 +319,9 @@ int ui_update_load_json(SmzUi *u, const char *json, const char *mine, int can_in
  * ui_race_fail. */
 #define RACE_DRAFT 3   /* race.format of Online draft */
 /* Co-op (race.coop) uses the same screens and actions: ACT_RACE_CREATE / ACT_RACE_JOIN for a co-op room, ACT_RACE_CLOSE
- * to start it (one player or more), ACT_RACE_START once it runs. */
+ * to start it (one player or more), ACT_RACE_START once it runs and this player is ready. In the room each player picks
+ * a look: ACT_COOP_LOOK asks the host to keep race.tunic as its co-op tunic and send /api/coop/look with the Link sprite
+ * (value[UIO_LINK]), the tunic and race.want_ready. The host sets race.tunic from its own setting. */
 void ui_race_enable(SmzUi *u, int on);
 /* A paused race this device keeps: Championship shows it first, and choosing it is ACT_RACE_RESUME. Code "" when none.
  * resume_at -1: a race the app closed in while it ran (a crash, a force stop): the row is "Back to the race". */

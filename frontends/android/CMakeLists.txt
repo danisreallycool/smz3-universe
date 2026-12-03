@@ -51,7 +51,7 @@ add_library(smz3core SHARED
     ${CMAKE_CURRENT_BINARY_DIR}/sm_ips_data.c
     ../../core/ui/smz3_z3.c
     ../../core/ui/smz3_cave.c
-    ../../core/coop/smz3_coop.c ../../core/coop/smz3_coop_pose.c ../../core/coop/smz3_coop_draw.c ../../core/coop/smz3_coop_font.c ../../core/coop/smz3_coop_z3map.c ../../core/coop/smz3_coop_sm.c ../../core/coop/smz3_coop_smz3.c ../../core/coop/smz3_coop_smz3map.c
+    ../../core/coop/smz3_coop.c ../../core/coop/smz3_coop_pose.c ../../core/coop/smz3_coop_draw.c ../../core/coop/smz3_coop_tunic.c ../../core/coop/smz3_coop_font.c ../../core/coop/smz3_coop_z3map.c ../../core/coop/smz3_coop_sm.c ../../core/coop/smz3_coop_smz3.c ../../core/coop/smz3_coop_smz3map.c
     ../../core/net/smz3_ws.c
     ${Z3GEN_SRC}
     ${CMAKE_CURRENT_BINARY_DIR}/z3_ips_data.c)

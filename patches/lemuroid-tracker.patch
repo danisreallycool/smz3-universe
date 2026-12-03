@@ -1478,10 +1478,10 @@ index 0000000..5004db1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
 new file mode 100644
-index 0000000..0528ef3
+index 0000000..1994c99
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
-@@ -0,0 +1,1330 @@
+@@ -0,0 +1,1337 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.graphics.Paint
@@ -1574,7 +1574,7 @@ index 0000000..0528ef3
 +}
 +
 +private enum class Act { NONE, CONTINUE, DELETE, GENERATE, LOAD_SAVE, LOAD_STATE, LADDER, DAILY, OPTIONS,
-+    RACE_CREATE, RACE_JOIN, RACE_FIND, RACE_CLOSE, RACE_KICK, RACE_READY, RACE_LEAVE, RACE_START, RACE_RESUME, UPDATE, CLOUD, ROMS }
++    RACE_CREATE, RACE_JOIN, RACE_FIND, RACE_CLOSE, RACE_KICK, RACE_READY, RACE_LEAVE, RACE_START, RACE_RESUME, UPDATE, CLOUD, ROMS, COOP_LOOK }
 +
 +private const val UI_LOGO = 16           // UiScreen in core/ui/smz3_ui.h
 +private const val UI_GAMES = 27          // the game carousel: Back there leaves the app
@@ -1844,6 +1844,7 @@ index 0000000..0528ef3
 +        Smz3Native.uiDailyEnable(true)
 +        Smz3Native.uiRaceEnable(true)
 +        Smz3Native.uiCoopEnable(true)
++        com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3CoopLook.apply(context)
 +        RaceClient.init(context)
 +        racePausedRow(context)
 +        Smz3Native.uiHomeEnable(UI_OPT_BUTTONS or UI_OPT_SOUND or UI_OPT_SEED or UI_OPT_QUIT)
@@ -2452,6 +2453,12 @@ index 0000000..0528ef3
 +            Act.RACE_CLOSE -> RaceClient.send(if (Smz3Native.uiRaceCoop()) "start" else "close", null, true)
 +            Act.RACE_KICK -> Smz3Native.uiRacePid(slot).takeIf { it.isNotEmpty() }?.let { RaceClient.send("kick", JSONObject().put("pid", it), true) }
 +            Act.RACE_LEAVE -> RaceClient.send("leave", null, true)
++            Act.COOP_LOOK -> {   // the look picked in the co-op room: kept as the co-op tunic, and the room hears it
++                val look = JSONObject(Smz3Native.uiCoopLook())
++                com.swordfish.lemuroid.app.shared.game.viewmodel.Smz3CoopLook.setTunic(context, look.getInt("index"))
++                look.remove("index")
++                RaceClient.send("look", look, true)
++            }
 +            Act.RACE_READY -> buildRace()
 +            Act.UPDATE -> update()
 +            Act.RACE_START -> {
@@ -8120,10 +8127,10 @@ index 0000000..a5aaa3c
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
 new file mode 100644
-index 0000000..1b75a47
+index 0000000..35cb21e
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,346 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8343,6 +8350,9 @@ index 0000000..1b75a47
 +
 +    /** Online co-op (core/coop): Championship's Co-op row, and whether the race screens are a co-op room's. */
 +    @JvmStatic external fun uiCoopEnable(on: Boolean)
++    /** The co-op room's tunic, from the co-op options; [uiCoopLook] is ACT_COOP_LOOK's /api/coop/look fields plus "index", the tunic to keep. */
++    @JvmStatic external fun uiCoopTunic(tunic: Int)
++    @JvmStatic external fun uiCoopLook(): String
 +    @JvmStatic external fun uiRaceCoop(): Boolean
 +    /** The co-op room's run settings in the app's format, "" when they do not fit. */
 +    @JvmStatic external fun coopSettingsJson(): String
@@ -16866,10 +16876,10 @@ index 0000000..92605be
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt
 new file mode 100644
-index 0000000..62ea047
+index 0000000..8c5e605
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3CoopOverlay.kt
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,146 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.app.Activity
@@ -17011,5 +17021,8 @@ index 0000000..62ea047
 +    fun flag(context: Context, key: String): Boolean = prefs(context).getBoolean(key, true)
 +    fun setTunic(context: Context, value: Int) { prefs(context).edit().putInt("tunic", value).apply(); apply(context) }
 +    fun setFlag(context: Context, key: String, value: Boolean) { prefs(context).edit().putBoolean(key, value).apply(); apply(context) }
-+    fun apply(context: Context) = Smz3Native.coopSetLook(tunic(context), flag(context, "label"), flag(context, "names"), flag(context, "sounds"))
++    fun apply(context: Context) {
++        Smz3Native.coopSetLook(tunic(context), flag(context, "label"), flag(context, "names"), flag(context, "sounds"))
++        Smz3Native.uiCoopTunic(tunic(context))
++    }
 +}

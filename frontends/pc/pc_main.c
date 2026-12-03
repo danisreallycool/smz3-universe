@@ -3875,6 +3875,10 @@ static void window_main(int start_slot)
             char text[8192];
             if (ui_saved_text(&ui, text, sizeof text) > 0) store_write(store_path("saved.txt"), text, strlen(text));
         }
+        {   /* the co-op room's tunic follows the setting, changed here or in the room */
+            static int tunic_was = -1;
+            if (settings_co_tunic() != tunic_was) ui.race.tunic = tunic_was = settings_co_tunic();
+        }
         if (ui.action != ACT_NONE) {
             UiAction act = ui.action;
             int slot = ui.action_slot;
@@ -3897,6 +3901,13 @@ static void window_main(int start_slot)
             else if (act == ACT_RACE_CLOSE) race_send(ui.race.coop ? "start" : "close", "", 1);
             else if (act == ACT_RACE_KICK && slot >= 0 && slot < ui.race.room.n) { char f[48]; snprintf(f, sizeof f, "\"pid\":\"%s\"", ui.race.room.p[slot].pid); race_send("kick", f, 1); }
             else if (act == ACT_RACE_LEAVE) race_send("leave", "", 1);
+            else if (act == ACT_COOP_LOOK) {   /* the look picked in the co-op room: kept as the co-op tunic, and the room hears it */
+                char f[160], l[72];
+                settings_set_co_tunic(ui.race.tunic);
+                smz_race_quote(ui.sprites[0][ui.value[UIO_LINK]], l, sizeof l);
+                snprintf(f, sizeof f, "\"link\":%s,\"tunic\":%d,\"ready\":%s", l, smz_tunic_value(ui.race.tunic), ui.race.want_ready ? "true" : "false");
+                race_send("look", f, 1);
+            }
             else if (act == ACT_RACE_READY) {   /* the game is built with the skins picked, then the server hears both */
                 {
                     float ox, oy; int ww, wh;

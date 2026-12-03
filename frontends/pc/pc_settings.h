@@ -67,6 +67,7 @@ int settings_wg_notices(void);   /* the notice when the run adds to a world goal
 /* Co-op: the tunic colour (index into SMZ_TUNIC_NAMES), this player's name shown to partners, partners' names and
  * sounds here. */
 int settings_co_tunic(void);
+void settings_set_co_tunic(int tunic);   /* picked in the co-op room */
 int settings_co_label(void);
 int settings_co_names(void);
 int settings_co_sounds(void);
