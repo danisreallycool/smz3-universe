@@ -4062,10 +4062,10 @@ index 0000000..d7b5d18
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..700f68a
+index 0000000..882e358
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7362 @@
+@@ -0,0 +1,7368 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -6439,6 +6439,7 @@ index 0000000..700f68a
 +static int curSlot = -1;
 +static SmzRun runCache;          // the run's file as last written in play (read once a run)
 +static int runCacheSlot = -1;
++static long smz3StallEmu;   // the emulation's part of the frame, for the stall log
 +static bool discoveredOnly = false;
 +static SmzDailyRun dr;   // the daily challenge's attempt when the daily slot is played
 +static bool daily = false;
@@ -10173,6 +10174,7 @@ index 0000000..700f68a
 +// from a script on an emulator; the file is removed once read
 +static void debugTouches()
 +{
++    if (bgBusy) return;   // the SD card is the file thread's (trackerUpdate)
 +    FILE *f = fopen(SMZ_DIR "/debug_touch.txt", "r");
 +    if (!f) return;
 +    char kind;
@@ -10508,6 +10510,9 @@ index 0000000..700f68a
 +    }
 +    // debug aid: with SMZ_DIR/debug_panel.txt present, where Samus and Link are goes to debug_state.txt, which is how a
 +    // blind input route can be followed on an emulator whose picture is garbled
++    // the debug files below are looked for only while the file thread is not writing: the SD card serves one at a time,
++    // and waiting for its write here was a stall of ~45 ms every ten seconds
++    if (bgBusy) return;
 +    if (FILE *dp = fopen(SMZ_DIR "/debug_panel.txt", "r")) {
 +        fclose(dp);
 +        const u8 *r = Memory.RAM;
@@ -10550,8 +10555,8 @@ index 0000000..700f68a
 +    if (!on) return;
 +    long ms = frameTicks / (long)(SYSCLOCK_ARM11 / 1000);
 +    if (ms >= 34 && len + 96 < sizeof buf)
-+        len += snprintf(buf + len, sizeof buf - len, "f%u %ldms tags %u\n", frame, ms, tags);
-+    if (frame - lastFlush >= 600 && len + 96 < sizeof buf)   // the settings that decide the SRAM auto-save, every 10 s
++        len += snprintf(buf + len, sizeof buf - len, "f%u %ldms emu %ldms tags %u\n", frame, ms, smz3StallEmu / (long)(SYSCLOCK_ARM11 / 1000), tags);
++    if (frame - lastFlush >= 600 && frame % 600 == 0 && len + 96 < sizeof buf)   // the settings that decide the SRAM auto-save, every 10 s
 +        len += snprintf(buf + len, sizeof buf - len, "f%u sramInterval %d autoSaveDelay %d timer %u modified %d slot %d\n", frame,
 +                        settings3DS.SRAMSaveInterval, (int)Settings.AutoSaveDelay, (unsigned)CPU.AutoSaveTimer, (int)CPU.SRAMModified, curSlot);
 +    if (len && (frame - lastFlush >= 1800 || len > 3000)) {   // a write every 30 s at most: it is a stall of its own
@@ -10709,6 +10714,7 @@ index 0000000..700f68a
 +
 +void smz3TrackerFrame(bool tick, long frameTicks)
 +{
++    smz3StallEmu = frameTicks;
 +    static int sinceDraw = 0, tightFrames = 0;
 +    if (strncmp(Memory.ROMFilename, RUN_DIR "/", sizeof RUN_DIR) != 0 || !Memory.RAM || !Memory.SRAM) return;
 +    // An Old 3DS has little time left after a Super Metroid frame: the heavy work waits for a frame with room, half a second at most

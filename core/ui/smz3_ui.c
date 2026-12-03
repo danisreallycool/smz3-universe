@@ -276,7 +276,8 @@ void ui_tick(SmzUi *u, int ms)
             u->game_delta = ((want - u->game_spin) % 3000 + 4500) % 3000 - 1500;
             u->game_ms = 0;
         }
-        u->game_ms = u->game_ms + ms < TURN_MS ? u->game_ms + ms : TURN_MS;
+        int step = ms < 50 ? ms : 50;   /* a slow frame (the first turn loads the cards' pictures) must not end the turn at once */
+        u->game_ms = u->game_ms + step < TURN_MS ? u->game_ms + step : TURN_MS;
         float t = 1.0f - (float)u->game_ms / TURN_MS;
         u->game_spin = ((u->game_from + (int)lroundf(u->game_delta * (1.0f - t * t * t))) % 3000 + 3000) % 3000;
     }

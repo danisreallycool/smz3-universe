@@ -20,7 +20,11 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
 ### Fixes
 
 - 3DS: a run played again after closing the app no longer stutters every ten seconds. The app read the run's file from
-  the SD card every ten seconds to keep its play time, a stop of 50 to 75 ms each time; it now reads it once a run.
+  the SD card every ten seconds to keep its play time, and looked for its debug files on the card while the run's file
+  was being written, each a stop of 45 to 75 ms; it now reads the run's file once a run and leaves the card alone while
+  it writes.
+- The game carousel's first turn is animated on every platform; a slow frame (the 3DS loading the cards' pictures)
+  ended it at once.
 
 - Co-op on the 3DS: the 3DS now joins the room's live channel, so partners walk around a 3DS game and the 3DS player
   walks around the others'. Until now the 3DS asked for the channel the wrong way and the server refused it.
