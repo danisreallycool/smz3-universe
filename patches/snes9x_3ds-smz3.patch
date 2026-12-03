@@ -4062,10 +4062,10 @@ index 0000000..d7b5d18
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..d20a89e
+index 0000000..b6651ff
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7369 @@
+@@ -0,0 +1,7373 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -6437,7 +6437,7 @@ index 0000000..d20a89e
 +static SmzProof proof;
 +static SmzDiscovery disc;
 +static int curSlot = -1;
-+static SmzRun runCache;          // the run's file as last written in play (read once a run)
++static SmzRun runCache;          // the run's file as last written in play (read once, when the run starts)
 +static int runCacheSlot = -1;
 +static long smz3StallEmu;   // the emulation's part of the frame, for the stall log
 +static bool discoveredOnly = false;
@@ -10338,7 +10338,11 @@ index 0000000..d20a89e
 +        char rp[96];
 +        snprintf(rp, sizeof rp, "%s/slot%d.run", runDir(), curSlot);
 +        memset(&r0, 0, sizeof r0);
-+        if (curSlot >= 0 && runLoad(rp, &r0) == 0) smz_tracker_reset(&trk, r0.play_ms, r0.save_ms, r0.save_zelda, r0.save_metroid);
++        if (curSlot >= 0 && runLoad(rp, &r0) == 0) {
++            smz_tracker_reset(&trk, r0.play_ms, r0.save_ms, r0.save_zelda, r0.save_metroid);
++            runCache = r0;   // the in-play block starts from this read, not from one of its own nine seconds in
++            runCacheSlot = curSlot;
++        }
 +        else smz_tracker_reset(&trk, 0, 0, 0, 0);
 +        smz3_set_mode(r0.mode | smz3_mode_flags(r0.settings));
 +        snprintf(runName, sizeof runName, "%s", r0.name);
