@@ -171,8 +171,9 @@ static void zone_name(const int w[5], const int ow[3], char *out, size_t cap)
     int dark = w[1] & 1, in = w[1] >> 1 & 1, d = ((w[1] >> 2) - 1) & 0xFF, x = w[3], y = w[4];   /* d: $040C, 0xFF none */
     if (in && d < 0x1C && !(d & 1)) { snprintf(out, cap, "%s", DUNGEONS[d / 2]); return; }
     if (in) {
-        if (!ow[2]) { snprintf(out, cap, "Inside"); return; }
-        x = ow[0]; y = ow[1]; dark = ow[2] - 1;
+        if (ow[2]) { x = ow[0]; y = ow[1]; dark = ow[2] - 1; }
+        else if (w[2] == 0x104 || w[2] == 0x12) { x = w[2] == 0x104 ? 0x08B8 : 0x0758; y = w[2] == 0x104 ? 0x0AE8 : 0x0430; dark = 0; }   /* where a game starts */
+        else { snprintf(out, cap, "Inside"); return; }
     } else if (w[2] >= 0x80) {
         if (w[2] <= 0x81) snprintf(out, cap, "%s", SMZ_OW_NAMES[w[2]]);
         return;
