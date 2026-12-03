@@ -316,17 +316,21 @@ static int map_dot(SmzPiece *pc, int cx, int cy, uint32_t rgb)
     return 1;
 }
 
-/* The world map shown ($10 0E, $11 07, $0200 5): the partners outdoors in the world it shows, each as a dot with
- * their name. */
+/* The world map shown ($10 0E, $11 07, $0200 5): the partners in the world it shows, each as a dot with their name,
+ * those indoors at the door they went in by. */
 static int map_partners(const SmzCoop *c, const SmzPoses *ps, const uint8_t *w, const uint8_t *rom, int show_names,
                         uint32_t now, SmzPiece *out, int max)
 {
     int made = 0, dark = (w[0xF3CA] & 0x40) != 0;
     for (int s = 0; s < 4 && made < max; s++) {
         const uint8_t *p = ps->of[s];
-        if (s == c->seat || !ps->at[s] || now - ps->at[s] > SMZ_POSE_STALE_MS || p[SMZ_POSE_INDOORS] || p[SMZ_POSE_DARK] != dark) continue;
+        if (s == c->seat || !ps->at[s] || now - ps->at[s] > SMZ_POSE_STALE_MS) continue;
         int x, y, mx, my;
-        smz_pose_at(ps, s, now, &x, &y);
+        if (p[SMZ_POSE_INDOORS]) {
+            x = rd16(p, SMZ_POSE_EXIT_X); y = rd16(p, SMZ_POSE_EXIT_Y);
+            if ((!x && !y) || p[SMZ_POSE_EXIT_DARK] != dark) continue;
+        } else if (p[SMZ_POSE_DARK] != dark) continue;
+        else smz_pose_at(ps, s, now, &x, &y);
         if (!map_point(w, rom, x, y, &mx, &my)) continue;
         made += map_dot(out + made, mx, my, SEAT_RGB[s]);
         if (show_names && c->names[s][0] && made < max) made += label(out + made, max - made, mx, my - 7 - SMZ_COOP_FONT_H - 3, c->names[s], SEAT_RGB[s]);

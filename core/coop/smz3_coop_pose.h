@@ -12,12 +12,14 @@ enum { SMZ_FAST_POSE = 1, SMZ_FAST_OBJECTS = 2, SMZ_FAST_CELLS = 3, SMZ_FAST_TOR
 
 /* A pose: where Link is, what he wears, the 16 tile sources the game uploads for Link and his gear this frame
  * (dma_source_addr_0-15: bank $10 addresses into Link's sheet for 0-5, work RAM addresses for 6-15) and the OAM
- * entries Link drew (Link's run at $0352), each relative to Link on screen: dx, dy, char, attributes, size bit. */
+ * entries Link drew (Link's run at $0352), each relative to Link on screen: dx, dy, char, attributes, size bit.
+ * Indoors, EXIT_X/Y/DARK: where the player went in from the overworld ($7EC14A, $7EC148, $7EC140's dark world bit),
+ * 0, 0 when unknown, for the world map. */
 enum {
     SMZ_POSE_KIND = 0, SMZ_POSE_X = 1, SMZ_POSE_Y = 3, SMZ_POSE_LAYER = 5, SMZ_POSE_INDOORS = 6, SMZ_POSE_WHERE = 7,
     SMZ_POSE_DARK = 9, SMZ_POSE_SHOWN = 10, SMZ_POSE_MAIL = 11, SMZ_POSE_GLOVES = 12, SMZ_POSE_SWORD = 13,
     SMZ_POSE_SHIELD = 14, SMZ_POSE_BUNNY = 15, SMZ_POSE_FRAME = 16, SMZ_POSE_SRC = 18, SMZ_POSE_COUNT = 50,
-    SMZ_POSE_ENTRIES = 51, SMZ_POSE_N = 12,
+    SMZ_POSE_EXIT_X = 51, SMZ_POSE_EXIT_Y = 53, SMZ_POSE_EXIT_DARK = 55, SMZ_POSE_ENTRIES = 56, SMZ_POSE_N = 12,
     SMZ_POSE_MAX = SMZ_POSE_ENTRIES + 5 * SMZ_POSE_N,
     SMZ_FAST_MAX = 124,   /* the relay's MAX_MSG */
     SMZ_POSE_MS = 50, SMZ_POSE_STALE_MS = 1000

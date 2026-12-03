@@ -36,6 +36,9 @@ int smz_pose_mine(const uint8_t *w, size_t len, uint8_t m[SMZ_POSE_MAX])
     m[SMZ_POSE_DARK] = (uint8_t)((w[0xF3CA] & 0x40) != 0); m[SMZ_POSE_SHOWN] = (uint8_t)shown_now(w);
     m[SMZ_POSE_MAIL] = w[0xF35B]; m[SMZ_POSE_GLOVES] = w[0xF354]; m[SMZ_POSE_SWORD] = w[0xF359]; m[SMZ_POSE_SHIELD] = w[0xF35A];
     m[SMZ_POSE_BUNNY] = w[0x2E0]; wr16(m, SMZ_POSE_FRAME, rd16(w, 0x100) >> 1);
+    int in = w[0x1B] != 0;
+    wr16(m, SMZ_POSE_EXIT_X, in ? rd16(w, 0xC14A) : 0); wr16(m, SMZ_POSE_EXIT_Y, in ? rd16(w, 0xC148) : 0);
+    m[SMZ_POSE_EXIT_DARK] = (uint8_t)(in && (w[0xC140] & 0x40));
     for (int i = 0; i < 16; i++) wr16(m, SMZ_POSE_SRC + 2 * i, rd16(w, SRC_AT[i]));
     int n = 0, first = rd16(w, 0x352) >> 2;   /* Link's run in the OAM buffer */
     int lx = (uint8_t)(rd16(w, 0x22) - rd16(w, 0xE2)), ly = (uint8_t)(rd16(w, 0x20) - rd16(w, 0xE8));

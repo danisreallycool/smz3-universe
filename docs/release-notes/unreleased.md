@@ -2,7 +2,8 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
 
 ### Co-op
 
-- Android, single screen: the game no longer stops while the tracker is open over it, so partners and clocks go on.
+- Android, single screen: in a co-op run the game no longer stops while the tracker is open over it, so the partners
+  go on.
 - Partners are drawn by the app over the game on PC, the web, Android and 3DS, all of them at once, each with their
   own sprite, mail, gloves, sword and shield. Until now the game drew one partner a frame in your own colours.
 - Each player picks a tunic colour (the sprite's own or one of 15) in Options; you and your partners see it, and the
@@ -13,8 +14,9 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
   play with the look they have. A player who joins a run already going picks a look and presses Ready to come in.
   Each card shows the player's Link in their tunic colour, and the Tunic row shows the colour. The host has no Ready:
   only Start co-op, with how many of the others are ready.
-- The partners outdoors in your world show on A Link to the Past's world map, as a dot in their colour with their
-  name. Those indoors do not show there yet.
+- The partners in your world show on A Link to the Past's world map, as a dot in their colour with their name.
+  Those inside a house, cave or dungeon show at the entrance they used. Every player needs this version, since the
+  position the games send each other changed.
 - Names over the partners' heads, and your own name shown to them. Both can be turned off. Partners standing side
   by side get their names one above the other instead of on top of each other.
 - What partners use or throw (arrows, boomerang, bombs, hookshot and the like) is drawn too.
