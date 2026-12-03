@@ -4107,10 +4107,10 @@ index 0000000..d7b5d18
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..abc5627
+index 0000000..acd4373
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7396 @@
+@@ -0,0 +1,7403 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -4612,9 +4612,16 @@ index 0000000..abc5627
 +        snprintf(path, sizeof path, "romfs:/smz3/goals/%s.pv", k);
 +        if (access(path, F_OK) != 0) snprintf(path, sizeof path, GOALS_DIR "/%s.pv", k);
 +    }
-+    else { char rel[64]; snprintf(rel, sizeof rel, "%s.pv", key); spritePath(path, sizeof path, rel); }
++    else { char rel[64]; snprintf(rel, sizeof rel, "%.*s.pv", (int)strcspn(key, "#"), key); spritePath(path, sizeof path, rel); }
 +    size_t len = 0;
-+    unsigned char *d = readFile(path, &len);
++    uint8_t sw[6];
++    unsigned char *d = smz_tunic_swatch(key, sw) ? (unsigned char *)malloc(sizeof sw) : readFile(path, &len);
++    if (d && smz_tunic_swatch(key, sw)) { memcpy(d, sw, sizeof sw); len = sizeof sw; }   // the co-op room's tunic colour
++    if (d && !strncmp(key, "link/", 5) && strchr(key, '#')) {   // "link/<name>#<tunic>": the sprite in a co-op tunic colour
++        char name[64];
++        snprintf(name, sizeof name, "%.*s", (int)strcspn(key + 5, "#"), key + 5);
++        smz_tunic_preview(name, d, len, (int)strtol(strchr(key, '#') + 1, NULL, 16));
++    }
 +    int w, h;
 +    const unsigned char *px;
 +    if (d && smz_preview_parse(d, len, &w, &h, &px)) {   // a missing, empty or truncated file leaves the cell blank

@@ -2288,6 +2288,16 @@ JNIEXPORT jstring JNICALL NATIVE(coopSettingsJson)(JNIEnv *env, jclass cls)
 }
 
 JNIEXPORT void JNICALL NATIVE(uiCoopEnable)(JNIEnv *env, jclass cls, jboolean on) { g_ui.race.coop_ok = on; }
+/* A Link sprite's .pv bytes in a co-op tunic colour (a room tunic value), in place: the room's cards. */
+JNIEXPORT void JNICALL NATIVE(tunicPreview)(JNIEnv *env, jclass cls, jstring sprite, jbyteArray pv, jint tunic)
+{
+    const char *s = (*env)->GetStringUTFChars(env, sprite, NULL);
+    jsize n = (*env)->GetArrayLength(env, pv);
+    jbyte *b = (*env)->GetByteArrayElements(env, pv, NULL);
+    smz_tunic_preview(s, (uint8_t *)b, (size_t)n, tunic);
+    (*env)->ReleaseByteArrayElements(env, pv, b, 0);
+    (*env)->ReleaseStringUTFChars(env, sprite, s);
+}
 /* The co-op room's tunic (an index into SMZ_TUNIC_NAMES), from the co-op options. */
 JNIEXPORT void JNICALL NATIVE(uiCoopTunic)(JNIEnv *env, jclass cls, jint tunic) { g_ui.race.tunic = tunic >= 0 && tunic < SMZ_TUNICS ? tunic : 0; }
 /* ACT_COOP_LOOK: the look picked in the co-op room as /api/coop/look's fields, plus "index", the tunic to keep. */

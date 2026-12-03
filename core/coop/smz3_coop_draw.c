@@ -163,15 +163,6 @@ static uint32_t argb(int bgr)
     return 0xFF000000u | (uint32_t)(r << 3 | r >> 2) << 16 | (uint32_t)(g << 3 | g >> 2) << 8 | (uint32_t)(b << 3 | b >> 2);
 }
 
-static int lum(int bgr) { return (bgr & 31) * 3 + (bgr >> 5 & 31) * 6 + (bgr >> 10 & 31); }
-
-static int shade(int bgr, int pct)
-{
-    int r = (bgr & 31) * pct / 100, g = (bgr >> 5 & 31) * pct / 100, b = (bgr >> 10 & 31) * pct / 100;
-    return r | g << 5 | b << 10;
-}
-
-static void recolour(const uint8_t *pal, uint16_t out[16], int tunic);
 
 /* The partner's 16 colours of palette 7 (Link): their mail's palette from their block, the gloves' colour at 13, and
  * the tunic colour over the entries that change with the mail. */
@@ -183,20 +174,7 @@ static void link_palette(const SmzDraw *d, int s, const uint8_t *p, int tunic, u
     for (int i = 0; i < 15; i++) out[i + 1] = (uint16_t)rd16(pal, mail * 30 + i * 2);
     int g = p[SMZ_POSE_GLOVES];
     if (g == 1 || g == 2) out[13] = (uint16_t)rd16(gl, (g - 1) * 2);
-    if ((tunic & 0x8000) && !p[SMZ_POSE_BUNNY]) recolour(pal, out, tunic);
-}
-
-/* Puts the tunic colour over the entries of a mail palette (out[1..15]) that change with the mail, in pal's three mails:
- * the brightest gets the colour, the others darker shades of it. */
-static void recolour(const uint8_t *pal, uint16_t out[16], int tunic)
-{
-    int idx[15], n = 0;
-    for (int i = 0; i < 15; i++)
-        if (i + 1 != 13 && (rd16(pal, i * 2) != rd16(pal, 30 + i * 2) || rd16(pal, i * 2) != rd16(pal, 60 + i * 2))) idx[n++] = i + 1;
-    for (int a = 0; a < n; a++)   /* brightest first */
-        for (int b = a + 1; b < n; b++)
-            if (lum(out[idx[b]]) > lum(out[idx[a]])) { int t = idx[a]; idx[a] = idx[b]; idx[b] = t; }
-    for (int r = 0; r < n; r++) out[idx[r]] = (uint16_t)shade(tunic & 0x7FFF, r == 0 ? 100 : r == 1 ? 75 : 56);
+    if ((tunic & 0x8000) && !p[SMZ_POSE_BUNNY]) smz_tunic_recolour(pal, out, tunic);
 }
 
 void smz_tunic_wram(SmzDraw *d, uint8_t *wram, size_t len, const uint8_t *rom, size_t rom_len, int tunic)
@@ -208,8 +186,8 @@ void smz_tunic_wram(SmzDraw *d, uint8_t *wram, size_t len, const uint8_t *rom, s
     for (int i = 0; i < 15; i++) orig[i + 1] = (uint16_t)rd16(pal, mail * 30 + i * 2);
     memcpy(want, orig, sizeof want);
     memcpy(was, orig, sizeof was);
-    if (tunic & 0x8000) recolour(pal, want, tunic);
-    if (d->tunic_was & 0x8000) recolour(pal, was, d->tunic_was);
+    if (tunic & 0x8000) smz_tunic_recolour(pal, want, tunic);
+    if (d->tunic_was & 0x8000) smz_tunic_recolour(pal, was, d->tunic_was);
     d->tunic_was = tunic;
     for (int b = 0; b < 2; b++) {   /* the aux and main palette buffers ($7EC300, $7EC500), colours $F1-$FF */
         uint8_t *buf = wram + (b ? 0xC500 : 0xC300) + 0x1E2;

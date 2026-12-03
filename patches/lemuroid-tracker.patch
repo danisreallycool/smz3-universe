@@ -1478,10 +1478,10 @@ index 0000000..5004db1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
 new file mode 100644
-index 0000000..1994c99
+index 0000000..2f19bd0
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/mobile/feature/runs/NativeMenuScreen.kt
-@@ -0,0 +1,1337 @@
+@@ -0,0 +1,1345 @@
 +package com.swordfish.lemuroid.app.mobile.feature.runs
 +
 +import android.graphics.Paint
@@ -1626,11 +1626,19 @@ index 0000000..1994c99
 +                return@runCatching com.swordfish.lemuroid.app.shared.game.viewmodel.cropToArt(it).asImageBitmap()
 +            }
 +        }
++        if (key.startsWith("swatch/")) {   // the co-op room's tunic colour (BGR555)
++            val c = key.substringAfter('/').toInt(16)
++            val rgb = ((c and 31) shl 19) or (((c shr 5) and 31) shl 11) or (((c shr 10) and 31) shl 3)
++            return@runCatching android.graphics.Bitmap.createBitmap(intArrayOf(0xFF000000.toInt() or rgb), 1, 1, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
++        }
 +        val game = if (key.startsWith("link/")) 0 else 1
-+        val name = key.substringAfter('/') + ".pv"
++        val tint = if (game == 0) key.substringAfter('#', "").toIntOrNull(16) else null   // "link/<name>#<tunic>": in a co-op tunic colour
++        val sprite = key.substringAfter('/').substringBefore('#')
++        val name = "$sprite.pv"
 +        val bytes = if (goal != null) File(File(context.filesDir, "goals"), "$goal.pv").readBytes()
 +            else spriteFile(context, game, name)
 +                ?: File(File(context.filesDir, if (game == 0) "sprites/link" else "sprites/samus"), name).readBytes()   // drawn from the ROMs
++        if (tint != null) Smz3Native.tunicPreview(sprite, bytes, tint)
 +        val w = bytes[0].toInt() and 255; val h = bytes[1].toInt() and 255
 +        val px = IntArray(w * h) { i ->
 +            val o = 2 + i * 4
@@ -8127,10 +8135,10 @@ index 0000000..a5aaa3c
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
 new file mode 100644
-index 0000000..35cb21e
+index 0000000..168f6b6
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,348 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8353,6 +8361,8 @@ index 0000000..35cb21e
 +    /** The co-op room's tunic, from the co-op options; [uiCoopLook] is ACT_COOP_LOOK's /api/coop/look fields plus "index", the tunic to keep. */
 +    @JvmStatic external fun uiCoopTunic(tunic: Int)
 +    @JvmStatic external fun uiCoopLook(): String
++    /** A Link sprite's .pv bytes in a co-op tunic colour, in place ("link/<name>#<tunic>" pictures). */
++    @JvmStatic external fun tunicPreview(sprite: String, pv: ByteArray, tunic: Int)
 +    @JvmStatic external fun uiRaceCoop(): Boolean
 +    /** The co-op room's run settings in the app's format, "" when they do not fit. */
 +    @JvmStatic external fun coopSettingsJson(): String

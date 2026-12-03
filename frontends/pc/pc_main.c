@@ -3346,6 +3346,15 @@ static uint8_t *icon_preview(const char *want, size_t *len)
 static uint8_t *load_preview(const char *key, size_t *len)
 {
     char name[64];
+    const char *tint = strchr(key, '#');
+    uint8_t sw[6];
+    if (smz_tunic_swatch(key, sw)) { uint8_t *pv = malloc(sizeof sw); if (pv) { memcpy(pv, sw, sizeof sw); *len = sizeof sw; } return pv; }
+    if (tint && !strncmp(key, "link/", 5)) {   /* "link/<name>#<tunic>": the sprite in a co-op tunic colour */
+        snprintf(name, sizeof name, "%.*s", (int)(tint - key), key);
+        uint8_t *pv = load_preview(name, len);
+        if (pv) smz_tunic_preview(name + 5, pv, *len, (int)strtol(tint + 1, NULL, 16));
+        return pv;
+    }
     if (!strncmp(key, "reward/", 7)) { snprintf(name, sizeof name, "rewards/%s_boss_token.png", key + 7); return icon_preview(name, len); }
     if (!strncmp(key, "flag/", 5)) { snprintf(name, sizeof name, "flags/%s.png", key + 5); return icon_preview(name, len); }
     if (!strncmp(key, "goal/", 5)) {   /* "goal/boss/kraid": goals/boss_kraid.png, or the sprite cut from the ROM */

@@ -655,7 +655,7 @@ static int race_rows(const SmzUi *u)
     case UI_RACE_WAY: return 3;
     case UI_RACE_LIST: return u->race.room_count;
     case UI_RACE_ROOM:
-        if (u->race.coop) return 3 + coop_can_start(u);   /* Look, Tunic, Ready, and Start for the creator */
+        if (u->race.coop) return 3;   /* Look, Tunic, then Ready, or Start for the creator */
         return u->race.room.n + (!strcmp(u->race.room.you, u->race.room.creator));   /* the creator also has Close */
     case UI_RACE_READY: return 3;
     default: return 0;
@@ -692,7 +692,6 @@ static void race_input(SmzUi *u, UiButton b)
     if ((b == BTN_UP || b == BTN_DOWN) && n) { do *c = (*c + (b == BTN_UP ? n - 1 : 1)) % n; while (race_hidden(u, *c)); return; }
     if (u->screen == UI_RACE_ROOM && u->race.coop && (b == BTN_LEFT || b == BTN_RIGHT)) {
         if (*c == 1) { u->race.tunic = (u->race.tunic + (b == BTN_LEFT ? SMZ_TUNICS - 1 : 1)) % SMZ_TUNICS; u->action = ACT_COOP_LOOK; }
-        else if (*c >= 2 && n > 3) *c = *c == 2 ? 3 : 2;   /* Ready and Start sit side by side */
         return;
     }
     if (b == BTN_B) {
@@ -741,14 +740,16 @@ static void race_input(SmzUi *u, UiButton b)
         if (u->race.coop) {
             if (*c == 0) { u->sprite_game = 0; u->sprite_cursor = u->value[UIO_LINK]; u->back = UI_RACE_ROOM; u->screen = UI_SPRITES; }
             else if (*c == 1) { u->race.tunic = (u->race.tunic + 1) % SMZ_TUNICS; u->action = ACT_COOP_LOOK; }
-            else if (*c == 2) {
+            else if (coop_can_start(u)) {
+                if (coop_unready(u)) { u->race.ask_start = 1; u->race.ask = 1; }   /* the creator may start anyway, warned */
+                else u->action = ACT_RACE_CLOSE;   /* starts the run, for whoever is in */
+            }
+            else {
                 const SmzRacePlayer *me = smz_race_me(r);
                 if (r->state == RACE_RUNNING && me && me->ready) break;
                 if (r->state == RACE_RUNNING && u->race.want_ready) break;   /* on its way in: a running run is not left this way */
                 u->race.want_ready = !u->race.want_ready; u->action = ACT_COOP_LOOK;
             }
-            else if (coop_unready(u)) { u->race.ask_start = 1; u->race.ask = 1; }   /* the creator may start anyway, warned */
-            else u->action = ACT_RACE_CLOSE;   /* starts the run, for whoever is in */
             break;
         }
         if (*c == r->n) { if (r->n < 2) snprintf(u->notice, sizeof u->notice, "Needs 2 players"); else u->action = ACT_RACE_CLOSE; }
@@ -2516,12 +2517,14 @@ static void coop_room_draw(SmzUi *u)
             continue;
         }
         const SmzRacePlayer *p = &r->p[i];
-        int mine = !strcmp(p->pid, r->you), ready = mine && !p->ready ? u->race.want_ready : p->ready;
+        int mine = !strcmp(p->pid, r->you), host = !strcmp(p->pid, r->creator) && !running;
+        int ready = mine && !p->ready ? u->race.want_ready : p->ready;
         const char *link = mine ? u->sprites[0][u->value[UIO_LINK]] : p->link[0] ? p->link : "Original";
         int tunic = mine ? smz_tunic_value(u->race.tunic) : p->tunic;
         rect(u, x, y, cw, ch, C_PANEL);
         if (mine) rect(u, x, y, cw, 2, C_ACCENT);
-        snprintf(key, sizeof key, "link/%s", link);
+        if (tunic) snprintf(key, sizeof key, "link/%s#%04x", link, tunic);   /* the host draws it in the tunic colour */
+        else snprintf(key, sizeof key, "link/%s", link);
         put(u, 2, x + 4, y + 6, cw - 8, 40, C_TEXT, 0, key);
         if (!strcmp(p->pid, r->creator)) text(u, x + cw - 3, y + 4, C_GOLD, 2, "host");
         int cut = cw / 7;   /* about the characters a card holds */
@@ -2531,27 +2534,30 @@ static void coop_room_draw(SmzUi *u)
         text(u, x + cw / 2, y + 62, C_DIM, 1, buf);
         const char *tn = smz_tunic_name(tunic);
         text(u, x + cw / 2, y + 74, C_DIM, 1, tn ? tn : "own tunic");
-        text(u, x + cw / 2, y + 86, ready ? C_GREEN : C_DIM, 1, ready ? "READY" : "choosing");
+        text(u, x + cw / 2, y + 86, host ? C_GOLD : ready ? C_GREEN : C_DIM, 1, host ? "starts" : ready ? "READY" : "choosing");
     }
     const SmzRacePlayer *me = smz_race_me(r);
-    int ready = me && me->ready, rows = race_rows(u);
+    int ready = me && me->ready;
     race_row_h(u, 0, 146, 18, "Your Link", u->sprites[0][u->value[UIO_LINK]], C_TEXT);
     snprintf(buf, sizeof buf, "<  %s  >", SMZ_TUNIC_NAMES[u->race.tunic]);
     race_row_h(u, 1, 166, 18, "Tunic", buf, C_TEXT);
-    int bw = rows > 3 ? (UI_W - 16 - gap) / 2 : UI_W - 16, by = 188;
-    const char *rl = running ? (ready || u->race.want_ready ? "Joining..." : "Ready: join the run") : u->race.want_ready ? "Ready  (A: not yet)" : "Ready";
+    if (u->race.tunic) {   /* the colour itself, beside the row's name */
+        snprintf(key, sizeof key, "swatch/%04x", smz_tunic_value(u->race.tunic));
+        put(u, 2, 70, 168, 14, 14, C_TEXT, 0, key);
+    }
+    int by = 188, bw = UI_W - 16;
     rect(u, 8, by, bw, 20, u->race.cursor == 2 ? C_SEL : C_PANEL);
     hit(u, H_RACE, 2, 8, by, bw, 20);
-    text(u, 8 + bw / 2, by + 4, u->race.want_ready || ready ? C_GREEN : C_ACCENT, 1, rl);
-    if (rows > 3) {
-        int x = 8 + bw + gap, ok = 0;
-        for (int i = 0; i < r->n; i++) ok += r->p[i].ready || (!strcmp(r->p[i].pid, r->you) && u->race.want_ready);
-        rect(u, x, by, bw, 20, u->race.cursor == 3 ? C_SEL : C_PANEL);
-        hit(u, H_RACE, 3, x, by, bw, 20);
-        snprintf(buf, sizeof buf, r->n < 2 ? "Start co-op" : "Start co-op  %d/%d", ok, r->n);
-        text(u, x + bw / 2, by + 4, C_ACCENT, 1, buf);
+    if (coop_can_start(u)) {   /* the creator starts the run: no Ready of their own */
+        int others = r->n - 1, ok = others - coop_unready(u);
+        if (others < 1) snprintf(buf, sizeof buf, "Start co-op");
+        else snprintf(buf, sizeof buf, "Start co-op  -  %d of %d ready", ok, others);
+        text(u, 8 + bw / 2, by + 4, C_ACCENT, 1, buf);
+    } else {
+        const char *rl = running ? (ready || u->race.want_ready ? "Joining..." : "Ready: join the run") : u->race.want_ready ? "Ready  (A: not yet)" : "Ready";
+        text(u, 8 + bw / 2, by + 4, u->race.want_ready || ready ? C_GREEN : C_ACCENT, 1, rl);
     }
-    else if (!creator && !running) text(u, UI_W / 2, by + 24, C_DIM, 1, "The host starts the run");
+    if (!creator && !running) text(u, UI_W / 2, by + 24, C_DIM, 1, "The host starts the run");
     legend(u, "A Choose  < > Tunic  B Leave");
     if (u->race.ask_start) {
         int w = 220, h = 96, x = (UI_W - w) / 2, yy = (UI_H - h) / 2, n = coop_unready(u);
