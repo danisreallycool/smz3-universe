@@ -19,8 +19,9 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
 
 ### Fixes
 
-- 3DS co-op: the others now see the 3DS player. The 3DS never managed to send its Link to the room: the app's
-  connection was opened with room for 4 KB of upload, and Link takes about 38 KB.
+- 3DS co-op: the others now see the 3DS player. The 3DS never managed to send its Link to the room: RetroAchievements,
+  which came with the 3DS emulator, opened the app's connection first with room for 4 KB of upload, and Link takes about
+  38 KB. RetroAchievements is now off on the 3DS.
 - PC: co-op could crash when partners were on screen. The picture's size was read before it was set, so the partners
   were drawn far outside the picture; the save RAM's size had the same fault.
 - 3DS: a run played again after closing the app no longer stutters every ten seconds. The app read the run's file from
