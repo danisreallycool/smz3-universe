@@ -8,7 +8,7 @@
 #include <time.h>
 
 #ifndef SMZ3_DISCORD_APP
-#define SMZ3_DISCORD_APP ""   /* the Discord application's id; empty leaves the activity off */
+#define SMZ3_DISCORD_APP "1578061158735417394"   /* the Discord application "SMZ3 Universe"; empty leaves the activity off */
 #endif
 
 int discord_available(void)
