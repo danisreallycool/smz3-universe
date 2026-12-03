@@ -101,3 +101,24 @@ Module.smz3Import = function (tar) {
   }
   FS.syncfs(false, function () { if (n) location.reload(); });
 };
+
+// Each frame SDL hands control back to the browser with a zero-length setTimeout (emscripten_sleep(0) after the picture
+// is shown). Safari can keep timers at about 30 ms apart after the window has been on another desktop or behind
+// other windows, even once it is visible again; every frame then waits that long, the game runs near 33 frames a second
+// and the sound runs dry. A zero-length timeout on this page goes through a MessageChannel instead: it still lets the
+// browser draw and take input between frames, but no browser slows it down. Timeouts with a delay are unchanged.
+if (typeof window !== 'undefined' && typeof MessageChannel !== 'undefined') (function () {
+  var real = window.setTimeout, realClear = window.clearTimeout, ch = new MessageChannel(), queue = [], next = 1e9;
+  ch.port1.onmessage = function () { var e = queue.shift(); if (e && e.fn) e.fn(); };
+  window.setTimeout = function (fn, ms) {
+    if (typeof fn !== 'function' || (ms | 0) > 0 || arguments.length > 2) return real.apply(window, arguments);
+    var e = {id: ++next, fn: fn};
+    queue.push(e);
+    ch.port2.postMessage(0);
+    return e.id;
+  };
+  window.clearTimeout = function (id) {
+    if (id > 1e9) { for (var i = 0; i < queue.length; i++) if (queue[i].id === id) queue[i].fn = null; return; }
+    return realClear.call(window, id);
+  };
+})();
