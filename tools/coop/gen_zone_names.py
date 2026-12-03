@@ -23,6 +23,7 @@ RENAMES = {
     "Mountain Bridge": "Death Mountain",
     "Octorock Nesting Grounds": "Octorok Nesting Grounds",
     "Pyramid East Non-bridge": "Pyramid East",
+    "Swamp of Evil": "Misery Mire",
 }
 # dark world screens whose name is only a joke: "Dark" and the light world screen's name
 DARK_AS_LIGHT = {"Unctuary Grounds", "Garden of Very Bad Things", "Depressing Grove", "Depressing Terrace",

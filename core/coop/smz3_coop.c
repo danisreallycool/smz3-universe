@@ -176,7 +176,7 @@ static void zone_name(const int w[5], const int ow[3], char *out, size_t cap)
     } else if (w[2] >= 0x80) {
         if (w[2] <= 0x81) snprintf(out, cap, "%s", SMZ_OW_NAMES[w[2]]);
         return;
-    }
+    } else dark = w[2] >> 6 & 1;   /* the area loaded ($8A) says the world, also when the save's world flag lags */
     const char *n = SMZ_OW_NAMES[((y >> 9) & 7) * 8 + ((x >> 9) & 7) + (dark ? 0x40 : 0)];   /* 512-pixel screens */
     snprintf(out, cap, in ? "%s (inside)" : "%s", n);
 }
