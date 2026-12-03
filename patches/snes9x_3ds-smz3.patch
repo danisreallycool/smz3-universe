@@ -2050,10 +2050,10 @@ index 0000000..7b88009
 +#endif
 diff --git a/source/smz3online.cpp b/source/smz3online.cpp
 new file mode 100644
-index 0000000..74edd38
+index 0000000..3af89b5
 --- /dev/null
 +++ b/source/smz3online.cpp
-@@ -0,0 +1,1825 @@
+@@ -0,0 +1,1845 @@
 +#include "smz3online.h"
 +#include "3dslog.h"
 +#include "smz3run.h"
@@ -2606,6 +2606,26 @@ index 0000000..74edd38
 +
 +static bool gHttpReady;
 +static void netUp() { if (!gHttpReady) gHttpReady = R_SUCCEEDED(httpcInit(0x10000)); }   // httpc keeps POST bodies in it: a co-op Link block is ~38 KB
++
++static void diagThread(void *p)
++{
++    char out[64];
++    char *text = (char *)p;
++    const char *base = text;
++    const char *body = strchr(text, '\n');
++    if (body) { text[body - text] = 0; httpAt(base, "POST", "/stalls", body + 1, out, sizeof out, NULL); }
++    free(p);
++}
++
++void smzDiagUpload(const char *base, const char *text, size_t len)
++{
++    size_t bl = strlen(base);
++    char *copy = (char *)malloc(bl + 1 + len + 1);
++    if (!copy) return;
++    memcpy(copy, base, bl); copy[bl] = '\n'; memcpy(copy + bl + 1, text, len); copy[bl + 1 + len] = 0;
++    netUp();
++    if (!gHttpReady || !spawn(diagThread, copy)) free(copy);
++}
 +
 +// ---- the daily challenge
 +
@@ -3881,10 +3901,10 @@ index 0000000..74edd38
 +}
 diff --git a/source/smz3online.h b/source/smz3online.h
 new file mode 100644
-index 0000000..460fa29
+index 0000000..d7b5d18
 --- /dev/null
 +++ b/source/smz3online.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,155 @@
 +#ifndef SMZ3ONLINE_H
 +#define SMZ3ONLINE_H
 +
@@ -3942,6 +3962,8 @@ index 0000000..460fa29
 +// A ranked monthly or weekly run in this slot is being played now (the seed's "Playing" count); false when there is
 +// nothing to send yet (no token) or the run is of another kind.
 +bool smzOnlinePlaying(int slot);
++// Debug aid: posts text to base + "/stalls" on a thread (the stall log of a diagnostic build).
++void smzDiagUpload(const char *base, const char *text, size_t len);
 +// Asks the entered game's monthly and weekly seeds again, for fresh "Playing" counts.
 +void smzOnlineSeedsAgain(void);
 +// This install's id, made on first use.
@@ -4040,10 +4062,10 @@ index 0000000..460fa29
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..afd6f82
+index 0000000..dd5f6e4
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7348 @@
+@@ -0,0 +1,7354 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -10514,6 +10536,9 @@ index 0000000..afd6f82
 +    static unsigned lastFlush;
 +    unsigned tags = smz3StallTags;
 +    smz3StallTags = 0;
++#ifdef SMZ3_DIAG_URL   // a diagnostic build: always on, and each write also goes to SMZ3_DIAG_URL
++    on = 1;
++#endif
 +    if (on < 0) { FILE *f = fopen(SMZ_DIR "/debug_stalls.txt", "r"); on = f != NULL; if (f) fclose(f); }
 +    if (!on) return;
 +    long ms = frameTicks / (long)(SYSCLOCK_ARM11 / 1000);
@@ -10524,6 +10549,9 @@ index 0000000..afd6f82
 +                        settings3DS.SRAMSaveInterval, (int)Settings.AutoSaveDelay, (unsigned)CPU.AutoSaveTimer, (int)CPU.SRAMModified, curSlot);
 +    if (len && (frame - lastFlush >= 1800 || len > 3000)) {   // a write every 30 s at most: it is a stall of its own
 +        if (FILE *f = fopen(SMZ_DIR "/stalls.log", "a")) { fwrite(buf, 1, len, f); fclose(f); }
++#ifdef SMZ3_DIAG_URL
++        smzDiagUpload(SMZ3_DIAG_URL, buf, len);
++#endif
 +        len = 0; lastFlush = frame;
 +        smz3StallTags |= 16;
 +    } else if (frame - lastFlush >= 600 && !len) lastFlush = frame;
