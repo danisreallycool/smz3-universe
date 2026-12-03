@@ -7380,10 +7380,10 @@ index 0000000..59131d1
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
 new file mode 100644
-index 0000000..21531db
+index 0000000..6aae7c3
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3MapView.kt
-@@ -0,0 +1,724 @@
+@@ -0,0 +1,735 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -7406,6 +7406,8 @@ index 0000000..21531db
 +import org.json.JSONArray
 +
 +/** Pannable, zoomable SMZ3 map. Pending checks are drawn as bright dots, cleared ones as small green dots. */
++private const val LOOK_MS = 6000L
++
 +internal class Smz3MapView(context: Context, private val follow: Boolean = false, private val buttons: Boolean = true) : View(context) {
 +    private var position: MapPosition? = null
 +    private var seen: List<RectF> = emptyList()
@@ -7770,7 +7772,7 @@ index 0000000..21531db
 +    }
 +
 +    private fun centerOnPlayer() {
-+        val pos = position ?: return fit()
++        val pos = looked() ?: position ?: return fit()
 +        val s = width / 240f * miniZoom
 +        matrix.reset()
 +        matrix.postScale(s, s)
@@ -7784,15 +7786,24 @@ index 0000000..21531db
 +        invalidate()
 +    }
 +
-+    /** Puts a spot of the map (half-size map pixels) in the middle of the view at a readable zoom, and stops following. */
-+    fun centerOn(x: Float, y: Float) {
-+        if (gameShown()) return
-+        following = false
-+        val s = width / 240f * miniZoom
-+        matrix.reset()
-+        matrix.postScale(s, s)
-+        matrix.postTranslate(width / 2f - x * s, height / 2f - y * s)
++    private var lookSeat = -1
++    private var lookAt: MapPosition? = null
++    private var lookUntil = 0L
++
++    /** Looks at a co-op partner for a few seconds instead of the player (the RUN tab's rows): at [seat]'s mark while it
++     * has one, else at [x], [y] (half-size map pixels). A negative seat goes back to the player. */
++    fun lookAtPartner(seat: Int, x: Float, y: Float) {
++        lookSeat = seat
++        lookAt = if (seat < 0 || x.isNaN()) null else MapPosition(x, y)
++        lookUntil = if (lookAt == null) 0L else android.os.SystemClock.uptimeMillis() + LOOK_MS
++        if (!follow) { following = false; centerOnPlayer() }
 +        invalidate()
++        if (lookAt != null) postInvalidateDelayed(LOOK_MS + 50)
++    }
++
++    private fun looked(): MapPosition? {
++        if (android.os.SystemClock.uptimeMillis() >= lookUntil) return null
++        return partners.firstOrNull { it.seat == lookSeat }?.let { MapPosition(it.x, it.y) } ?: lookAt
 +    }
 +
 +    /** The [+] and [-] buttons: zoom about the middle of the view, as a pinch there would. */
@@ -8615,7 +8626,7 @@ index 0000000..0574a4b
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
 new file mode 100644
-index 0000000..4c236a1
+index 0000000..95dba95
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Presentation.kt
 @@ -0,0 +1,1593 @@
@@ -8999,7 +9010,7 @@ index 0000000..4c236a1
 +    }
 +
 +    /** The co-op players, one row each: their Link in their tunic, the tunic's colour, name, "you" or "away" and where they
-+     * are. Tapping a row puts that player in the middle of the mini map. Rebuilt only when something on it changed. */
++     * are. Tapping a row shows that player in the middle of the mini map for a few seconds. Rebuilt only when it changed. */
 +    private fun renderCoop(rows: List<CoopRow>) {
 +        val key = rows.joinToString("|") { "${it.seat},${it.me},${it.away},${it.tunic},${it.name},${it.link},${it.zone},${theme.panel},${theme.text}" }
 +        if (key == coopKey) { coopBox.tag = rows; return }
@@ -9025,7 +9036,7 @@ index 0000000..4c236a1
 +                alpha = if (r.away) 0.5f else 1f
 +                setOnClickListener {
 +                    val now = (coopBox.tag as? List<*>)?.filterIsInstance<CoopRow>()?.firstOrNull { it.seat == r.seat } ?: r
-+                    if (!now.x.isNaN()) miniMap?.centerOn(now.x, now.y)
++                    miniMap?.lookAtPartner(if (now.me) -1 else now.seat, now.x, now.y)
 +                }
 +            }
 +            row.addView(ImageView(context).apply {
