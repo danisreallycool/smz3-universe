@@ -1460,7 +1460,7 @@ index 3004c87..4e0cc82 100644
          if (!RawFilePointer) return 0;
 diff --git a/source/smz3coop.cpp b/source/smz3coop.cpp
 new file mode 100644
-index 0000000..c2e49d0
+index 0000000..d18f5da
 --- /dev/null
 +++ b/source/smz3coop.cpp
 @@ -0,0 +1,406 @@
@@ -1684,10 +1684,10 @@ index 0000000..c2e49d0
 +    unlock();
 +}
 +
-+int smzCoopPlayers(char *out, size_t cap)
++int smzCoopRows(SmzCoopRow out[4])
 +{
 +    lock();
-+    int n = co.on ? smz_coop_players(&co, out, cap) : 0;
++    int n = smz_coop_rows(&co, coWhere, &poses, out);
 +    unlock();
 +    return n;
 +}
@@ -1872,10 +1872,10 @@ index 0000000..c2e49d0
 +}
 diff --git a/source/smz3coop.h b/source/smz3coop.h
 new file mode 100644
-index 0000000..618dc4e
+index 0000000..bc58c78
 --- /dev/null
 +++ b/source/smz3coop.h
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,53 @@
 +#ifndef SMZ3COOP_H
 +#define SMZ3COOP_H
 +
@@ -1887,6 +1887,7 @@ index 0000000..618dc4e
 +
 +extern "C" {
 +#include "smz3_tracker.h"
++#include "smz3_coop.h"
 +}
 +
 +#define SMZ_COOP_SLOT 35   // the co-op room's run, never in the run list (the PC's COOP_SLOT)
@@ -1908,8 +1909,8 @@ index 0000000..618dc4e
 +void smzCoopPollDone(int count, const char *answer);
 +// true with the newest "Name found X" not shown yet; icon: the found item's tracker picture ("hookshot.png"), NULL for none.
 +bool smzCoopNotice(char *out, size_t cap, const char **icon);
-+// A co-op run's players for RUN ("Ana (you), Bob"): how many, 0 when no co-op run is on.
-+int smzCoopPlayers(char *out, size_t cap);
++// The RUN tab's co-op rows (smz_coop_rows): how many, 0 when no co-op run is on.
++int smzCoopRows(SmzCoopRow out[4]);
 +// The partners the last poll placed (in the room, not away): their seats and smz_coop_where's numbers; returns how many.
 +int smzCoopPartners(int seat[3], int where[3][5]);
 +// Co-op marks on the tracker map (half-size map pixels): send one (at most one a second), and the ones shown now (10 s each).
@@ -4107,10 +4108,10 @@ index 0000000..d7b5d18
 +#endif
 diff --git a/source/smz3run.cpp b/source/smz3run.cpp
 new file mode 100644
-index 0000000..acd4373
+index 0000000..64595be
 --- /dev/null
 +++ b/source/smz3run.cpp
-@@ -0,0 +1,7403 @@
+@@ -0,0 +1,7448 @@
 +// SMZ3 runs: the shared C menu (core/ui) drawn on the second screen, and offline generation (core/gen).
 +#include <3ds.h>
 +#include <dirent.h>
@@ -8153,6 +8154,56 @@ index 0000000..acd4373
 +
 +static int drawRaceStandings(int x, int y, int cw);
 +
++// A sprite's picture (getPreview's key) on the tracker, scaled to fit w x h and centred.
++static void trkPreview(const char *key, int x, int y, int w, int h)
++{
++    const Preview *p = getPreview(key);
++    if (!p) return;
++    int dw = p->w, dh = p->h;
++    if (dw * h > dh * w) { dh = dh * w / dw; dw = w; } else { dw = dw * h / dh; dh = h; }
++    x += (w - dw) / 2; y += (h - dh) / 2;
++    for (int j = 0; j < dh; j++)
++        for (int i = 0; i < dw; i++) {
++            const unsigned char *px = p->rgba + ((size_t)(j * p->h / dh) * p->w + i * p->w / dw) * 4;
++            if (px[3] >= 128) fill(x + i, y + j, x + i + 1, y + j + 1, (px[0] << 16) | (px[1] << 8) | px[2]);
++        }
++}
++
++// The co-op players, a row each: their Link in their tunic, the tunic's colour, name and where they are; returns the y below.
++static int drawCoopRows(int x, int y, int cw)
++{
++    SmzCoopRow r[4];
++    int n = smzCoopRows(r);
++    if (!n) return y;
++    char key[80], s[16];
++    text(x, y, theme.dim, "CO-OP");
++    snprintf(s, sizeof s, "%d of 4", n);
++    text(x + cw, y, theme.dim, s, HALIGN_RIGHT);
++    y += 14;
++    for (int i = 0; i < n; i++, y += 17) {
++        if (r[i].me) fill(x - 1, y - 1, x + cw + 1, y + 16, theme.accent);
++        fill(x, y, x + cw, y + 15, theme.panel);
++        const char *link = gMenuUi ? ui_coop_link(gMenuUi, r[i].name, r[i].me) : "Original";
++        if (r[i].tunic) snprintf(key, sizeof key, "link/%s#%04x", link, r[i].tunic);
++        else snprintf(key, sizeof key, "link/%s", link);
++        trkPreview(key, x + 1, y + 1, 10, 13);
++        if (r[i].tunic) {
++            int c = r[i].tunic & 0x7FFF;
++            fill(x + 13, y + 5, x + 18, y + 10, ((c & 31) << 19) | ((c >> 5 & 31) << 11) | ((c >> 10 & 31) << 3));
++        }
++        int dim = r[i].away;
++        char name[32];
++        snprintf(name, sizeof name, "%s%s", r[i].name, r[i].me ? " (you)" : r[i].away ? " (away)" : "");
++        int nw = textW(name) + 4, zw = cw - 21 - nw;
++        if (zw < 30) { zw = 30; nw = cw - 21 - zw; }
++        textFit(x + 20, y, nw - 2, r[i].me ? theme.accent : dim ? theme.dim : theme.text, name);
++        char cut[64];
++        ui3dsEllipsize(r[i].zone, cut, sizeof cut, zw - 3);
++        text(x + cw - 2, y, theme.dim, cut, HALIGN_RIGHT);
++    }
++    return y + 2;
++}
++
 +static void drawRun(int y0, int y1)
 +{
 +    char s[96];
@@ -8166,12 +8217,7 @@ index 0000000..acd4373
 +    text(x + pw + 6, y + 15, theme.text, s);
 +    y += 36;
 +    bool bars = !daily && !goalsRun;   // a challenge shows what it asks for instead
-+    char players[128];
-+    if (smzCoopPlayers(players, sizeof players)) {   // a co-op run: who plays it
-+        text(x, y, theme.dim, "CO-OP");
-+        textFit(x, y + 13, cw, theme.text, players);
-+        y += 31;
-+    }
++    y = drawCoopRows(x, y, cw);   // a co-op run: who plays it and where
 +    if (daily) y = drawDailyBlock(x, y, cw);
 +    else if (goalsRun) y = drawGoals(x, y, cw);
 +    else if (rg.on) y = drawRaceStandings(x, y, cw);   // the race as a horse race

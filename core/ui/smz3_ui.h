@@ -354,4 +354,8 @@ void ui_draw(SmzUi *u);
  * for A Link to the Past alone "game":"z3" with alttpr's in "z3" (z3_option_set keys and values). */
 int ui_settings_json(const SmzUi *u, int32_t seed_if_random, char *out, size_t cap);
 
+/* A co-op player's Link sprite name for the RUN tab's rows, by their name in the room ("Original" when unknown); for this
+ * player (me), the one picked in the menus. */
+const char *ui_coop_link(const SmzUi *u, const char *name, int me);
+
 #endif

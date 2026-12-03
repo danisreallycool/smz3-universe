@@ -347,6 +347,14 @@ int coop_players(char *out, size_t cap)
     return n;
 }
 
+int coop_rows(SmzCoopRow out[4])
+{
+    lock();
+    int n = smz_coop_rows(&co, co_where, &poses_of, out);
+    unlock();
+    return n;
+}
+
 int coop_notice(char *out, size_t cap, const char **icon)
 {
     lock();

@@ -36,7 +36,7 @@ enum { SMZ_SFX_N = 8 };
  * the 16 torch timers ($04F0 + t); sent every SMZ_TORCH_MS while some are lit, once more when the last goes out. */
 enum { SMZ_CELLS_N = 16, SMZ_TORCH_LEN = 21, SMZ_TORCH_MS = 250, SMZ_TORCH_STALE_MS = 1000 };
 
-typedef struct {
+typedef struct SmzPosesTag {
     uint8_t of[4][SMZ_POSE_MAX];
     int len[4];
     uint32_t at[4];   /* when each seat's latest came, 0 for none */

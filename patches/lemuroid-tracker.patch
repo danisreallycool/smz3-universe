@@ -4577,7 +4577,7 @@ index 80609be..93ceb1b 100644
      }
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Bosses.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Bosses.kt
 new file mode 100644
-index 0000000..b7d038d
+index 0000000..ecfa08b
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Bosses.kt
 @@ -0,0 +1,85 @@
@@ -4659,10 +4659,10 @@ index 0000000..b7d038d
 +    companion object {
 +        fun read(discovery: Smz3Discovery): List<CoopRow> = Smz3Native.coopRows()?.mapNotNull { line ->
 +            val f = line.split('\t')
-+            if (f.size < 11) return@mapNotNull null
-+            val w = IntArray(5) { f[6 + it].toIntOrNull() ?: 0 }
++            if (f.size < 12) return@mapNotNull null
++            val w = IntArray(5) { f[7 + it].toIntOrNull() ?: 0 }
 +            val pos = discovery.place(w, 0)
-+            CoopRow(f[0].toInt(), f[1] == "1", f[2] == "1", f[3].toInt(), f[4], f[5], discovery.zone(w, 0), pos?.x ?: Float.NaN, pos?.y ?: Float.NaN)
++            CoopRow(f[0].toInt(), f[1] == "1", f[2] == "1", f[3].toInt(), f[4], f[5], f[6].ifEmpty { null }, pos?.x ?: Float.NaN, pos?.y ?: Float.NaN)
 +        } ?: emptyList()
 +    }
 +}
@@ -5050,10 +5050,10 @@ index 0000000..84b69f8
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Discovery.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Discovery.kt
 new file mode 100644
-index 0000000..22e4f85
+index 0000000..24ae9e4
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Discovery.kt
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,243 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +import android.content.Context
@@ -5256,21 +5256,6 @@ index 0000000..22e4f85
 +        return MapPosition(p[at + 3].coerceIn(0, 4095) * scale, p[at + 4].coerceIn(0, 4095) * scale + if (dark) 479f else 0f)
 +    }
 +
-+    /** The name of where smz_coop_where's numbers at [at] in [p] are: a dungeon, a Super Metroid area or the nearest
-+     * overworld region of the map ("Light World South"); null when unknown. */
-+    fun zone(p: IntArray, at: Int): String? {
-+        if (p[at] == 2) return SM_AREA_NAMES.getOrNull(p[at + 1])
-+        if (p[at] != 1) return null
-+        val w = p[at + 1]
-+        if ((w and 2) != 0) DUNGEONS[((w shr 2) - 1) and 0xFF]?.let { return it }
-+        val pos = place(p, at) ?: return null
-+        return z3Regions.entries.filter { it.key.startsWith("Light World") || it.key.startsWith("Dark World") }.minByOrNull { (_, b) ->
-+            val dx = maxOf(b[0] - pos.x, 0f, pos.x - b[2])
-+            val dy = maxOf(b[1] - pos.y, 0f, pos.y - b[3])
-+            dx * dx + dy * dy
-+        }?.key
-+    }
-+
 +    /** Rectangles of the map that count as discovered. */
 +    fun rects(): List<RectF> {
 +        val out = mutableListOf<RectF>()
@@ -5304,7 +5289,6 @@ index 0000000..22e4f85
 +        /** Combined-map pixel (full size) where each Super Metroid area's map tile grid starts, measured from the item positions. */
 +        private val SM_ORIGINS = listOf(998 to 80, 902 to 656, 1894 to 1296, 2086 to -240, 1798 to 656, 900 to 84)   // Crateria, Brinstar, Norfair, Wrecked Ship, Maridia, Tourian
 +
-+        private val SM_AREA_NAMES = listOf("Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian", "Ceres Station")
 +        private val DUNGEONS = mapOf(
 +            0x00 to "Hyrule Castle", 0x02 to "Hyrule Castle", 0x04 to "Eastern Palace", 0x06 to "Desert Palace",
 +            0x08 to "Castle Tower", 0x0A to "Swamp Palace", 0x0C to "Palace of Darkness", 0x0E to "Misery Mire",
@@ -8192,10 +8176,10 @@ index 0000000..a5aaa3c
 +}
 diff --git a/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
 new file mode 100644
-index 0000000..7352868
+index 0000000..9968601
 --- /dev/null
 +++ b/lemuroid-app/src/main/java/com/swordfish/lemuroid/app/shared/game/viewmodel/Smz3Native.kt
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,348 @@
 +package com.swordfish.lemuroid.app.shared.game.viewmodel
 +
 +/** JNI bridge to the shared C core (core/smz3_state.c). */
@@ -8445,8 +8429,6 @@ index 0000000..7352868
 +    @JvmStatic external fun coopPollDone(answer: String)
 +    /** The newest "Name found X" not shown yet, null when none; a found item's picture (smz3/items, with spaces) and a tab first. */
 +    @JvmStatic external fun coopNotice(): String?
-+    /** A co-op run's players for the RUN tab ("Ana (you), Bob"), null when no co-op run is on in this process. */
-+    @JvmStatic external fun coopPlayers(): String?
 +    /** The co-op partners in the game (ALttP alone): seat, its number's character, then smz_coop_where's five, for each. */
 +    @JvmStatic external fun coopPartners(): IntArray
 +    /** Co-op marks on the tracker map: send one (half-size map pixels), and the ones to show (seat, x, y, age ms each). */

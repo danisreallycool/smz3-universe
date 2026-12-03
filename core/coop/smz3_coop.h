@@ -60,12 +60,21 @@ typedef struct {
     char sprite[4][20];                      /* each seat's Link block hash ("" for original Link): GET /api/coop/sprite when it changes */
     int share_none;                          /* the room shares nothing (race mode): players only see each other */
     int my_tunic, my_label;                  /* this player's, sent with every poll (smz_coop_me_json) */
+    int my_ow[3];                            /* indoors, where this player went in from the overworld: x, y, dark + 1 (0: unknown) */
 } SmzCoop;
 
 void smz_coop_reset(SmzCoop *c, int seat, int rupees_shared, const uint8_t *rom, size_t rom_len);
 /* The room's players for the tracker's RUN tab: their online names by seat, with "you", "away" and, in A Link to the
  * Past, the tunic colour after them ("Ana (you, Red), Bob, Cid (away, Teal)"); returns how many. */
 int smz_coop_players(const SmzCoop *c, char *out, size_t cap);
+/* A player of the room as the RUN tab's co-op rows show them: tunic as smz_tunic_value has it (0 outside A Link to the
+ * Past alone), zone where they are ("Kakariko", "Eastern Palace", "Link's House (inside)", "Maridia"; "" when unknown). */
+typedef struct { int seat, me, away, tunic; char name[24], zone[48]; } SmzCoopRow;
+/* The room's players in seat order, this one included; my_where is this player's smz_coop_where, poses the partners'
+ * latest poses (smz3_coop_pose.h: where an indoor partner went in), or NULL. Returns how many. */
+struct SmzPosesTag;
+int smz_coop_rows(const SmzCoop *c, const int my_where[5], const struct SmzPosesTag *poses, SmzCoopRow out[4]);
+
 /* The tracker's picture of an ALttP item ("hookshot.png", the inventory icon names), NULL for none. */
 const char *smz_coop_z3_item_icon(int item);
 /* The run's save RAM (Super Metroid's receive queue lives there); hosts whose emulator sizes it late call it every frame. */

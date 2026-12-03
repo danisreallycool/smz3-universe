@@ -1283,6 +1283,42 @@ static void panel_right(const SmzTracker *t, float x, float w, float h, const Mi
     minimap_at_bottom(t, mm, x, w, h, y);
 }
 
+/* The RUN tab's co-op players, a row each: their Link in their tunic, the tunic's colour, name, "you" or "away" and
+ * where they are. Returns the y below them (y itself when no co-op run is on). */
+static float coop_rows_draw(float x0, float y, float w, float u)
+{
+    SmzCoopRow r[4];
+    int n = coop_rows(r);
+    if (!n) return y;
+    char s[64], key[64];
+    gfx_text(x0, y, 22 * u, C(0xE9, 0xA2, 0x3B), 0, "Co-op");
+    snprintf(s, sizeof s, "%d of 4", n);
+    gfx_text(x0 + w, y + 4 * u, 18 * u, C(0x87, 0x93, 0xA6), 2, s);
+    y += 32 * u;
+    float h = 44 * u;
+    for (int i = 0; i < n; i++, y += h + 6 * u) {
+        int dim = r[i].away;
+        if (r[i].me) gfx_rect(x0 - 2 * u, y - 2 * u, w + 4 * u, h + 4 * u, C(0xE9, 0xA2, 0x3B));
+        gfx_rect(x0, y, w, h, C(0x1D, 0x24, 0x30));
+        const char *link = ui_coop_link(&ui, r[i].name, r[i].me);
+        if (r[i].tunic) snprintf(key, sizeof key, "link/%s#%04x", link, r[i].tunic);
+        else snprintf(key, sizeof key, "link/%s", link);
+        gfx_preview(key, x0 + 6 * u, y + 3 * u, 28 * u, h - 6 * u);
+        float x = x0 + 42 * u;
+        if (r[i].tunic) {
+            int c = r[i].tunic & 0x7FFF;
+            gfx_rect(x, y + h / 2 - 7 * u, 14 * u, 14 * u, C((c & 31) << 3, (c >> 5 & 31) << 3, (c >> 10 & 31) << 3));
+        }
+        x += 24 * u;
+        gfx_text(x, y + 9 * u, 24 * u, r[i].me ? C(0xE9, 0xA2, 0x3B) : dim ? C(0x5A, 0x63, 0x72) : C(0xE8, 0xEC, 0xF2), 0, r[i].name);
+        x += gfx_text_width(24 * u, r[i].name) + 10 * u;
+        const char *tag = r[i].me ? "you" : r[i].away ? "away" : NULL;
+        if (tag) gfx_text(x, y + 15 * u, 17 * u, C(0x87, 0x93, 0xA6), 0, tag);
+        gfx_text(x0 + w - 10 * u, y + 13 * u, 19 * u, dim ? C(0x5A, 0x63, 0x72) : C(0x87, 0x93, 0xA6), 2, r[i].zone);
+    }
+    return y + 12 * u;
+}
+
 enum { TAB_RUN, TAB_ITEMS, TAB_CHECKS, TAB_MAP, TAB_ROUTE, TAB_HELP, TAB_CONFIG, TAB_COUNT, TAB_DAILY = TAB_COUNT };   /* the Daily tab only in a daily run */
 static const char *const TAB_NAMES[TAB_COUNT + 1] = {"RUN", "ITEMS", "CHECKS", "MAP", "ROUTE", "HELP", "CONFIG", "DAILY"};
 
@@ -1491,6 +1527,7 @@ static void overlay(const SmzTracker *t, const SmzRun *r, int tab, int scroll, i
             if (icons) map_hash_icons(ren, x0 + gfx_text_width(22 * u, row), y - 4 * u, 30 * u, hash);   /* the file select screen's icons */
         } else snprintf(row, sizeof row, "Time %s    Zelda %u/%u    Metroid %u/%u", s, t->zelda_cleared, t->zelda_total, t->metroid_cleared, t->metroid_total);
         gfx_text(x0, y, 22 * u, C(0x87, 0x93, 0xA6), 0, row); y += 44 * u;
+        y = coop_rows_draw(x0, y, fminf(w, 720 * u), u);
         if (chat && ui.race.room.n) {   /* the standings live here on one screen, not over the game */
             gfx_text(x0, y, 22 * u, C(0xE9, 0xA2, 0x3B), 0, "Race"); y += 32 * u;
             y = race_lanes(&ui.race.room, x0, y, fminf(w, 720 * u), u * 1.4f) + 18 * u;

@@ -3,8 +3,10 @@
 #include <string.h>
 #include "smz3_coop.h"
 #include "smz3_coop_draw.h"
+#include "smz3_coop_pose.h"
 #include "smz3_coop_sm.h"
 #include "smz3_coop_smz3.h"
+#include "smz3_coop_zones.h"
 #include "smz3_json.h"
 #include "smz3_state.h"
 #include "z3_world_gen.h"
@@ -154,6 +156,55 @@ int smz_coop_players(const SmzCoop *c, char *out, size_t cap)
         count++;
     }
     return count;
+}
+
+/* The name of where smz_coop_where's numbers put a player; ow is their overworld spot when indoors (x, y, dark + 1). */
+static void zone_name(const int w[5], const int ow[3], char *out, size_t cap)
+{
+    static const char *const SM_AREAS[] = {"Crateria", "Brinstar", "Norfair", "Wrecked Ship", "Maridia", "Tourian", "Ceres Station"};
+    static const char *const DUNGEONS[] = {"Hyrule Castle", "Hyrule Castle", "Eastern Palace", "Desert Palace", "Castle Tower",
+        "Swamp Palace", "Palace of Darkness", "Misery Mire", "Skull Woods", "Ice Palace", "Tower of Hera", "Thieves' Town",
+        "Turtle Rock", "Ganon's Tower"};
+    out[0] = 0;
+    if (w[0] == 2) { if (w[1] >= 0 && w[1] < 7) snprintf(out, cap, "%s", SM_AREAS[w[1]]); return; }
+    if (w[0] != 1) return;
+    int dark = w[1] & 1, in = w[1] >> 1 & 1, d = ((w[1] >> 2) - 1) & 0xFF, x = w[3], y = w[4];   /* d: $040C, 0xFF none */
+    if (in && d < 0x1C && !(d & 1)) { snprintf(out, cap, "%s", DUNGEONS[d / 2]); return; }
+    if (in) {
+        if (!ow[2]) { snprintf(out, cap, "Inside"); return; }
+        x = ow[0]; y = ow[1]; dark = ow[2] - 1;
+    } else if (w[2] >= 0x80) {
+        if (w[2] <= 0x81) snprintf(out, cap, "%s", SMZ_OW_NAMES[w[2]]);
+        return;
+    }
+    const char *n = SMZ_OW_NAMES[((y >> 9) & 7) * 8 + ((x >> 9) & 7) + (dark ? 0x40 : 0)];   /* 512-pixel screens */
+    snprintf(out, cap, in ? "%s (inside)" : "%s", n);
+}
+
+int smz_coop_rows(const SmzCoop *c, const int my_where[5], const SmzPoses *poses, SmzCoopRow out[4])
+{
+    int n = 0;
+    for (int s = 0; c->on && s < 4; s++) {
+        int me = s == c->seat;
+        if (!c->in_room[s] && !me) continue;
+        SmzCoopRow *r = &out[n++];
+        r->seat = s;
+        r->me = me;
+        r->away = !me && c->away[s];
+        r->tunic = c->sm || c->smz3 ? 0 : me ? c->my_tunic : c->tunic[s];
+        if (c->names[s][0]) snprintf(r->name, sizeof r->name, "%s", c->names[s]);
+        else snprintf(r->name, sizeof r->name, "Player %d", s + 1);
+        static const int none[5];
+        int ow[3] = {c->ow_spot[s][0], c->ow_spot[s][1], c->ow_spot[s][2]};
+        const uint8_t *p = poses && poses->at[s] && poses->len[s] > SMZ_POSE_EXIT_DARK ? poses->of[s] : NULL;
+        if (p && p[SMZ_POSE_INDOORS] && (p[SMZ_POSE_EXIT_X] | p[SMZ_POSE_EXIT_X + 1] | p[SMZ_POSE_EXIT_Y] | p[SMZ_POSE_EXIT_Y + 1])) {
+            ow[0] = p[SMZ_POSE_EXIT_X] | p[SMZ_POSE_EXIT_X + 1] << 8;   /* the door they went in by */
+            ow[1] = p[SMZ_POSE_EXIT_Y] | p[SMZ_POSE_EXIT_Y + 1] << 8;
+            ow[2] = p[SMZ_POSE_EXIT_DARK] + 1;
+        }
+        zone_name(me ? my_where : c->where_on[s] ? c->where[s] : none, me ? c->my_ow : ow, r->zone, sizeof r->zone);
+    }
+    return n;
 }
 
 /* The tracker's picture of an ALttP item (its inventory icon name, as smz3_inventory_items has them), NULL for none */
@@ -456,6 +507,11 @@ void smz_coop_frame(SmzCoop *c, uint8_t *wram, size_t wram_len, const SmzTracker
     if (wram_len < 0x18000) return;
     int playing = wram[0x10] == 0x07 || wram[0x10] == 0x09;
     c->cleared = t->cleared;
+    if (wram[0x1B]) {   /* indoors: the overworld spot the game keeps for the way out ($7EC14A, $7EC148, $7EC140) */
+        c->my_ow[0] = wram[0xC14A] | wram[0xC14B] << 8;
+        c->my_ow[1] = wram[0xC148] | wram[0xC149] << 8;
+        c->my_ow[2] = c->my_ow[0] || c->my_ow[1] ? (wram[0xC140] & 0x40 ? 2 : 1) : 0;
+    }
     ow_cells(c, wram);
     map_heads(c, wram);
     key_bits(c, wram);

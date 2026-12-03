@@ -7,9 +7,10 @@ Changes on main since v0.17.2, for the next release's notes. Not built or tested
 - Partners are drawn by the app over the game on PC, the web, Android and 3DS, all of them at once, each with their
   own sprite, mail, gloves, sword and shield. Until now the game drew one partner a frame in your own colours.
 - Each player picks a tunic colour (the sprite's own or one of 15) in Options; you and your partners see it.
-- Android: the RUN tab lists the co-op players one row each, with their Link in their tunic, the tunic's colour, their
-  name, "you" or "away" and where they are (a dungeon, a Super Metroid area or the nearest part of the map). Tapping
-  a row shows that player in the middle of the mini map for a few seconds.
+- The RUN tab lists the co-op players one row each on PC, Android and 3DS: their Link in their tunic, the tunic's
+  colour, their name, "you" or "away" and where they are: the dungeon, the Super Metroid area or the overworld screen
+  ("Kakariko", "Link's House (inside)" for a house or cave, by the door they went in). The screens' names come from
+  zelda3's table. On Android, tapping a row shows that player in the middle of the mini map for a few seconds.
 - The co-op room is now a waiting room on PC, Android and 3DS. Each player has a card with their Link sprite, name,
   tunic and READY. You pick your Link and tunic in the room, and the run is made with that sprite, so partners see it
   in the game. Players press Ready. The host can start before everyone is ready after a warning, and those not ready

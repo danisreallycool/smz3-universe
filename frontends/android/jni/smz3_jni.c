@@ -2183,16 +2183,6 @@ JNIEXPORT jstring JNICALL NATIVE(coopNotice)(JNIEnv *env, jclass cls)
     return fresh ? (*env)->NewStringUTF(env, t) : NULL;
 }
 
-/* A co-op run's players for the RUN tab ("Ana (you), Bob"), else null */
-JNIEXPORT jstring JNICALL NATIVE(coopPlayers)(JNIEnv *env, jclass cls)
-{
-    char t[128];
-    pthread_mutex_lock(&g_co_lock);
-    int n = g_co.on ? smz_coop_players(&g_co, t, sizeof t) : 0;
-    pthread_mutex_unlock(&g_co_lock);
-    return n ? (*env)->NewStringUTF(env, t) : NULL;
-}
-
 /* A co-op mark on the tracker map (half-size map pixels), at most one a second */
 JNIEXPORT void JNICALL NATIVE(coopPing)(JNIEnv *env, jclass cls, jint x, jint y)
 {
@@ -2249,26 +2239,18 @@ JNIEXPORT jintArray JNICALL NATIVE(coopPartners)(JNIEnv *env, jclass cls)
     return a;
 }
 
-/* The RUN tab's co-op rows, one a seat in the room: "seat\tme\taway\ttunic\tname\tlink\tg\tw\ta\tx\ty" (tunic as
- * smz_tunic_value has it, link the sprite's name, then smz_coop_where's five numbers, all 0 when unknown); null when no co-op */
+/* The RUN tab's co-op rows (smz_coop_rows), one a seat in the room: "seat\tme\taway\ttunic\tname\tlink\tzone\tg\tw\ta\tx\ty",
+ * link the sprite's name, then smz_coop_where's five numbers for the map (all 0 when unknown); null when no co-op */
 JNIEXPORT jobjectArray JNICALL NATIVE(coopRows)(JNIEnv *env, jclass cls)
 {
-    char rows[4][160];
-    int n = 0;
+    SmzCoopRow r[4];
+    char rows[4][200];
     pthread_mutex_lock(&g_co_lock);
-    for (int s = 0; g_co.on && s < 4; s++) {
-        int me = s == g_co.seat;
-        if (!g_co.in_room[s] && !me) continue;
-        const char *link = "Original";
-        if (me && g_ui.sprites[0][g_ui.value[UIO_LINK]][0]) link = g_ui.sprites[0][g_ui.value[UIO_LINK]];
-        else for (int i = 0; i < g_ui.race.room.n; i++)
-            if (!strcmp(g_ui.race.room.p[i].name, g_co.names[s]) && g_ui.race.room.p[i].link[0]) link = g_ui.race.room.p[i].link;
-        const int *w = me ? g_co_where : g_co.where_on[s] ? g_co.where[s] : (const int[5]){0};
-        char name[24];
-        if (g_co.names[s][0]) snprintf(name, sizeof name, "%s", g_co.names[s]);
-        else snprintf(name, sizeof name, "Player %d", s + 1);
-        snprintf(rows[n++], sizeof rows[0], "%d\t%d\t%d\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%d", s, me, !me && g_co.away[s],
-                 me ? g_co.my_tunic : g_co.tunic[s], name, link, w[0], w[1], w[2], w[3], w[4]);
+    int n = smz_coop_rows(&g_co, g_co_where, &g_poses, r);
+    for (int i = 0; i < n; i++) {
+        const int *w = r[i].me ? g_co_where : g_co.where_on[r[i].seat] ? g_co.where[r[i].seat] : (const int[5]){0};
+        snprintf(rows[i], sizeof rows[i], "%d\t%d\t%d\t%d\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d", r[i].seat, r[i].me, r[i].away, r[i].tunic,
+                 r[i].name, ui_coop_link(&g_ui, r[i].name, r[i].me), r[i].zone, w[0], w[1], w[2], w[3], w[4]);
     }
     pthread_mutex_unlock(&g_co_lock);
     if (!n) return NULL;

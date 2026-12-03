@@ -3449,3 +3449,11 @@ void ui_draw(SmzUi *u)
     }
     u->screen = listed;
 }
+
+const char *ui_coop_link(const SmzUi *u, const char *name, int me)
+{
+    if (me && u->sprites[0][u->value[UIO_LINK]][0]) return u->sprites[0][u->value[UIO_LINK]];
+    for (int i = 0; i < u->race.room.n; i++)
+        if (!strcmp(u->race.room.p[i].name, name) && u->race.room.p[i].link[0]) return u->race.room.p[i].link;
+    return "Original";
+}
